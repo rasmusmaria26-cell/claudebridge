@@ -246,12 +246,45 @@ export default function ProjectsPage() {
       ) : projects.error && !projects.data ? (
         <ErrorState error={projects.error} onRetry={projects.refetch} />
       ) : list.length === 0 ? (
-        <Panel><EmptyState title="No projects yet" hint="A project groups agents, tasks and shared memory." action={<Button variant="primary" onClick={() => setCreating(true)}>Create your first project</Button>} /></Panel>
+        <div className="space-y-5">
+          <Panel>
+            <EmptyState
+              title="No projects yet"
+              hint="A project groups agents, tasks and shared memory."
+              action={<Button variant="primary" onClick={() => setCreating(true)}>Create your first project</Button>}
+            />
+          </Panel>
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="liquid-glass liquid-hover rounded-2xl p-5">
+              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-accent">01 · Scoped Agents</p>
+              <h3 className="font-display mt-2 text-base font-medium text-ink">Participating team &amp; roles</h3>
+              <p className="mt-1.5 text-sm text-muted">Assign which Claude Code agents can access the repository, claim tasks, or review results.</p>
+            </div>
+            <div className="liquid-glass liquid-hover rounded-2xl p-5">
+              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-accent">02 · Shared Memory</p>
+              <h3 className="font-display mt-2 text-base font-medium text-ink">Context &amp; technical decisions</h3>
+              <p className="mt-1.5 text-sm text-muted">Keep architecture notes and human-approved decisions searchable across every session.</p>
+            </div>
+            <div className="liquid-glass liquid-hover rounded-2xl p-5">
+              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-accent">03 · Orchestration</p>
+              <h3 className="font-display mt-2 text-base font-medium text-ink">Tasks &amp; approval workflows</h3>
+              <p className="mt-1.5 text-sm text-muted">Track multi-step DAG pipelines, test evidence, and human approval checkpoints in one place.</p>
+            </div>
+          </div>
+        </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[240px_1fr]">
-          <nav aria-label="Projects" className="space-y-1 self-start">
+        <div className="grid gap-5 lg:grid-cols-[240px_1fr]">
+          <nav aria-label="Projects" className="liquid-glass space-y-1 self-start rounded-2xl p-2">
             {list.map((p) => (
-              <Link key={p.id} to={`/projects/${p.id}`} aria-current={p.id === current?.id ? "page" : undefined} className={cx("block rounded-md px-3 py-2 text-sm transition-colors", p.id === current?.id ? "bg-surface2 text-ink" : "text-muted hover:bg-surface2/60 hover:text-ink")}>
+              <Link
+                key={p.id}
+                to={`/projects/${p.id}`}
+                aria-current={p.id === current?.id ? "page" : undefined}
+                className={cx(
+                  "block rounded-xl px-3.5 py-2 text-sm transition-all",
+                  p.id === current?.id ? "bg-white/[0.14] font-medium text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]" : "text-muted hover:bg-white/[0.06] hover:text-ink",
+                )}
+              >
                 {p.name}
               </Link>
             ))}

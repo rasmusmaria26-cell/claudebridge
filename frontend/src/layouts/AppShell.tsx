@@ -1,6 +1,8 @@
+import { motion, useMotionValue, useSpring } from "framer-motion";
 import { NavLink, Outlet } from "react-router-dom";
-import { useCallback } from "react";
-import { Dot, Mono, Select, cx } from "../components/ui";
+import { useCallback, useEffect, useRef, useState } from "react";
+import BrandMark from "../components/BrandMark";
+import { Dot, Select, cx } from "../components/ui";
 import {
   IconActivity,
   IconAgents,
@@ -28,6 +30,105 @@ const NAV = [
   { to: "/settings", label: "Settings", icon: IconSettings },
 ];
 
+type NavItem = (typeof NAV)[number];
+
+const BAR_HEIGHT = 40;
+const PAD_Y = 7;
+const TOTAL_HEIGHT = BAR_HEIGHT + PAD_Y * 2;
+const BUMP_HALF_W = 58;
+const MAX_BUMP = 5;
+
+/** Builds a single continuous stadium pill path whose top & bottom edges swell smoothly around `cxPos`. */
+function buildBulgePath(width: number, cxPos: number, amp: number): string {
+  const top = PAD_Y;
+  const bottom = PAD_Y + BAR_HEIGHT;
+  const r = BAR_HEIGHT / 2;
+
+  if (width <= r * 2 + 4) {
+    return `M ${r} ${top} L ${Math.max(r, width - r)} ${top} A ${r} ${r} 0 0 1 ${Math.max(r, width - r)} ${bottom} L ${r} ${bottom} A ${r} ${r} 0 0 1 ${r} ${top} Z`;
+  }
+
+  const minCenter = r + BUMP_HALF_W;
+  const maxCenter = width - r - BUMP_HALF_W;
+  const safeAmp = maxCenter <= minCenter ? 0 : amp;
+  const c = Math.max(minCenter, Math.min(maxCenter, cxPos));
+  const x0 = c - BUMP_HALF_W;
+  const x1 = c + BUMP_HALF_W;
+
+  if (safeAmp <= 0.05) {
+    return `M ${r} ${top} L ${width - r} ${top} A ${r} ${r} 0 0 1 ${width - r} ${bottom} L ${r} ${bottom} A ${r} ${r} 0 0 1 ${r} ${top} Z`;
+  }
+
+  const topPeak = top - safeAmp;
+  const botPeak = bottom + safeAmp;
+  const handleOut = BUMP_HALF_W * 0.48;
+  const handleIn = BUMP_HALF_W * 0.42;
+
+  return [
+    `M ${r} ${top}`,
+    `L ${x0} ${top}`,
+    `C ${x0 + handleOut} ${top}, ${c - handleIn} ${topPeak}, ${c} ${topPeak}`,
+    `C ${c + handleIn} ${topPeak}, ${x1 - handleOut} ${top}, ${x1} ${top}`,
+    `L ${width - r} ${top}`,
+    `A ${r} ${r} 0 0 1 ${width - r} ${bottom}`,
+    `L ${x1} ${bottom}`,
+    `C ${x1 - handleOut} ${bottom}, ${c + handleIn} ${botPeak}, ${c} ${botPeak}`,
+    `C ${c - handleIn} ${botPeak}, ${x0 + handleOut} ${bottom}, ${x0} ${bottom}`,
+    `L ${r} ${bottom}`,
+    `A ${r} ${r} 0 0 1 ${r} ${top}`,
+    "Z",
+  ].join(" ");
+}
+
+function DockNavItem({ item, pending }: { item: NavItem; pending: number }) {
+  const [hovered, setHovered] = useState(false);
+  const { to, label, icon: Icon, end, badge } = item;
+
+  return (
+    <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      className="relative z-10 shrink-0"
+    >
+      <NavLink
+        to={to}
+        end={end}
+        className={({ isActive }) =>
+          cx(
+            "relative flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.06] active:scale-[0.97]",
+            isActive ? "font-medium text-ink" : "text-muted hover:text-ink",
+          )
+        }
+      >
+        {({ isActive }) => (
+          <>
+            {isActive && (
+              <motion.span
+                layoutId="nav-active-pill"
+                transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                className="absolute inset-0 rounded-full border border-white/16 bg-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
+                aria-hidden
+              />
+            )}
+            <span className={cx("relative z-10 transition-colors duration-200", isActive || hovered ? "text-accent" : "opacity-85")}>
+              <Icon />
+            </span>
+            <span className="relative z-10">{label}</span>
+            {badge && pending > 0 && (
+              <span
+                data-testid="approvals-badge"
+                className="relative z-10 rounded-full bg-accent px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-accent-ink"
+              >
+                {pending}
+              </span>
+            )}
+          </>
+        )}
+      </NavLink>
+    </div>
+  );
+}
+
 export function ConnectionBadge() {
   const { state } = useRealtime();
   const live = state === "open";
@@ -37,8 +138,8 @@ export function ConnectionBadge() {
       data-testid="connection-badge"
       data-state={state}
       className={cx(
-        "inline-flex items-center gap-2 rounded-full border px-2.5 py-0.5 font-mono text-[11px]",
-        live ? "border-ok/25 bg-ok/5 text-ink" : state === "closed" ? "border-bad/30 bg-bad/10 text-bad" : "border-warn/30 bg-warn/10 text-warn",
+        "inline-flex items-center gap-2 rounded-full border px-2.5 py-0.5 font-mono text-[11px] backdrop-blur-md",
+        live ? "border-ok/35 bg-ok/12 text-ink" : state === "closed" ? "border-bad/40 bg-bad/15 text-bad" : "border-warn/40 bg-warn/15 text-warn",
       )}
     >
       <Dot tone={live ? "ok" : state === "closed" ? "bad" : "warn"} pulse={live} />
@@ -51,7 +152,7 @@ function DisconnectedBanner() {
   const { state } = useRealtime();
   if (state === "open" || state === "idle" || state === "connecting") return null;
   return (
-    <div role="status" data-testid="disconnected-banner" className="border-b border-warn/30 bg-warn/10 px-6 py-2 text-xs text-warn">
+    <div role="status" data-testid="disconnected-banner" className="mx-auto mt-3 max-w-[1720px] rounded-2xl border border-warn/40 bg-warn/15 px-5 py-2 text-center text-xs text-warn backdrop-blur-md">
       {state === "closed"
         ? "Live updates are off for this workspace. Data may be out of date until you refresh."
         : "Live connection lost. Reconnecting — what you see may be out of date."}
@@ -68,116 +169,161 @@ export default function AppShell() {
     ["approval.", "workflow."],
   );
   const pending = overview.data?.pending_approvals ?? 0;
-  const connectedAgents = overview.data ? overview.data.agents.total - overview.data.agents.offline : null;
+
+  const navRef = useRef<HTMLElement | null>(null);
+  const glassClipRef = useRef<HTMLDivElement | null>(null);
+  const strokePathRef = useRef<SVGPathElement | null>(null);
+  const widthRef = useRef(0);
+  const [hasShape, setHasShape] = useState(false);
+
+  const rawX = useMotionValue(0);
+  const rawAmp = useMotionValue(0);
+  const springX = useSpring(rawX, { stiffness: 360, damping: 30, mass: 0.45 });
+  const springAmp = useSpring(rawAmp, { stiffness: 340, damping: 26, mass: 0.45 });
+
+  const syncShape = useCallback(() => {
+    const w = widthRef.current;
+    if (w <= 0) return;
+    const d = buildBulgePath(w, springX.get(), springAmp.get());
+    if (glassClipRef.current) {
+      glassClipRef.current.style.clipPath = `path('${d}')`;
+    }
+    if (strokePathRef.current) {
+      strokePathRef.current.setAttribute("d", d);
+    }
+  }, [springX, springAmp]);
+
+  useEffect(() => {
+    if (hasShape) syncShape();
+  }, [hasShape, syncShape]);
+
+  useEffect(() => {
+    const unsubX = springX.on("change", syncShape);
+    const unsubAmp = springAmp.on("change", syncShape);
+    return () => {
+      unsubX();
+      unsubAmp();
+    };
+  }, [springX, springAmp, syncShape]);
+
+  useEffect(() => {
+    const el = navRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const w = el.getBoundingClientRect().width || el.offsetWidth;
+      if (w > 0) {
+        widthRef.current = w;
+        setHasShape(true);
+        syncShape();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncShape]);
+
+  const handleNavMove = (e: React.MouseEvent<HTMLElement>) => {
+    if (!navRef.current) return;
+    const rect = navRef.current.getBoundingClientRect();
+    rawX.set(e.clientX - rect.left);
+    rawAmp.set(MAX_BUMP);
+  };
 
   return (
-    <div className="flex h-full flex-col bg-canvas md:flex-row">
-      <aside className="flex shrink-0 flex-col border-b border-line bg-surface md:w-60 md:border-b-0 md:border-r">
-        <div className="flex items-center justify-between gap-3 px-4 py-4 md:block md:border-b md:border-line/70">
-          <div className="flex items-center gap-2.5">
-            <div className="grid h-8 w-8 place-items-center rounded-md border border-accent/50 bg-accent/10 font-display text-[13px] font-bold tracking-tight text-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
-              CB
+    <div className="relative flex min-h-full flex-col">
+      {/* Compact 3-island Liquid Glass top bar with continuous curved bulge */}
+      <header className="sticky top-0 z-30 px-4 pt-3.5 md:px-6">
+        <div className="mx-auto flex max-w-[1720px] flex-wrap items-center justify-between gap-3">
+          {/* Left island — exact h-10 baseline */}
+          <div className="liquid-pill flex h-10 min-w-0 items-center gap-3 rounded-full px-3.5">
+            <div className="flex items-center gap-2.5">
+              <BrandMark size={24} />
+              <span className="font-display text-sm font-semibold tracking-tight text-ink">ClaudeBridge</span>
             </div>
-            <div>
-              <span className="font-display block text-sm font-semibold leading-none tracking-tight text-ink">ClaudeBridge</span>
-              <span className="mt-1 hidden font-mono text-[9px] uppercase tracking-[0.18em] text-faint md:block">Agent Control</span>
-            </div>
-          </div>
-          {workspaces.length > 1 ? (
-            <Select aria-label="Workspace" className="mt-0 h-8 py-1 text-xs md:mt-4" value={workspace.id} onChange={(e) => select(e.target.value)}>
-              {workspaces.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </Select>
-          ) : (
-            <div className="flex items-center gap-2 md:mt-4 md:rounded-md md:border md:border-line md:bg-canvas/70 md:px-2.5 md:py-1.5">
-              <span className="hidden h-1.5 w-1.5 shrink-0 rounded-full bg-accent/80 md:inline-block" aria-hidden />
-              <p className="truncate text-xs text-muted" title={workspace.name}>
+            <span className="hidden h-3.5 w-px bg-white/12 sm:block" aria-hidden />
+            {workspaces.length > 1 ? (
+              <Select aria-label="Workspace" className="h-7 w-auto min-w-[115px] rounded-full border-white/12 bg-white/[0.05] py-0 text-xs" value={workspace.id} onChange={(e) => select(e.target.value)}>
+                {workspaces.map((w) => (
+                  <option key={w.id} value={w.id} className="bg-surface text-ink">
+                    {w.name}
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <span className="hidden truncate font-mono text-[11px] text-muted sm:inline" title={workspace.name}>
                 {workspace.name}
-              </p>
-            </div>
-          )}
-        </div>
-        <nav aria-label="Main" className="flex gap-0.5 overflow-x-auto px-2 pb-2 md:flex-1 md:flex-col md:overflow-visible md:py-3">
-          {NAV.map(({ to, label, icon: Icon, end, badge }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              className={({ isActive }) =>
-                cx(
-                  "relative flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
-                  isActive ? "bg-surface2 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]" : "text-muted hover:bg-surface2/60 hover:text-ink",
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  {isActive && (
-                    <span
-                      className="absolute left-0 top-1.5 hidden h-5 w-0.5 rounded-full bg-accent shadow-[0_0_8px_var(--color-accent)] md:block"
-                      aria-hidden
-                    />
-                  )}
-                  <span className={cx("transition-colors", isActive ? "text-accent" : "")}>
-                    <Icon />
-                  </span>
-                  <span className={isActive ? "font-medium" : ""}>{label}</span>
-                  {badge && pending > 0 && (
-                    <span
-                      data-testid="approvals-badge"
-                      className="ml-auto rounded-full bg-accent px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-accent-ink"
-                    >
-                      {pending}
-                    </span>
-                  )}
-                </>
-              )}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="hidden border-t border-line bg-canvas/40 p-3.5 md:block">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="truncate text-xs font-medium text-ink">{me?.user.display_name}</p>
-              <p className="truncate text-[11px] text-faint">{me?.user.email}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void logout()}
-              className="shrink-0 rounded border border-line2 px-2 py-1 text-[11px] text-muted transition-colors hover:border-faint hover:text-ink"
-            >
-              Sign out
-            </button>
-          </div>
-        </div>
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-11 shrink-0 items-center justify-between gap-4 border-b border-line bg-surface/50 px-4 md:px-8">
-          <div className="hidden items-center gap-3 md:flex">
-            <Mono className="text-[11px] uppercase tracking-[0.12em] text-faint">WS // {workspace.name}</Mono>
-            {connectedAgents !== null && (
-              <span className="font-mono text-[11px] text-muted">
-                · {connectedAgents} online
               </span>
             )}
           </div>
-          <div className="ml-auto flex items-center gap-4">
+
+          {/* Center island: Continuous #glass-refracted bar that bulges smoothly around cursor */}
+          <nav
+            ref={navRef}
+            aria-label="Main"
+            onMouseMove={handleNavMove}
+            onMouseEnter={handleNavMove}
+            onMouseLeave={() => rawAmp.set(0)}
+            className={cx(
+              "relative order-3 flex h-10 w-full items-center gap-1 overflow-x-auto px-2.5 xl:order-2 xl:w-auto xl:overflow-visible",
+              !hasShape && "liquid-pill rounded-full",
+            )}
+          >
+            {hasShape && (
+              <>
+                <div
+                  ref={glassClipRef}
+                  aria-hidden
+                  style={{ height: TOTAL_HEIGHT, top: -PAD_Y }}
+                  className="liquid-pill pointer-events-none absolute inset-x-0 z-0 hidden border-0 shadow-none xl:block"
+                />
+                <svg
+                  aria-hidden
+                  style={{ height: TOTAL_HEIGHT, top: -PAD_Y }}
+                  className="pointer-events-none absolute inset-x-0 z-0 hidden w-full overflow-visible xl:block"
+                >
+                  <defs>
+                    <linearGradient id="cb-nav-rim" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="rgba(255,255,255,0.22)" />
+                      <stop offset="50%" stopColor="rgba(255,255,255,0.08)" />
+                      <stop offset="100%" stopColor="rgba(255,255,255,0.12)" />
+                    </linearGradient>
+                  </defs>
+                  <path
+                    ref={strokePathRef}
+                    fill="none"
+                    stroke="url(#cb-nav-rim)"
+                    strokeWidth="1"
+                  />
+                </svg>
+                <div aria-hidden className="liquid-pill pointer-events-none absolute inset-0 z-0 rounded-full xl:hidden" />
+              </>
+            )}
+            {NAV.map((item) => (
+              <DockNavItem key={item.to} item={item} pending={pending} />
+            ))}
+          </nav>
+
+          {/* Right island — exact h-10 baseline */}
+          <div className="liquid-pill order-2 flex h-10 items-center gap-2.5 rounded-full px-3 xl:order-3">
             <ConnectionBadge />
-            <button type="button" onClick={() => void logout()} className="text-xs text-muted hover:text-ink md:hidden">
+            <span className="hidden text-xs text-muted lg:inline">{me?.user.display_name}</span>
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-1 text-xs text-muted transition-colors hover:border-white/25 hover:bg-white/[0.1] hover:text-ink"
+            >
               Sign out
             </button>
           </div>
         </div>
-        <DisconnectedBanner />
-        <main className="bg-telemetry-grid flex-1 overflow-y-auto px-4 py-6 md:px-8">
-          <div className="mx-auto max-w-6xl">
-            <Outlet />
-          </div>
-        </main>
-      </div>
+      </header>
+
+      <DisconnectedBanner />
+
+      <main className="relative flex-1 px-4 py-5 md:px-6 md:py-5">
+        <div className="mx-auto max-w-[1720px]">
+          <Outlet />
+        </div>
+      </main>
     </div>
   );
 }

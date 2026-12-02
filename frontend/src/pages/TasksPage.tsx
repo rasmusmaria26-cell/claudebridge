@@ -1,6 +1,6 @@
 import { motion } from "framer-motion";
 import { useCallback, useMemo, useState, type FormEvent } from "react";
-import { Button, Drawer, EmptyState, ErrorState, Field, Input, Json, KeyValue, LoadingRows, Modal, Mono, PageHeader, Pill, Select, StatusPill, Tag, Textarea, cx } from "../components/ui";
+import { Button, Drawer, EmptyState, ErrorState, Field, Input, Json, KeyValue, LoadingRows, Modal, Mono, PageHeader, Panel, Pill, Select, StatusPill, Tag, Textarea, cx } from "../components/ui";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { relativeTime, useNow } from "../hooks/useNow";
 import { useResource } from "../hooks/useResource";
@@ -24,7 +24,7 @@ function TaskCard({ task, assignee, project, onOpen }: { task: Task; assignee: s
         type="button"
         onClick={onOpen}
         data-testid={`task-${task.title}`}
-        className="w-full rounded-md border border-line bg-canvas/80 p-3 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:bg-surface2/70"
+        className="liquid-glass-soft liquid-hover w-full rounded-xl p-3.5 text-left"
       >
         <p className="font-display text-sm font-medium leading-snug text-ink">{task.title}</p>
         <p className="mt-1 truncate font-mono text-[11px] text-faint">{project}</p>
@@ -226,13 +226,31 @@ export default function TasksPage() {
       ) : tasks.error && !tasks.data ? (
         <ErrorState error={tasks.error} onRetry={tasks.refetch} />
       ) : total === 0 ? (
-        <EmptyState title="No tasks yet" hint="Create one here, or let an agent delegate work through ClaudeBridge." action={<Button variant="primary" onClick={() => setCreating(true)}>New task</Button>} />
+        <div className="space-y-5">
+          <Panel>
+            <EmptyState title="No tasks yet" hint="Create one here, or let an agent delegate work through ClaudeBridge." action={<Button variant="primary" onClick={() => setCreating(true)}>New task</Button>} />
+          </Panel>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              ["01 · Delegate", "Assign & Dependencies", "Scope tasks with acceptance criteria, turn/budget limits, and prerequisite dependencies."],
+              ["02 · Execute", "Isolated Worktrees", "Runners claim tasks atomically and work on dedicated branches without touching local state."],
+              ["03 · Verify", "Independent Review", "Reviewers inspect git commits and test results before approving or sending back feedback."],
+              ["04 · Complete", "Release Dependents", "Approved tasks automatically unblock downstream workflow steps and record audit logs."],
+            ].map(([step, heading, body]) => (
+              <div key={step} className="liquid-glass liquid-hover rounded-2xl p-4">
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-accent">{step}</p>
+                <h3 className="font-display mt-1.5 text-sm font-medium text-ink">{heading}</h3>
+                <p className="mt-1 text-xs leading-relaxed text-muted">{body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
       ) : (
-        <div className="flex gap-3 overflow-x-auto pb-3" data-testid="task-board">
+        <div className="flex gap-3.5 overflow-x-auto pb-3" data-testid="task-board">
           {grouped.map((col) => (
-            <section key={col.key} aria-label={`${col.title} tasks`} className="panel-surface relative w-[225px] min-w-[225px] flex-1 overflow-hidden rounded-lg border border-line">
+            <section key={col.key} aria-label={`${col.title} tasks`} className="liquid-glass relative w-[230px] min-w-[230px] flex-1 overflow-hidden rounded-2xl">
               <span className={cx("absolute inset-x-0 top-0 h-0.5", col.accent)} aria-hidden />
-              <header className="flex items-center justify-between border-b border-line bg-surface/60 px-3 py-2.5">
+              <header className="flex items-center justify-between border-b border-white/10 px-3.5 py-3">
                 <h2 className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted">{col.title}</h2>
                 <Pill className={cx("font-mono tabular-nums", col.tasks.length === 0 && "opacity-50")}>{col.tasks.length}</Pill>
               </header>

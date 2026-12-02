@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from "react";
-import { Button, CopyBox, ErrorState, Field, Input, KeyValue, LoadingRows, Modal, PageHeader, Panel, Select, StatusPill, Tag } from "../components/ui";
+import { Button, CopyBox, ErrorState, Field, Input, LoadingRows, Modal, PageHeader, Panel, Select, StatusPill, Tag, cx } from "../components/ui";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useResource } from "../hooks/useResource";
 import { useAgents, useProjects } from "../hooks/useWorkspaceData";
@@ -12,6 +12,26 @@ function TokenReveal({ agent, token, onClose }: { agent: string; token: string; 
       <p className="text-sm text-muted">This token is shown only once. Put it in the agent's runner configuration; it can't be retrieved later, only rotated.</p>
       <CopyBox value={token} label="Agent token" />
     </Modal>
+  );
+}
+
+function CodeSnippet({ label, code }: { label: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  function copy() {
+    void navigator.clipboard?.writeText(code);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  }
+  return (
+    <div className="liquid-glass-soft overflow-hidden rounded-xl">
+      <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2">
+        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">{label}</span>
+        <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={copy}>
+          {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+      <pre className="overflow-x-auto p-3.5 font-mono text-xs leading-relaxed text-ink/90">{code}</pre>
+    </div>
   );
 }
 
@@ -38,12 +58,18 @@ function RegisterAgent({ onRegistered }: { onRegistered: (name: string, token: s
     }
   }
   return (
-    <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2" aria-label="Register agent">
+    <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2" aria-label="Register agent">
       <Field label="Agent name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} placeholder="alpha" required />}</Field>
       <Field label="Role">{(id) => <Input id={id} value={role} onChange={(e) => setRole(e.target.value)} required />}</Field>
-      <div className="sm:col-span-2"><Field label="Capabilities" hint="Comma separated, e.g. python, react, testing">{(id) => <Input id={id} value={caps} onChange={(e) => setCaps(e.target.value)} />}</Field></div>
+      <div className="sm:col-span-2">
+        <Field label="Capabilities" hint="Comma separated, e.g. python, react, testing">
+          {(id) => <Input id={id} value={caps} onChange={(e) => setCaps(e.target.value)} placeholder="python, react, testing" />}
+        </Field>
+      </div>
       {error && <p role="alert" className="text-sm text-bad sm:col-span-2">{error}</p>}
-      <div className="sm:col-span-2"><Button type="submit" variant="primary" disabled={busy || !name.trim()}>Register agent</Button></div>
+      <div className="flex justify-end border-t border-white/10 pt-3 sm:col-span-2">
+        <Button type="submit" variant="primary" disabled={busy || !name.trim()}>Register agent</Button>
+      </div>
     </form>
   );
 }
@@ -72,12 +98,25 @@ function Credentials({ agents, onToken }: { agents: Agent[]; onToken: (name: str
   }
   return (
     <>
-      {agents.length === 0 ? <p className="text-sm text-muted">Register an agent to manage its credentials.</p> : (
-        <ul className="divide-y divide-line">
+      {agents.length === 0 ? (
+        <p className="text-sm text-muted">Register an agent above to manage its credentials.</p>
+      ) : (
+        <ul className="divide-y divide-white/10">
           {agents.map((a) => (
-            <li key={a.id} className="flex items-center justify-between gap-3 py-2.5">
-              <div className="flex items-center gap-3"><span className="text-sm text-ink">{a.name}</span><StatusPill status={a.status} /></div>
-              <div className="flex gap-2">
+            <li key={a.id} className="liquid-row flex items-center justify-between gap-3 rounded-lg px-2 py-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/15 bg-white/[0.05] font-mono text-[11px] font-semibold text-accent" aria-hidden>
+                  {a.name.slice(0, 2).toUpperCase()}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-display truncate text-sm font-medium text-ink">{a.name}</span>
+                    <StatusPill status={a.status} />
+                  </div>
+                  <p className="truncate text-xs text-faint">{a.role}</p>
+                </div>
+              </div>
+              <div className="flex shrink-0 gap-2">
                 <Button size="sm" onClick={() => setConfirm({ agent: a, kind: "rotate" })}>Rotate</Button>
                 <Button size="sm" variant="danger" onClick={() => setConfirm({ agent: a, kind: "revoke" })}>Revoke</Button>
               </div>
@@ -85,11 +124,23 @@ function Credentials({ agents, onToken }: { agents: Agent[]; onToken: (name: str
           ))}
         </ul>
       )}
-      {notice && <p role="status" className="mt-3 text-sm text-ok">{notice}</p>}
-      {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
-      <Modal open={!!confirm} title={confirm?.kind === "rotate" ? "Rotate credential?" : "Revoke credential?"} onClose={() => setConfirm(null)} footer={<><Button onClick={() => setConfirm(null)}>Cancel</Button><Button variant="danger" onClick={() => void run()}>{confirm?.kind === "rotate" ? "Rotate" : "Revoke"}</Button></>}>
+      {notice && <p role="status" className="mt-3 rounded-xl border border-ok/30 bg-ok/10 px-3.5 py-2 text-sm text-ok">{notice}</p>}
+      {error && <p role="alert" className="mt-3 rounded-xl border border-bad/30 bg-bad/10 px-3.5 py-2 text-sm text-bad">{error}</p>}
+      <Modal
+        open={!!confirm}
+        title={confirm?.kind === "rotate" ? "Rotate credential?" : "Revoke credential?"}
+        onClose={() => setConfirm(null)}
+        footer={
+          <>
+            <Button onClick={() => setConfirm(null)}>Cancel</Button>
+            <Button variant="danger" onClick={() => void run()}>{confirm?.kind === "rotate" ? "Rotate" : "Revoke"}</Button>
+          </>
+        }
+      >
         <p className="text-sm text-muted">
-          {confirm?.kind === "rotate" ? `The current token for ${confirm.agent.name} stops working immediately and a new one is issued.` : `${confirm?.agent.name} will be disconnected and unable to authenticate until you rotate its credential.`}
+          {confirm?.kind === "rotate"
+            ? `The current token for ${confirm.agent.name} stops working immediately and a new one is issued.`
+            : `${confirm?.agent.name} will be disconnected and unable to authenticate until you rotate its credential.`}
         </p>
       </Modal>
     </>
@@ -127,15 +178,20 @@ function Team() {
   if (members.loading) return <LoadingRows rows={2} />;
   if (members.error && !members.data) return <ErrorState error={members.error} onRetry={members.refetch} />;
   return (
-    <div className="space-y-4">
-      <ul className="divide-y divide-line" aria-label="Team members">
+    <div className="space-y-5">
+      <ul className="divide-y divide-white/10" aria-label="Team members">
         {(members.data ?? []).map((m) => (
-          <li key={m.user_id} className="flex items-center justify-between gap-3 py-2.5">
-            <div className="min-w-0">
-              <p className="truncate text-sm text-ink">{m.display_name}</p>
-              <p className="truncate text-xs text-muted">{m.email}</p>
+          <li key={m.user_id} className="liquid-row flex items-center justify-between gap-3 rounded-lg px-2 py-2.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/15 bg-white/[0.06] font-mono text-[11px] font-semibold text-ink" aria-hidden>
+                {m.display_name.slice(0, 2).toUpperCase()}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-ink">{m.display_name}</p>
+                <p className="truncate text-xs text-muted">{m.email}</p>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <Tag>{m.role}</Tag>
               {canManage && m.role !== "owner" && (
                 <Button size="sm" variant="danger" aria-label={`Remove ${m.display_name}`} onClick={() => void remove(m.user_id)}>Remove</Button>
@@ -145,9 +201,19 @@ function Team() {
         ))}
       </ul>
       {canManage ? (
-        <form onSubmit={add} aria-label="Add team member" className="grid gap-3 sm:grid-cols-[1fr_160px_auto] sm:items-end">
-          <Field label="Teammate's email" hint="They need to have signed up first.">{(id) => <Input id={id} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />}</Field>
-          <Field label="Role">{(id) => <Select id={id} value={role} onChange={(e) => setRole(e.target.value)}>{(workspace.role === "owner" ? ["admin", "member", "viewer"] : ["member", "viewer"]).map((r) => <option key={r}>{r}</option>)}</Select>}</Field>
+        <form onSubmit={add} aria-label="Add team member" className="grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-[1fr_130px_auto] sm:items-end">
+          <Field label="Teammate's email" hint="They need to have signed up first.">
+            {(id) => <Input id={id} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="teammate@company.com" required />}
+          </Field>
+          <Field label="Role">
+            {(id) => (
+              <Select id={id} value={role} onChange={(e) => setRole(e.target.value)}>
+                {(workspace.role === "owner" ? ["admin", "member", "viewer"] : ["member", "viewer"]).map((r) => (
+                  <option key={r} className="bg-surface text-ink">{r}</option>
+                ))}
+              </Select>
+            )}
+          </Field>
           <Button type="submit" variant="primary" disabled={!email.trim()}>Add</Button>
         </form>
       ) : (
@@ -176,21 +242,52 @@ function Permissions() {
   if (projects.loading) return <LoadingRows rows={2} />;
   if ((projects.data ?? []).length === 0) return <p className="text-sm text-muted">Create a project to configure what its agents may do.</p>;
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <Select aria-label="Project" className="max-w-xs" value={id} onChange={(e) => setProjectId(e.target.value)}>
-        {projects.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        {projects.data?.map((p) => <option key={p.id} value={p.id} className="bg-surface text-ink">{p.name}</option>)}
       </Select>
-      {members.error && !members.data ? <ErrorState error={members.error} onRetry={members.refetch} /> : (
-        <ul className="divide-y divide-line">
-          {(members.data ?? []).map((m) => (
-            <li key={m.agent.id} className="flex items-center justify-between py-2.5">
-              <span className="text-sm text-ink">{m.agent.name}</span>
-              <label className="flex items-center gap-2 text-sm text-muted">
-                <input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={m.permissions.can_review === true} onChange={(e) => void toggle(m.agent.id, m.permissions, e.target.checked)} aria-label={`${m.agent.name} can review tasks`} />
-                May review and approve tasks
-              </label>
-            </li>
-          ))}
+      {members.error && !members.data ? (
+        <ErrorState error={members.error} onRetry={members.refetch} />
+      ) : (members.data ?? []).length === 0 ? (
+        <p className="text-sm text-muted">No agents assigned to this project yet.</p>
+      ) : (
+        <ul className="divide-y divide-white/10">
+          {(members.data ?? []).map((m) => {
+            const checked = m.permissions.can_review === true;
+            return (
+              <li key={m.agent.id} className="liquid-row flex items-center justify-between gap-3 rounded-lg px-2 py-3">
+                <div className="min-w-0">
+                  <p className="font-display truncate text-sm font-medium text-ink">{m.agent.name}</p>
+                  <p className="text-xs text-faint">May review and approve tasks</p>
+                </div>
+                <label className="relative inline-flex cursor-pointer items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    className="peer sr-only"
+                    checked={checked}
+                    onChange={(e) => void toggle(m.agent.id, m.permissions, e.target.checked)}
+                    aria-label={`${m.agent.name} can review tasks`}
+                  />
+                  <span
+                    aria-hidden
+                    className={cx(
+                      "relative h-6 w-11 rounded-full border transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent",
+                      checked
+                        ? "border-accent/60 bg-accent/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]"
+                        : "border-white/15 bg-white/[0.08]",
+                    )}
+                  >
+                    <span
+                      className={cx(
+                        "absolute top-0.5 left-0.5 h-4.5 w-4.5 rounded-full bg-ink shadow transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                        checked && "translate-x-5 bg-accent",
+                      )}
+                    />
+                  </span>
+                </label>
+              </li>
+            );
+          })}
         </ul>
       )}
       {error && <p role="alert" className="text-sm text-bad">{error}</p>}
@@ -208,33 +305,79 @@ export default function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings" subtitle={workspace.name} />
-      <div className="space-y-4">
-        <Panel title="Workspace">
-          <KeyValue items={[["Name", workspace.name], ["Your role", <Tag key="r">{workspace.role}</Tag>], ["Workspace ID", <span key="i" className="font-mono text-xs">{workspace.id}</span>]]} />
-        </Panel>
-        <Panel title="Team"><Team /></Panel>
-        <Panel title="Register an agent"><RegisterAgent onRegistered={onToken} /></Panel>
-        <Panel title="API credentials">
-          {agents.loading ? <LoadingRows rows={2} /> : agents.error && !agents.data ? <ErrorState error={agents.error} onRetry={agents.refetch} /> : <Credentials agents={agents.data ?? []} onToken={onToken} />}
-        </Panel>
-        <Panel title="Runner setup">
-          <ol className="list-decimal space-y-2 pl-5 text-sm text-muted">
-            <li>Register the agent above and copy its credential.</li>
-            <li>On the machine that will run Claude Code, install the runner and create its config:</li>
-          </ol>
-          <pre className="mt-3 overflow-x-auto rounded-md border border-line bg-canvas p-3 font-mono text-xs text-muted">{`[server]
+      <PageHeader title="Settings" subtitle={`Workspace identity, team access, and agent credentials for ${workspace.name}`} />
+      <div className="grid items-start gap-6 lg:grid-cols-12">
+        <div className="flex flex-col gap-6 lg:order-2 lg:col-span-7">
+          <Panel title="Register an agent"><RegisterAgent onRegistered={onToken} /></Panel>
+
+          <Panel title="API credentials">
+            {agents.loading ? (
+              <LoadingRows rows={2} />
+            ) : agents.error && !agents.data ? (
+              <ErrorState error={agents.error} onRetry={agents.refetch} />
+            ) : (
+              <Credentials agents={agents.data ?? []} onToken={onToken} />
+            )}
+          </Panel>
+
+          <Panel title="Runner & MCP setup">
+            <div className="space-y-4">
+              <ol className="space-y-2 text-sm text-muted">
+                <li className="flex items-start gap-3">
+                  <span className="mt-0.5 font-mono text-xs text-accent">01</span>
+                  <span>Register the agent above and copy its one-time credential.</span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="mt-0.5 font-mono text-xs text-accent">02</span>
+                  <span>On the machine running Claude Code, configure either the automated runner or an interactive MCP session:</span>
+                </li>
+              </ol>
+
+              <CodeSnippet
+                label="runner.toml"
+                code={`[server]
 url = "${origin}"
 token_env = "CLAUDEBRIDGE_TOKEN"   # export the credential, never commit it
 
 [workspaces]
-allowed_roots = ["~/projects"]`}</pre>
-          <h3 className="mb-2 mt-5 text-[11px] font-medium uppercase tracking-[0.08em] text-muted">Connect an interactive Claude Code session</h3>
-          <pre className="overflow-x-auto rounded-md border border-line bg-canvas p-3 font-mono text-xs text-muted">{`claude mcp add --transport http claudebridge ${origin}/mcp \\
-  --header "Authorization: Bearer $CLAUDEBRIDGE_TOKEN"`}</pre>
-          <p className="mt-3 text-xs text-faint">Full instructions: docs/RUNNER_SETUP.md</p>
-        </Panel>
-        <Panel title="Permissions"><Permissions /></Panel>
+allowed_roots = ["~/projects"]`}
+              />
+
+              <CodeSnippet
+                label="Connect an interactive Claude Code session"
+                code={`claude mcp add --transport http claudebridge ${origin}/mcp \\
+  --header "Authorization: Bearer $CLAUDEBRIDGE_TOKEN"`}
+              />
+
+              <p className="font-mono text-[11px] text-faint">Full setup guide: docs/RUNNER_SETUP.md</p>
+            </div>
+          </Panel>
+        </div>
+
+        <div className="flex flex-col gap-6 lg:order-1 lg:col-span-5">
+          <Panel title="Workspace">
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="liquid-glass-soft rounded-xl p-3.5">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">Name</p>
+                  <p className="font-display mt-1 truncate text-sm font-semibold text-ink">{workspace.name}</p>
+                </div>
+                <div className="liquid-glass-soft rounded-xl p-3.5">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">Your role</p>
+                  <div className="mt-1.5"><Tag>{workspace.role}</Tag></div>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <span className="block font-mono text-[10px] uppercase tracking-[0.14em] text-muted">Workspace ID</span>
+                <CopyBox value={workspace.id} label="Workspace ID" />
+              </div>
+            </div>
+          </Panel>
+
+          <Panel title="Team"><Team /></Panel>
+
+          <Panel title="Permissions"><Permissions /></Panel>
+        </div>
       </div>
       {reveal && <TokenReveal agent={reveal.agent} token={reveal.token} onClose={() => setReveal(null)} />}
     </>
