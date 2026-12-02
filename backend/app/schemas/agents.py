@@ -54,3 +54,40 @@ class StatusUpdateRequest(BaseModel):
 
 class RevokeResponse(BaseModel):
     revoked: int
+
+
+class SyncRequest(BaseModel):
+    """One round-trip for an interactive Claude Code hook: presence plus pending work."""
+
+    status: AgentStatus = AgentStatus.ONLINE
+    runner_version: str | None = Field(default=None, max_length=64)
+    health: dict[str, Any] = Field(default_factory=lambda: {"mode": "interactive_hook"})
+    # False -> presence only (throttled PostToolUse calls): nothing is fetched or delivered.
+    include_pending: bool = True
+    # True -> new_messages carries every unread message, not only the newly queued ones.
+    all_unread: bool = False
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class TaskBriefOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    status: str
+    priority: str
+    project_id: uuid.UUID
+    # Assigned work is an instruction from an authorized delegator.
+    trust: str = "authorized_task_instruction"
+
+
+class SyncResponse(BaseModel):
+    status: AgentStatus
+    heartbeat_at: datetime | None
+    # None when include_pending=false (not computed).
+    unread_count: int | None = None
+    new_messages: list["MessageOut"] = Field(default_factory=list)
+    tasks: list[TaskBriefOut] = Field(default_factory=list)
+
+
+from app.schemas.messages import MessageOut  # noqa: E402
+
+SyncResponse.model_rebuild()

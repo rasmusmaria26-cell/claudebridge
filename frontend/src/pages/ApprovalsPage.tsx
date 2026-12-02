@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { Button, EmptyState, ErrorState, Json, LoadingRows, Mono, PageHeader, Panel, StatusPill, Tag } from "../components/ui";
+import { Button, EmptyState, ErrorState, Json, LoadingRows, Mono, PageHeader, Panel, StatusPill, Tag, cx } from "../components/ui";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { relativeTime, useNow } from "../hooks/useNow";
 import { useResource } from "../hooks/useResource";
@@ -14,6 +14,13 @@ function describe(a: Approval): string {
   }
   return a.action_type.replace(/_/g, " ");
 }
+
+const RISK_BORDER: Record<string, string> = {
+  urgent: "border-l-bad",
+  high: "border-l-bad",
+  medium: "border-l-warn",
+  low: "border-l-line2",
+};
 
 function PendingCard({ approval, requester, onDecided }: { approval: Approval; requester: string; onDecided: () => void }) {
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
@@ -33,10 +40,16 @@ function PendingCard({ approval, requester, onDecided }: { approval: Approval; r
     }
   }
   return (
-    <li className="space-y-3 rounded-lg border border-line bg-surface p-4" data-testid={`approval-${approval.id}`}>
+    <li
+      className={cx(
+        "panel-surface space-y-3 rounded-lg border border-line border-l-2 p-4",
+        RISK_BORDER[approval.risk_level] ?? "border-l-accent",
+      )}
+      data-testid={`approval-${approval.id}`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-sm font-medium text-ink">{describe(approval)}</p>
+          <p className="font-display text-base font-medium text-ink">{describe(approval)}</p>
           <p className="mt-0.5 text-xs text-muted">
             Requested by {requester} · <Mono>{relativeTime(approval.created_at, now)}</Mono>
           </p>
@@ -48,7 +61,7 @@ function PendingCard({ approval, requester, onDecided }: { approval: Approval; r
       </div>
       {Object.keys(approval.action_details).length > 0 && <Json value={approval.action_details} />}
       {error && <p role="alert" className="text-sm text-bad">{error}</p>}
-      <div className="flex gap-2">
+      <div className="flex gap-2 border-t border-line/70 pt-3">
         <Button variant="primary" disabled={busy !== null} onClick={() => void decide("approve")}>{busy === "approve" ? "Approving…" : "Approve"}</Button>
         <Button variant="danger" disabled={busy !== null} onClick={() => void decide("reject")}>{busy === "reject" ? "Rejecting…" : "Reject"}</Button>
       </div>

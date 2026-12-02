@@ -1,25 +1,26 @@
 @import "tailwindcss";
 
-/* Dark-first. One restrained champagne accent; status colours are muted so they read as signals,
-   not decoration. */
+/* Precision Instrument Dark Theme: obsidian slate canvas, hairline borders, and warm brushed-brass
+   accent. Status colours stay muted so they read as telemetry signals rather than decoration. */
 @theme {
-  --color-canvas: #0a0b0d;
-  --color-surface: #101215;
-  --color-surface2: #15181c;
-  --color-line: #1e2228;
-  --color-line2: #2a3038;
-  --color-ink: #e8eaed;
-  --color-muted: #8a919b;
-  --color-faint: #5b626c;
-  --color-accent: #c8a96b;
-  --color-accent-ink: #14110a;
-  --color-ok: #5fb98a;
-  --color-warn: #d9a441;
-  --color-bad: #d96666;
-  --color-info: #6c9ee6;
-  --color-review: #a08bd9;
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --color-canvas: #08090c;
+  --color-surface: #0e1015;
+  --color-surface2: #141820;
+  --color-line: #1d222b;
+  --color-line2: #2b3240;
+  --color-ink: #eceff4;
+  --color-muted: #8b94a3;
+  --color-faint: #5b6472;
+  --color-accent: #d4b26f;
+  --color-accent-ink: #141008;
+  --color-ok: #5ec28e;
+  --color-warn: #dfa944;
+  --color-bad: #e06c6c;
+  --color-info: #6fa3eb;
+  --color-review: #a790e2;
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
 :root {
@@ -39,7 +40,29 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: "cv11", "ss01", "tnum";
+  font-feature-settings: "tnum";
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Subtle architectural coordinate grid for control-plane depth */
+.bg-telemetry-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--color-line) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-line) 55%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Top-edge hairline highlight giving panels physical instrument depth */
+.panel-surface {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-surface2) 45%, var(--color-surface)) 0%,
+    var(--color-surface) 38%
+  );
+  box-shadow: inset 0 1px 0 0 color-mix(in srgb, white 4%, transparent);
 }
 
 ::selection {

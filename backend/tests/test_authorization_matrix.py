@@ -62,6 +62,7 @@ PROBES = [
         write=True,
     ),
     P("POST", "/agents/heartbeat", {}, self_ok=True, agent_only=True),
+    P("POST", "/agents/sync", {}, self_ok=True, agent_only=True),
     P("GET", "/agents/{alpha_id}"),
     P("PATCH", "/agents/{alpha_id}/status", {"status": "busy"}, write=True),
     P("POST", "/agents/{alpha_id}/credentials/rotate", write=True),
