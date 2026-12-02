@@ -1,4 +1,5 @@
 import type { LiveEvent } from "../types/api";
+import { defaultWebSocketUrl } from "./endpoints";
 
 export type ConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "closed";
 
@@ -22,8 +23,7 @@ const AUTH_FAILED = 4401;
 const FORBIDDEN = 4403;
 
 export function defaultSocketUrl(): string {
-  const proto = window.location.protocol === "https:" ? "wss" : "ws";
-  return `${proto}://${window.location.host}/api/v1/ws`;
+  return defaultWebSocketUrl();
 }
 
 /**

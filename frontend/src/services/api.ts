@@ -19,8 +19,9 @@ import type {
   Workflow,
   WorkflowDetail,
 } from "../types/api";
+import { apiBaseUrl } from "./endpoints";
 
-const BASE = "/api/v1";
+const BASE = apiBaseUrl;
 const REFRESH_KEY = "claudebridge.refresh";
 
 export class ApiError extends Error {

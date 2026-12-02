@@ -1,5 +1,52 @@
 # Production deployment
 
+## Render + Supabase
+
+For a low-cost public deployment, run the API as a Render Docker Web Service,
+the dashboard as a Render Static Site, and PostgreSQL on Supabase.
+
+### Backend Web Service
+
+Set the Render service root directory to `backend`, Docker build context to `.`,
+and Dockerfile path to `Dockerfile`. Use `/api/v1/health` as the health-check
+path. On Render's free tier, use this Docker Command to migrate before starting:
+
+```sh
+/bin/sh -c alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port $PORT
+```
+
+Set `DATABASE_URL` to Supabase's **Session pooler** URI with the SQLAlchemy
+driver prefix and TLS enabled:
+
+```text
+postgresql+psycopg://postgres.PROJECT_REF:URL_ENCODED_PASSWORD@POOLER_HOST:5432/postgres?sslmode=require
+```
+
+Do not include brackets around the password. Percent-encode special password
+characters. Set `APP_ENV=production`, a generated `JWT_SECRET`,
+`TRUST_PROXY_HEADERS=true`, and `MCP_ALLOWED_HOSTS` to the Render API hostname.
+
+### Dashboard Static Site
+
+Create a separate Render Static Site from the same repository:
+
+```text
+Root Directory: frontend
+Build Command: npm ci && npm run build
+Publish Directory: dist
+```
+
+Set these build-time environment variables, replacing the hostname if the API
+service uses another name:
+
+```text
+VITE_API_BASE_URL=https://claudebridge-backend.onrender.com/api/v1
+VITE_WS_URL=wss://claudebridge-backend.onrender.com/api/v1/ws
+```
+
+After Render assigns the static-site URL, set the backend's `CORS_ORIGINS` to
+that exact `https://...onrender.com` origin (replace the temporary `*`).
+
 ClaudeBridge runs as one Docker Compose stack: Caddy terminates HTTPS, FastAPI serves REST/MCP/WebSockets, nginx serves the React dashboard, and PostgreSQL stores persistent state. Only Caddy publishes host ports.
 
 ## Prerequisites
