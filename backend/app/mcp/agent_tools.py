@@ -1,0 +1,77 @@
+import uuid
+from typing import Annotated, Any
+
+from mcp.server.mcpserver import MCPServer
+from pydantic import Field
+
+from app.mcp.context import with_agent
+from app.models.enums import AgentStatus
+from app.services import agent_service
+from app.services.presenters import agent_out
+
+
+def register(mcp: MCPServer) -> None:
+    @mcp.tool()
+    async def register_agent(
+        display_name: Annotated[str, Field(min_length=1, max_length=120)],
+        role: Annotated[str, Field(min_length=1, max_length=120)],
+        capabilities: dict[str, Any],
+        runner_version: Annotated[str, Field(max_length=64)] = "",
+    ) -> dict:
+        """Describe this agent to the workspace (name, role, capabilities, runner version).
+
+        The agent's identity comes from its credential; this updates its profile and marks it online.
+        """
+        return await with_agent(
+            lambda db, agent: agent_out(
+                agent_service.update_profile(
+                    db,
+                    agent,
+                    name=display_name,
+                    role=role,
+                    capabilities=capabilities,
+                    runner_version=runner_version or None,
+                )
+            ).model_dump(mode="json")
+        )
+
+    @mcp.tool()
+    async def get_agent_status(agent_id: uuid.UUID | None = None) -> dict:
+        """Status and last heartbeat of an agent in your workspace (default: yourself)."""
+
+        def run(db, agent):
+            target = agent
+            if agent_id:
+                target = agent_service.get_agent(db, agent.workspace_id, agent_id)
+            return agent_out(target).model_dump(mode="json")
+
+        return await with_agent(run)
+
+    @mcp.tool()
+    async def list_agents() -> list[dict]:
+        """Agents visible to you (everyone in your workspace) with effective online/offline status."""
+        return await with_agent(
+            lambda db, agent: [
+                agent_out(a).model_dump(mode="json")
+                for a in agent_service.list_agents(db, agent.workspace_id)
+            ]
+        )
+
+    @mcp.tool()
+    async def heartbeat(
+        status: AgentStatus = AgentStatus.ONLINE,
+        runner_version: Annotated[str, Field(max_length=64)] = "",
+        health: dict[str, Any] | None = None,
+    ) -> dict:
+        """Report liveness and runner health. Agents with no heartbeat for ~90s show as offline."""
+        return await with_agent(
+            lambda db, agent: agent_out(
+                agent_service.heartbeat(
+                    db,
+                    agent,
+                    status=status,
+                    runner_version=runner_version or None,
+                    health=health or {},
+                )
+            ).model_dump(mode="json")
+        )

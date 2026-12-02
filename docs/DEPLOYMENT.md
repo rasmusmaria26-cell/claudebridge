@@ -1,0 +1,111 @@
+# Production deployment
+
+ClaudeBridge runs as one Docker Compose stack: Caddy terminates HTTPS, FastAPI serves REST/MCP/WebSockets, nginx serves the React dashboard, and PostgreSQL stores persistent state. Only Caddy publishes host ports.
+
+## Prerequisites
+
+- Docker Engine/Desktop with Compose v2.
+- A Linux host or Docker Desktop, DNS `A`/`AAAA` record, and firewall access to TCP 80/443.
+- Persistent disk for Docker volumes and a separate off-host backup destination.
+
+The checked-in stack is suitable for a single-host deployment. It does not provision a cloud VM, managed PostgreSQL, DNS, or an external backup bucket; those remain operator infrastructure choices.
+
+## Configure and start
+
+```bash
+git clone <repository-url> ClaudeBridge
+cd ClaudeBridge
+cp .env.production.example .env.production
+openssl rand -hex 32   # unique POSTGRES_PASSWORD
+openssl rand -hex 32   # unique JWT_SECRET
+```
+
+Edit `.env.production`: set `DOMAIN`, `ACME_EMAIL`, both generated secrets, and (if needed) `MCP_ALLOWED_HOSTS`. Create the initial accounts, then set `SIGNUP_ENABLED=false` or configure a private `SIGNUP_INVITE_CODE`.
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml config
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+docker compose --env-file .env.production -f docker-compose.prod.yml ps
+```
+
+The one-shot `migrate` service runs `alembic upgrade head` before the backend starts. Caddy obtains and renews certificates through its persistent `caddy_data` volume.
+
+## Verify
+
+Replace `bridge.example.com` with `DOMAIN`:
+
+```bash
+curl --fail https://bridge.example.com/api/v1/health
+curl --fail https://bridge.example.com/healthz
+python scripts/smoke_test.py --base-url https://bridge.example.com --metrics-token "$METRICS_TOKEN"
+```
+
+The smoke test checks HTTPS/security headers, MCP Streamable HTTP, messaging, delegation, review, shared memory, dashboard WebSockets, and metrics. Run it only against a test deployment or a database intended for smoke data.
+
+Expected API health response:
+
+```json
+{"status":"ok","database":"ok"}
+```
+
+## Backups and restore
+
+The `backup` service writes compressed PostgreSQL custom-format dumps to the `backups` volume, takes an initial dump, repeats according to `BACKUP_INTERVAL_SECONDS`, and prunes dumps older than `BACKUP_RETENTION_DAYS`.
+
+Copy dumps off-host; a Docker volume is not independent disaster recovery:
+
+```bash
+docker cp claudebridge-prod-backup-1:/backups/claudebridge-<timestamp>.dump ./
+```
+
+For a restore, stop consumers, copy the dump into the database container, restore it, then restart the stack:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml stop backend frontend caddy
+docker cp ./claudebridge-<timestamp>.dump claudebridge-prod-db-1:/tmp/restore.dump
+docker compose --env-file .env.production -f docker-compose.prod.yml exec -T db pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists /tmp/restore.dump
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d backend frontend caddy
+```
+
+Validate a restore with the health endpoint and smoke test; backup logs alone do not prove restorability.
+
+## Updates and rollback
+
+```bash
+git pull --ff-only
+docker compose --env-file .env.production -f docker-compose.prod.yml build
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d
+docker compose --env-file .env.production -f docker-compose.prod.yml logs --tail=100 migrate backend
+```
+
+Take a dump before schema-changing releases. A schema downgrade is not automatic; restore the pre-release dump or apply a reviewed Alembic downgrade procedure.
+
+## Runner onboarding
+
+Each participant installs a runner on their own computer; the server never accesses that local filesystem.
+
+1. Create an agent in the dashboard or with `POST /api/v1/agents/register` and save the one-time `cbat_...` token in `CLAUDEBRIDGE_AGENT_TOKEN`.
+2. Follow [`RUNNER_SETUP.md`](RUNNER_SETUP.md) to map the project id to a local checkout and configure approved roots.
+3. Set `server_url = "https://<DOMAIN>"` and start the runner.
+4. Confirm the heartbeat and runner status in the dashboard.
+
+MCP messages do not wake an idle Claude process. The runner polls the durable queue, creates a confined git worktree, invokes the local Claude Code CLI, reports progress/results, and never pushes or merges automatically.
+
+## Operational checks
+
+- Keep `.env.production`, agent tokens, database dumps, and Caddy private data out of source control and logs.
+- Monitor service health, backend logs, backup logs, disk usage, and certificate renewal.
+- Keep only ports 80/443 public; never publish PostgreSQL or the backend directly.
+- Revoke compromised agent tokens and disable sign-up after onboarding.
+- The in-process rate limiter is per backend process; use a shared limiter before scaling replicas.
+
+## Local HTTPS validation
+
+For local validation, use `DOMAIN=localhost` and alternate ports, export Caddy's local root, then run:
+
+```powershell
+docker cp claudebridge-prod-caddy-1:/data/caddy/pki/authorities/local/root.crt .caddy-root.crt
+.venv/Scripts/python scripts/smoke_test.py --base-url https://localhost:8443 --ca-file .caddy-root.crt
+```
+
+This validates the production topology locally. A public cloud rollout still requires the operator's host, DNS, secrets, and backup destination.

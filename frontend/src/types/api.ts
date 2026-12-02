@@ -1,0 +1,262 @@
+export type AgentStatus = "offline" | "online" | "busy" | "idle" | "error";
+export type TaskStatus =
+  | "pending"
+  | "assigned"
+  | "accepted"
+  | "running"
+  | "submitted"
+  | "reviewing"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "blocked";
+export type Priority = "low" | "normal" | "high" | "urgent";
+export type DeliveryStatus = "queued" | "delivered" | "read" | "failed";
+export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
+export type RiskLevel = "low" | "medium" | "high";
+export type WorkflowStatus = "draft" | "running" | "paused" | "completed" | "failed" | "cancelled";
+export type StepStatus =
+  | "waiting"
+  | "awaiting_approval"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "skipped";
+export type DecisionStatus = "proposed" | "approved" | "rejected" | "superseded";
+
+export interface User {
+  id: string;
+  email: string;
+  display_name: string;
+}
+export interface Workspace {
+  id: string;
+  name: string;
+  role: "owner" | "admin" | "member" | "viewer";
+}
+export interface TokenResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+}
+export interface AuthConfig {
+  signup_enabled: boolean;
+  invite_code_required: boolean;
+}
+export interface Member {
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: "owner" | "admin" | "member" | "viewer";
+}
+export interface Me {
+  user: User;
+  workspaces: Workspace[];
+}
+
+export interface CurrentTask {
+  id: string;
+  title: string;
+  status: string;
+}
+export interface Agent {
+  id: string;
+  workspace_id: string;
+  name: string;
+  role: string;
+  description: string | null;
+  capabilities: Record<string, unknown>;
+  status: AgentStatus;
+  last_seen_at: string | null;
+  runner_version: string | null;
+  runner_health: Record<string, unknown>;
+  current_task: CurrentTask | null;
+}
+export interface AgentRegistration {
+  agent: Agent;
+  token: string;
+}
+
+export interface Project {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string | null;
+  repository_url: string | null;
+  status: "active" | "archived";
+  created_at: string;
+}
+export interface ProjectMember {
+  agent: Agent;
+  permissions: Record<string, unknown>;
+}
+
+export interface Message {
+  id: string;
+  workspace_id: string;
+  project_id: string | null;
+  sender_agent_id: string;
+  receiver_agent_id: string | null;
+  in_reply_to_id: string | null;
+  message_type: string;
+  subject: string | null;
+  content: Record<string, unknown>;
+  priority: Priority;
+  correlation_id: string | null;
+  delivery_status: DeliveryStatus;
+  created_at: string;
+  delivered_at: string | null;
+  read_at: string | null;
+}
+export interface Page<T> {
+  items: T[];
+  next_cursor: string | null;
+}
+
+export interface Task {
+  id: string;
+  project_id: string;
+  created_by_agent_id: string | null;
+  created_by_user_id: string | null;
+  assigned_agent_id: string | null;
+  parent_task_id: string | null;
+  title: string;
+  description: string;
+  acceptance_criteria: unknown[];
+  priority: Priority;
+  status: TaskStatus;
+  retry_count: number;
+  max_retries: number;
+  timeout_seconds: number;
+  max_turns: number;
+  max_budget_usd: string | null;
+  dependencies: string[];
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+}
+export interface TaskEvent {
+  id: string;
+  task_id: string;
+  agent_id: string | null;
+  event_type: string;
+  event_data: Record<string, unknown>;
+  created_at: string;
+}
+export interface TaskResult {
+  id: string;
+  task_id: string;
+  agent_id: string | null;
+  result_summary: string;
+  artifacts: unknown[];
+  git_branch: string | null;
+  git_commit: string | null;
+  test_results: Record<string, unknown>;
+  execution_metadata: Record<string, unknown>;
+  submitted_at: string;
+}
+export interface TaskDetail extends Task {
+  events: TaskEvent[];
+  results: TaskResult[];
+}
+
+export interface Approval {
+  id: string;
+  workspace_id: string;
+  task_id: string | null;
+  requested_by_agent_id: string | null;
+  action_type: string;
+  action_details: Record<string, unknown>;
+  risk_level: RiskLevel;
+  status: ApprovalStatus;
+  reviewed_by_user_id: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+}
+
+export interface Decision {
+  id: string;
+  project_id: string;
+  title: string;
+  description: string;
+  rationale: string | null;
+  status: DecisionStatus;
+  proposed_by_agent_id: string | null;
+  approved_by_user_id: string | null;
+  supersedes_id: string | null;
+  created_at: string;
+  decided_at: string | null;
+}
+
+export interface WorkflowStep {
+  id: string;
+  key: string;
+  position: number;
+  title: string;
+  depends_on: string[];
+  assigned_agent_id: string | null;
+  requires_approval: boolean;
+  status: StepStatus;
+  status_reason: string | null;
+  task_id: string | null;
+  task_status: TaskStatus | null;
+  approval_id: string | null;
+  approval_status: ApprovalStatus | null;
+}
+export interface Workflow {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  name: string;
+  description: string | null;
+  status: WorkflowStatus;
+  status_reason: string | null;
+  budget_usd: string | null;
+  spent_usd: string;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+}
+export interface WorkflowDetail extends Workflow {
+  steps: WorkflowStep[];
+  progress: Record<string, number>;
+}
+
+export interface Overview {
+  agents: { total: number; online: number; busy: number; idle: number; error: number; offline: number };
+  active_projects: number;
+  tasks_by_status: Record<string, number>;
+  running_tasks: number;
+  pending_approvals: number;
+  running_workflows: number;
+  messages_last_24h: number;
+}
+export interface ActivityItem {
+  id: string;
+  action: string;
+  actor_type: "user" | "agent" | "system";
+  actor_id: string | null;
+  resource_type: string | null;
+  resource_id: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ProjectContext {
+  project: { id: string; name: string; description: string | null; repository_url: string | null };
+  sections: Record<string, { id: string; title: string; content: string; truncated: boolean; version: number; updated_at: string }[]>;
+  approved_decisions: Decision[];
+  task_counts: Record<string, number>;
+}
+
+export interface LiveEvent {
+  workspace_id: string;
+  kind: string;
+  resource_type: string | null;
+  resource_id: string | null;
+  data: Record<string, unknown>;
+  ts: string;
+}

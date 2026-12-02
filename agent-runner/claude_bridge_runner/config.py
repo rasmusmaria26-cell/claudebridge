@@ -1,0 +1,167 @@
+"""Runner configuration: TOML file + environment. Secrets come only from the environment."""
+
+import os
+import tomllib
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+TOKEN_ENV = "CLAUDEBRIDGE_AGENT_TOKEN"
+
+DEFAULT_ALLOWED_TOOLS = (
+    "Read",
+    "Glob",
+    "Grep",
+    "Edit",
+    "Write",
+    "Bash(git status *)",
+    "Bash(git diff *)",
+    "Bash(git log *)",
+    "Bash(git add *)",
+    "Bash(git commit *)",
+)
+DEFAULT_DENIED_TOOLS = (
+    "Bash(git push *)",
+    "Bash(rm *)",
+    "Bash(curl *)",
+    "Bash(wget *)",
+    "WebFetch",
+)
+# Modes that would let Claude act without any permission checks are never accepted.
+FORBIDDEN_PERMISSION_MODES = frozenset({"bypassPermissions"})
+ALLOWED_PERMISSION_MODES = frozenset({"acceptEdits", "dontAsk", "plan", "manual", "auto"})
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class ProjectConfig:
+    id: str
+    path: Path
+    base_branch: str | None = None
+    extra_allowed_tools: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class RunnerConfig:
+    server_url: str
+    agent_token: str = field(repr=False)  # never printed or logged
+    agent_name: str
+    approved_roots: tuple[Path, ...]
+    worktrees_dir: Path
+    state_dir: Path
+    projects: dict[str, ProjectConfig]
+    claude_command: tuple[str, ...] = ("claude",)
+    max_timeout_seconds: int = 3600
+    max_turns: int = 40
+    max_budget_usd: float | None = 5.0
+    permission_mode: str = "acceptEdits"
+    allowed_tools: tuple[str, ...] = DEFAULT_ALLOWED_TOOLS
+    denied_tools: tuple[str, ...] = DEFAULT_DENIED_TOOLS
+    poll_interval_seconds: float = 5.0  # the larger of this and the server's value is used
+    request_timeout_seconds: float = 30.0
+    max_retry_attempts: int = 5
+    backoff_base_seconds: float = 1.0
+    backoff_max_seconds: float = 60.0
+    require_git: bool = True
+    auto_commit: bool = True
+    kill_grace_seconds: float = 5.0
+
+
+def _resolve(p: str | os.PathLike) -> Path:
+    return Path(p).expanduser().resolve()
+
+
+def within(child: Path, root: Path) -> bool:
+    return child == root or root in child.parents
+
+
+def load_config(path: str | os.PathLike, env: dict[str, str] | None = None) -> RunnerConfig:
+    env = dict(os.environ) if env is None else env
+    try:
+        raw = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ConfigError(f"Config file not found: {path}") from None
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"Invalid TOML in {path}: {exc}") from None
+    return build_config(raw, env)
+
+
+def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
+    token = env.get(TOKEN_ENV, "").strip()
+    if not token:
+        raise ConfigError(
+            f"Set {TOKEN_ENV} in the environment (the agent token is never read from a file)"
+        )
+    for key in ("server_url", "agent_name", "approved_roots", "worktrees_dir", "state_dir"):
+        if key not in raw:
+            raise ConfigError(f"Missing required setting: {key}")
+
+    server_url = str(raw["server_url"]).rstrip("/")
+    host = server_url.split("://", 1)[-1].split("/", 1)[0].split(":")[0]
+    local = host in ("localhost", "127.0.0.1", "::1")
+    if not server_url.startswith("https://") and not (server_url.startswith("http://") and local):
+        raise ConfigError("server_url must use https:// (plain http is only allowed for localhost)")
+
+    mode = raw.get("permission_mode", "acceptEdits")
+    if mode in FORBIDDEN_PERMISSION_MODES or mode not in ALLOWED_PERMISSION_MODES:
+        raise ConfigError(f"permission_mode '{mode}' is not allowed")
+    allowed = tuple(raw.get("allowed_tools", DEFAULT_ALLOWED_TOOLS))
+    if any(t.strip() in ("Bash", "Bash(*)") for t in allowed):
+        raise ConfigError(
+            "Unrestricted Bash access is not allowed; list specific Bash(...) patterns"
+        )
+
+    roots = tuple(_resolve(r) for r in raw["approved_roots"])
+    if not roots:
+        raise ConfigError("approved_roots must not be empty")
+    worktrees = _resolve(raw["worktrees_dir"])
+    if not any(within(worktrees, r) for r in roots):
+        raise ConfigError("worktrees_dir must be inside an approved root")
+
+    projects: dict[str, ProjectConfig] = {}
+    for p in raw.get("projects", []):
+        try:
+            pid = str(uuid.UUID(str(p["id"])))
+        except (KeyError, ValueError):
+            raise ConfigError(f"Invalid project id in config: {p.get('id')!r}") from None
+        ppath = _resolve(p["path"])
+        if not any(within(ppath, r) for r in roots):
+            raise ConfigError(f"Project {pid} path {ppath} is outside approved_roots")
+        projects[pid] = ProjectConfig(
+            id=pid,
+            path=ppath,
+            base_branch=p.get("base_branch"),
+            extra_allowed_tools=tuple(p.get("extra_allowed_tools", ())),
+        )
+
+    cmd = raw.get("claude_command", ["claude"])
+    if isinstance(cmd, str):
+        cmd = [cmd]
+    budget = raw.get("max_budget_usd", 5.0)
+    return RunnerConfig(
+        server_url=server_url,
+        agent_token=token,
+        agent_name=str(raw["agent_name"]),
+        approved_roots=roots,
+        worktrees_dir=worktrees,
+        state_dir=_resolve(raw["state_dir"]),
+        projects=projects,
+        claude_command=tuple(cmd),
+        max_timeout_seconds=int(raw.get("max_timeout_seconds", 3600)),
+        max_turns=int(raw.get("max_turns", 40)),
+        max_budget_usd=float(budget) if budget is not None else None,
+        permission_mode=mode,
+        allowed_tools=allowed,
+        denied_tools=tuple(raw.get("denied_tools", DEFAULT_DENIED_TOOLS)),
+        poll_interval_seconds=float(raw.get("poll_interval_seconds", 5.0)),
+        request_timeout_seconds=float(raw.get("request_timeout_seconds", 30.0)),
+        max_retry_attempts=int(raw.get("max_retry_attempts", 5)),
+        backoff_base_seconds=float(raw.get("backoff_base_seconds", 1.0)),
+        backoff_max_seconds=float(raw.get("backoff_max_seconds", 60.0)),
+        require_git=bool(raw.get("require_git", True)),
+        auto_commit=bool(raw.get("auto_commit", True)),
+        kill_grace_seconds=float(raw.get("kill_grace_seconds", 5.0)),
+    )

@@ -1,0 +1,80 @@
+import uuid
+from collections.abc import Iterator
+from typing import Annotated
+
+from fastapi import Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+from app.database.session import SessionLocal
+from app.models import Agent, User
+from app.services import access, agent_service, auth_service
+from app.services.actor import Actor
+from app.utils.errors import AuthenticationError, PermissionDenied
+from app.utils.security import decode_access_token
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def get_db() -> Iterator[Session]:
+    # Services own their transactions and commit explicitly.
+    with SessionLocal() as session:
+        yield session
+
+
+DbSession = Annotated[Session, Depends(get_db)]
+
+
+Principal = Actor  # the authenticated caller (user or agent); built only from a verified credential
+
+
+def get_principal(
+    db: DbSession,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Principal:
+    if creds is None:
+        raise AuthenticationError("Missing bearer token")
+    token = creds.credentials
+    if token.startswith(f"{agent_service.AGENT_TOKEN_PREFIX}_"):
+        agent = agent_service.authenticate_token(db, token)
+        if agent is None:
+            raise AuthenticationError("Invalid, expired or revoked agent token")
+        return Principal(agent=agent)
+    user_id = decode_access_token(token)
+    user = auth_service.get_user(db, user_id) if user_id else None
+    if user is None:
+        raise AuthenticationError("Invalid or expired token")
+    return Principal(user=user)
+
+
+AnyPrincipal = Annotated[Principal, Depends(get_principal)]
+
+
+def get_current_user(principal: AnyPrincipal) -> User:
+    if principal.user is None:
+        raise PermissionDenied("This endpoint requires a user token")
+    return principal.user
+
+
+def get_current_agent(principal: AnyPrincipal) -> Agent:
+    if principal.agent is None:
+        raise PermissionDenied("This endpoint requires an agent token")
+    return principal.agent
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+CurrentAgent = Annotated[Agent, Depends(get_current_agent)]
+
+
+def resolve_workspace_id(
+    db: Session, principal: Principal, workspace_id: uuid.UUID | None
+) -> uuid.UUID:
+    """Agents are pinned to their own workspace; users must name one they belong to."""
+    if principal.agent is not None:
+        if workspace_id is not None and workspace_id != principal.agent.workspace_id:
+            raise PermissionDenied("Agent token is not valid for that workspace")
+        return principal.agent.workspace_id
+    if workspace_id is None:
+        raise PermissionDenied("workspace_id is required")
+    access.require_workspace_role(db, principal.user, workspace_id)
+    return workspace_id

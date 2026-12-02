@@ -1,0 +1,39 @@
+# Edge proxy: automatic HTTPS (Let's Encrypt for a real DOMAIN; a local CA for DOMAIN=localhost),
+# HTTP -> HTTPS redirect, and routing of /api + /mcp to the API and everything else to the dashboard.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Defence in depth; the API also enforces its own limit.
+	request_body {
+		max_size 2MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		-Server
+	}
+
+	# API, MCP (Streamable HTTP) and the dashboard WebSocket. Streaming responses must not be buffered.
+	@backend path /api/* /mcp /mcp/*
+	handle @backend {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+			# Caddy overwrites X-Forwarded-For with the real client address (the API trusts the
+			# right-most hop when TRUST_PROXY_HEADERS=true).
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:8080
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

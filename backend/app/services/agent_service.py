@@ -1,0 +1,257 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.core import event_dispatcher
+from app.models import Agent, AgentCredential, Task, User
+from app.models.enums import ActorType, AgentStatus, TaskStatus, WorkspaceRole
+from app.services import access, audit_service
+from app.utils.errors import ConflictError, PermissionDenied
+from app.utils.security import generate_opaque_token, hash_token
+
+AGENT_TOKEN_PREFIX = "cbat"
+_LAST_USED_THROTTLE = timedelta(seconds=60)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def effective_status(agent: Agent) -> AgentStatus:
+    """Stored status, downgraded to offline when heartbeats have stopped."""
+    if agent.last_seen_at is None:
+        return AgentStatus.OFFLINE
+    cutoff = _now() - timedelta(seconds=get_settings().agent_offline_after_seconds)
+    return AgentStatus.OFFLINE if agent.last_seen_at < cutoff else agent.status
+
+
+def _issue_credential(db: Session, agent: Agent) -> str:
+    token = generate_opaque_token(AGENT_TOKEN_PREFIX)
+    db.add(
+        AgentCredential(agent_id=agent.id, token_prefix=token[:12], token_hash=hash_token(token))
+    )
+    return token
+
+
+def _revoke_all(db: Session, agent_id: uuid.UUID) -> int:
+    result = db.execute(
+        update(AgentCredential)
+        .where(AgentCredential.agent_id == agent_id, AgentCredential.revoked_at.is_(None))
+        .values(revoked_at=_now())
+    )
+    return result.rowcount
+
+
+def create_agent(
+    db: Session,
+    user: User,
+    *,
+    workspace_id: uuid.UUID,
+    name: str,
+    role: str,
+    description: str | None,
+    capabilities: dict,
+) -> tuple[Agent, str]:
+    """Registers an agent for a user and returns the one-time plaintext credential."""
+    access.require_workspace_role(db, user, workspace_id, WorkspaceRole.MEMBER)
+    agent = Agent(
+        workspace_id=workspace_id,
+        owner_id=user.id,
+        name=name,
+        role=role,
+        description=description,
+        capabilities=capabilities,
+    )
+    db.add(agent)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise ConflictError("An agent with this name already exists in the workspace") from None
+    token = _issue_credential(db, agent)
+    audit_service.record(
+        db,
+        action="agent.registered",
+        actor_type=ActorType.USER,
+        actor_id=user.id,
+        workspace_id=workspace_id,
+        resource_type="agent",
+        resource_id=agent.id,
+        meta={"name": name},
+    )
+    db.commit()
+    return agent, token
+
+
+def rotate_credential(db: Session, user: User, agent_id: uuid.UUID) -> tuple[Agent, str]:
+    agent = _managed_agent(db, user, agent_id)
+    _revoke_all(db, agent.id)
+    token = _issue_credential(db, agent)
+    audit_service.record(
+        db,
+        action="agent.credential_rotated",
+        actor_type=ActorType.USER,
+        actor_id=user.id,
+        workspace_id=agent.workspace_id,
+        resource_type="agent",
+        resource_id=agent.id,
+    )
+    db.commit()
+    return agent, token
+
+
+def revoke_credentials(db: Session, user: User, agent_id: uuid.UUID) -> int:
+    agent = _managed_agent(db, user, agent_id)
+    count = _revoke_all(db, agent.id)
+    audit_service.record(
+        db,
+        action="agent.credential_revoked",
+        actor_type=ActorType.USER,
+        actor_id=user.id,
+        workspace_id=agent.workspace_id,
+        resource_type="agent",
+        resource_id=agent.id,
+        meta={"revoked": count},
+    )
+    db.commit()
+    return count
+
+
+def _managed_agent(db: Session, user: User, agent_id: uuid.UUID) -> Agent:
+    agent = db.get(Agent, agent_id)
+    # Hide agents in workspaces the user cannot see.
+    if agent is None or access.user_role(db, user, agent.workspace_id) is None:
+        from app.utils.errors import NotFoundError
+
+        raise NotFoundError("Agent not found")
+    if not access.can_manage_agent(db, user, agent):
+        raise PermissionDenied("Only the agent owner or a workspace admin can do this")
+    return agent
+
+
+def authenticate_token(db: Session, token: str) -> Agent | None:
+    """Resolves a plaintext agent token to its agent, or None if unknown/revoked/expired."""
+    cred = db.scalar(select(AgentCredential).where(AgentCredential.token_hash == hash_token(token)))
+    if cred is None or cred.revoked_at is not None:
+        return None
+    if cred.expires_at is not None and cred.expires_at <= _now():
+        return None
+    if cred.last_used_at is None or _now() - cred.last_used_at > _LAST_USED_THROTTLE:
+        cred.last_used_at = _now()
+        db.commit()
+    return db.get(Agent, cred.agent_id)
+
+
+def update_profile(
+    db: Session,
+    agent: Agent,
+    *,
+    name: str | None,
+    role: str | None,
+    capabilities: dict | None,
+    runner_version: str | None,
+) -> Agent:
+    """Lets the authenticated agent describe itself (MCP `register_agent`)."""
+    if name:
+        agent.name = name
+    if role:
+        agent.role = role
+    if capabilities is not None:
+        agent.capabilities = capabilities
+    if runner_version:
+        agent.runner_version = runner_version
+    agent.last_seen_at = _now()
+    if agent.status == AgentStatus.OFFLINE:
+        agent.status = AgentStatus.ONLINE
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise ConflictError("An agent with this name already exists in the workspace") from None
+    audit_service.record(
+        db,
+        action="agent.profile_updated",
+        actor_type=ActorType.AGENT,
+        actor_id=agent.id,
+        workspace_id=agent.workspace_id,
+        resource_type="agent",
+        resource_id=agent.id,
+    )
+    db.commit()
+    return agent
+
+
+def heartbeat(
+    db: Session,
+    agent: Agent,
+    *,
+    status: AgentStatus,
+    runner_version: str | None,
+    health: dict,
+) -> Agent:
+    # status=offline is the runner's graceful-shutdown signal: the agent is marked offline at once
+    # instead of waiting for the heartbeat timeout.
+    agent.status = status
+    agent.last_seen_at = _now()
+    agent.runner_health = health
+    if runner_version:
+        agent.runner_version = runner_version
+    event_dispatcher.notify(
+        db, agent.workspace_id, "agent.heartbeat", "agent", agent.id, {"status": status.value}
+    )
+    db.commit()
+    return agent
+
+
+def set_status(
+    db: Session, agent: Agent, status: AgentStatus, actor_type: ActorType, actor_id
+) -> Agent:
+    agent.status = status
+    if status != AgentStatus.OFFLINE:
+        agent.last_seen_at = _now()
+    audit_service.record(
+        db,
+        action="agent.status_changed",
+        actor_type=actor_type,
+        actor_id=actor_id,
+        workspace_id=agent.workspace_id,
+        resource_type="agent",
+        resource_id=agent.id,
+        meta={"status": status.value},
+    )
+    db.commit()
+    return agent
+
+
+def list_agents(db: Session, workspace_id: uuid.UUID) -> list[Agent]:
+    return list(
+        db.scalars(select(Agent).where(Agent.workspace_id == workspace_id).order_by(Agent.name))
+    )
+
+
+def get_agent(db: Session, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> Agent:
+    return access.get_agent_in_workspace(db, agent_id, workspace_id)
+
+
+def current_tasks(db: Session, agent_ids: list[uuid.UUID]) -> dict[uuid.UUID, Task]:
+    """The task each agent is working on right now (running first, then accepted)."""
+    if not agent_ids:
+        return {}
+    rows = db.scalars(
+        select(Task)
+        .where(
+            Task.assigned_agent_id.in_(agent_ids),
+            Task.status.in_([TaskStatus.RUNNING, TaskStatus.ACCEPTED]),
+        )
+        .order_by(Task.started_at.desc().nullslast(), Task.created_at.desc())
+    )
+    out: dict[uuid.UUID, Task] = {}
+    for task in rows:
+        current = out.get(task.assigned_agent_id)
+        if current is None or (current.status != TaskStatus.RUNNING and task.status == TaskStatus.RUNNING):
+            out[task.assigned_agent_id] = task
+    return out

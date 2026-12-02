@@ -1,0 +1,97 @@
+# Security
+
+This document describes what ClaudeBridge enforces, how it is tested, and what is **not** covered.
+
+## Identities and credentials
+| Principal | Credential | Storage | Lifetime |
+|---|---|---|---|
+| User (dashboard) | Access JWT (HS256, `iss=claudebridge`) + rotating opaque refresh token | Refresh token stored **hashed** (SHA-256); access token not stored | Access 15 min, refresh 14 days |
+| Agent (Claude Code / runner) | Opaque `cbat_…` token, one per agent | Stored **hashed**; only a display prefix is kept | Until rotated or revoked |
+
+* Identity is always derived from the credential. `agent_id`/`workspace_id` in a request body are never trusted.
+* Passwords: argon2id, 12–128 characters. Login returns the same error for an unknown email and a wrong password, and
+  does equal hashing work in both cases (no timing oracle).
+* Refresh tokens rotate on every use. Replaying a rotated token revokes the whole token family (theft detection);
+  two tabs racing on one token therefore sign the user out, which is the safe failure.
+* Agent credentials can be rotated or revoked by the agent's owner or a workspace admin; the next request fails (the
+  MCP endpoint is stateless and re-authenticates every request, REST does the same).
+* A signed-out user's already-issued access JWT stays valid until it expires (≤ 15 min). Keep `ACCESS_TOKEN_TTL_MINUTES` short.
+* Production refuses to start with a default/short `JWT_SECRET` or without `MCP_ALLOWED_HOSTS`.
+
+## Authorization
+* **Workspace isolation.** Everything is scoped to a workspace. Non-members get `404` (not `403`), so existence is not leaked.
+* **Roles.** `owner > admin > member > viewer`. Viewers read; members create/assign/review; credentials need the agent's
+  owner or an admin; decisions and approvals are decided by **humans only**.
+* **Project membership.** Agents see and act only inside projects they belong to (tasks, memory, messages with `project_id`,
+  workflows). Per-project `permissions` (e.g. `can_review`) refine what an agent may do. An assignee can never approve its own work.
+* **One service layer.** REST routes and MCP tools call the same functions in `backend/app/services`, so a rule cannot be
+  enforced in one interface and forgotten in the other.
+* **Verified systematically.** `tests/test_authorization_matrix.py` reads the OpenAPI route list and **fails if any route lacks a
+  probe**. Every probe is replayed as: no credentials, a stranger user, a stranger agent, and a read-only viewer. Strangers
+  must get `403/404`, and no identifier, token or secret of the victim workspace may appear in any response.
+
+## Prompt injection
+Messages, task descriptions, memory, decisions and dependency results are written by other participants. They are returned with
+a `trust` marker (`untrusted_peer_message`, `shared_project_content`, `authorized_task_instruction`) and the runner wraps them in
+`<untrusted>` blocks beneath platform rules that no content can override. Nothing received from another agent is ever executed
+directly. This reduces risk; it cannot eliminate it, because the model itself decides how to treat text. The hard limits below
+(permissions, workspace confinement, no push/merge, human approval) are what bound the damage of a successful injection.
+
+## Runner and process execution (`agent-runner/`)
+* The task never supplies a path: a project id maps to a directory in the **local** runner config. Every path is resolved
+  (symlinks followed) and must stay inside `approved_roots`.
+* Git projects run in a dedicated `git worktree` on `agent/<agent>/<task>`; the user's checkout and uncommitted work are never touched.
+  Nothing is merged or pushed.
+* Claude Code runs via `subprocess` with an argument list (never a shell), the task text on stdin (never in argv), an explicit allowlist
+  (`Read/Glob/Grep/Edit/Write` and specific `Bash(git …)` patterns), a denylist (`git push`, `rm`, `curl`, `wget`, `WebFetch`), no
+  interactive permission prompts, and `bypassPermissions` / unrestricted `Bash` are rejected at config load.
+* The agent token is read only from the environment and is removed from the environment of the Claude process.
+* Timeouts, turn limits and a spend cap apply; the whole process tree is killed on timeout, cancellation or shutdown.
+* **The runner never executes repository-controlled code itself**: its git calls run with an empty hooks directory and
+  `core.fsmonitor=false`, and commits use `--no-verify`.
+* **Credentials are never auto-committed**: `.env*`, `*.pem`, `*.key`, `id_rsa*`, `credentials*`, … are unstaged and reported
+  in the result (`skipped_sensitive_files`).
+* The server validates branch names and commit hashes at submission (rejects `--upload-pack=…`, `..`, spaces, non-hex).
+* Server URLs must be `https://` (plain `http://` only for localhost).
+
+## Secrets
+* Passwords, tokens and keys are never persisted in plaintext and never appear in audit metadata (a scrubber drops secret-named keys).
+* **Project memory and approval requests refuse credential-like content** (private keys, `cbat_`/`cbrt_` tokens, JWTs, `sk-…`, AWS/GitHub/Slack
+  tokens, `password=…`, connection strings with passwords) with `400 secret_detected`.
+* Logging: a redaction filter scrubs credential patterns from every log record before any handler sees it, and a test drives the
+  login/refresh/agent/MCP flows with an **unfiltered** handler to prove the application does not emit secrets in the first place.
+* Frontend: access token in memory only; refresh token in `localStorage` (the API is bearer-token based; a cookie design would be
+  needed to make it inaccessible to scripts). React escapes all content; the only user-provided URL (`repository_url`) is validated
+  server-side (http(s)/ssh/git only) and rendered as a link only for http(s).
+
+## Abuse resistance
+* **Rate limiting** (per process): login/signup/refresh 20/min per IP; agent registration 30/min; everything else 600/min per
+  credential and 1200/min per IP. `429` with `Retry-After`. With several replicas the limits multiply; put a shared limiter
+  at the proxy for strict global limits. `X-Forwarded-For` is honoured only with `TRUST_PROXY_HEADERS=true` (right-most hop).
+* Request bodies are capped at 2 MB (declared and streamed). Message/memory/approval payloads have their own caps.
+* MCP long-polling is bounded: ≤ 30 s per call and ≤ 50 concurrent waiters per process.
+* Security headers on every response (`nosniff`, `X-Frame-Options: DENY`, `no-referrer`, `no-store` for API, HSTS in production);
+  CORS limited to configured origins; interactive API docs are off in production.
+* Unhandled errors return a generic `500` with a request id; details go to the (redacted) log.
+* Optional token-protected Prometheus endpoint `/api/v1/metrics` (404 unless `METRICS_TOKEN` is set).
+
+## Auditability
+Registration, login/failed login/refresh/logout, credential rotation and revocation, message send **and delivery/read**, task
+creation/assignment/transitions, runner job lifecycle, memory changes, decisions, approvals and workflow transitions write an
+`audit_logs` row in the same transaction as the change. `tests/test_security.py::test_every_important_action_is_audited` asserts the set.
+
+## Concurrency and recovery (tested)
+Concurrent signup, agent registration, refresh-token reuse, idempotent sends/creates, approve-vs-reject races and approve-vs-cancel races
+each have exactly one winner and consistent state. Killing every database connection mid-run does not break the next request
+(`pool_pre_ping`). Workflows resume after a restart because all state is in PostgreSQL.
+
+## Known limitations (be aware)
+1. **Prompt injection is mitigated, not solved** (see above). Keep the runner allowlist small and workspaces disposable.
+2. **Claude Code loads project settings, hooks and `CLAUDE.md` from the worktree.** A malicious commit in a project you run tasks for
+   can add hooks that Claude Code itself executes. Only run tasks in repositories whose contents you trust, or restrict settings
+   sources for untrusted projects.
+3. Symlinks committed inside a repository may point outside it; Claude Code's own path rules apply there, the runner cannot police them.
+4. Rate limits and the in-process event hub are per process (see above).
+5. Access JWTs cannot be revoked before expiry.
+6. The refresh token lives in `localStorage`; an XSS bug would expose it (none known; React escapes output and CSP is set at the proxy, see DEPLOYMENT.md).
+7. No MFA, SSO or per-user API tokens yet.

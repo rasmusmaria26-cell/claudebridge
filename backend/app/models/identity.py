@@ -1,0 +1,110 @@
+import uuid
+from datetime import datetime
+
+from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database.base import Base, created_ts, enum_col, tstz, updated_ts, uuid_pk
+from app.models.enums import AgentStatus, WorkspaceRole
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid_pk]
+    email: Mapped[str] = mapped_column(String(320), unique=True)  # stored lower-cased
+    password_hash: Mapped[str] = mapped_column(String(255))
+    display_name: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[created_ts]
+    updated_at: Mapped[updated_ts]
+
+
+class Workspace(Base):
+    __tablename__ = "workspaces"
+
+    id: Mapped[uuid_pk]
+    name: Mapped[str] = mapped_column(String(120))
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
+    created_at: Mapped[created_ts]
+
+    members: Mapped[list["WorkspaceMember"]] = relationship(back_populates="workspace")
+
+
+class WorkspaceMember(Base):
+    __tablename__ = "workspace_members"
+    __table_args__ = (UniqueConstraint("workspace_id", "user_id"),)
+
+    id: Mapped[uuid_pk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[WorkspaceRole] = enum_col(WorkspaceRole, "workspace_role")
+    created_at: Mapped[created_ts]
+
+    workspace: Mapped[Workspace] = relationship(back_populates="members")
+
+
+class Agent(Base):
+    __tablename__ = "agents"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name"),
+        Index("ix_agents_workspace_id_status", "workspace_id", "status"),
+    )
+
+    id: Mapped[uuid_pk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    role: Mapped[str] = mapped_column(String(120), default="developer", server_default="developer")
+    description: Mapped[str | None] = mapped_column(Text)
+    capabilities: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    status: Mapped[AgentStatus] = enum_col(AgentStatus, "agent_status", AgentStatus.OFFLINE)
+    last_seen_at: Mapped[datetime | None] = tstz()
+    runner_version: Mapped[str | None] = mapped_column(String(64))
+    # Last self-reported runner state (e.g. {"runner_state": "executing", "claude_active": true}).
+    runner_health: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    created_at: Mapped[created_ts]
+    updated_at: Mapped[updated_ts]
+
+
+class AgentCredential(Base):
+    """Per-agent API credential. Only a SHA-256 hash of the token is stored."""
+
+    __tablename__ = "agent_credentials"
+
+    id: Mapped[uuid_pk]
+    agent_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), index=True
+    )
+    token_prefix: Mapped[str] = mapped_column(String(16))  # display only
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[created_ts]
+    last_used_at: Mapped[datetime | None] = tstz()
+    expires_at: Mapped[datetime | None] = tstz()
+    revoked_at: Mapped[datetime | None] = tstz()
+
+
+class RefreshToken(Base):
+    """Opaque rotating refresh token. `family_id` groups a rotation chain for reuse detection."""
+
+    __tablename__ = "refresh_tokens"
+
+    id: Mapped[uuid_pk]
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    family_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[created_ts]
+    expires_at: Mapped[datetime] = tstz(nullable=False)
+    revoked_at: Mapped[datetime | None] = tstz()

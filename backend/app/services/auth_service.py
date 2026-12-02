@@ -1,0 +1,185 @@
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.models import RefreshToken, User, Workspace, WorkspaceMember
+from app.models.enums import ActorType, WorkspaceRole
+from app.services import audit_service
+from app.utils.errors import AuthenticationError, ConflictError
+from app.utils.security import (
+    create_access_token,
+    generate_opaque_token,
+    hash_password,
+    hash_token,
+    verify_password,
+)
+
+
+@dataclass
+class TokenPair:
+    access_token: str
+    refresh_token: str
+    expires_in: int
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def _issue_tokens(db: Session, user: User, family_id: uuid.UUID | None = None) -> TokenPair:
+    settings = get_settings()
+    access, expires_in = create_access_token(user.id)
+    refresh = generate_opaque_token("cbrt")
+    db.add(
+        RefreshToken(
+            user_id=user.id,
+            family_id=family_id or uuid.uuid4(),
+            token_hash=hash_token(refresh),
+            expires_at=_now() + timedelta(days=settings.refresh_token_ttl_days),
+        )
+    )
+    return TokenPair(access, refresh, expires_in)
+
+
+def signup(db: Session, *, email: str, password: str, display_name: str) -> tuple[User, Workspace]:
+    """Creates a user and their initial workspace (with an owner membership)."""
+    email = _normalize_email(email)
+    if db.scalar(select(User.id).where(User.email == email)):
+        raise ConflictError("An account with this email already exists", code="email_taken")
+    user = User(email=email, password_hash=hash_password(password), display_name=display_name)
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError:  # lost a race with a concurrent signup
+        db.rollback()
+        raise ConflictError(
+            "An account with this email already exists", code="email_taken"
+        ) from None
+    workspace = Workspace(name=f"{display_name}'s workspace", owner_id=user.id)
+    db.add(workspace)
+    db.flush()
+    db.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role=WorkspaceRole.OWNER))
+    audit_service.record(
+        db,
+        action="user.signup",
+        actor_type=ActorType.USER,
+        actor_id=user.id,
+        workspace_id=workspace.id,
+        resource_type="user",
+        resource_id=user.id,
+    )
+    db.commit()
+    return user, workspace
+
+
+def login(db: Session, *, email: str, password: str) -> TokenPair:
+    user = db.scalar(select(User).where(User.email == _normalize_email(email)))
+    # verify_password does equal work whether or not the user exists (timing safety).
+    ok = verify_password(password, user.password_hash if user else None)
+    if not user or not ok:
+        audit_service.record(
+            db,
+            action="auth.login_failed",
+            actor_type=ActorType.SYSTEM,
+            actor_id=user.id if user else None,
+        )
+        db.commit()
+        raise AuthenticationError("Invalid email or password", code="invalid_credentials")
+    tokens = _issue_tokens(db, user)
+    audit_service.record(
+        db,
+        action="auth.login",
+        actor_type=ActorType.USER,
+        actor_id=user.id,
+        resource_type="user",
+        resource_id=user.id,
+    )
+    db.commit()
+    return tokens
+
+
+def refresh(db: Session, *, refresh_token: str) -> TokenPair:
+    """Rotates a refresh token. Presenting an already-used token revokes its whole family."""
+    row = db.scalar(
+        select(RefreshToken)
+        .where(RefreshToken.token_hash == hash_token(refresh_token))
+        .with_for_update()
+    )
+    if row is None:
+        raise AuthenticationError("Invalid refresh token", code="invalid_refresh_token")
+    if row.revoked_at is not None:
+        _revoke_family(db, row.family_id)
+        audit_service.record(
+            db,
+            action="auth.refresh_reuse_detected",
+            actor_type=ActorType.USER,
+            actor_id=row.user_id,
+            resource_type="user",
+            resource_id=row.user_id,
+        )
+        db.commit()
+        raise AuthenticationError("Invalid refresh token", code="invalid_refresh_token")
+    if row.expires_at <= _now():
+        raise AuthenticationError("Refresh token expired", code="invalid_refresh_token")
+    user = db.get(User, row.user_id)
+    row.revoked_at = _now()
+    tokens = _issue_tokens(db, user, family_id=row.family_id)
+    audit_service.record(
+        db,
+        action="auth.refresh",
+        actor_type=ActorType.USER,
+        actor_id=user.id,
+        resource_type="user",
+        resource_id=user.id,
+    )
+    db.commit()
+    return tokens
+
+
+def logout(db: Session, *, refresh_token: str) -> None:
+    """Idempotent: unknown or already-revoked tokens are accepted silently."""
+    row = db.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_token(refresh_token))
+    )
+    if row is not None:
+        _revoke_family(db, row.family_id)
+        audit_service.record(
+            db,
+            action="auth.logout",
+            actor_type=ActorType.USER,
+            actor_id=row.user_id,
+            resource_type="user",
+            resource_id=row.user_id,
+        )
+        db.commit()
+
+
+def _revoke_family(db: Session, family_id: uuid.UUID) -> None:
+    db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.family_id == family_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=_now())
+    )
+
+
+def get_user(db: Session, user_id: uuid.UUID) -> User | None:
+    return db.get(User, user_id)
+
+
+def list_memberships(db: Session, user_id: uuid.UUID) -> list[tuple[Workspace, WorkspaceRole]]:
+    rows = db.execute(
+        select(Workspace, WorkspaceMember.role)
+        .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+        .where(WorkspaceMember.user_id == user_id)
+        .order_by(Workspace.created_at)
+    ).all()
+    return [(w, r) for w, r in rows]

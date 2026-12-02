@@ -1,0 +1,100 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Query, status
+
+from app.api.deps import AnyPrincipal, CurrentAgent, CurrentUser, DbSession, resolve_workspace_id
+from app.models import Agent
+from app.models.enums import ActorType
+from app.schemas.agents import (
+    AgentOut,
+    AgentRegisterRequest,
+    AgentRegisterResponse,
+    HeartbeatRequest,
+    RevokeResponse,
+    StatusUpdateRequest,
+)
+from app.services import access, agent_service
+from app.services.presenters import agent_out as to_out
+from app.utils.errors import NotFoundError, PermissionDenied
+
+router = APIRouter(prefix="/agents", tags=["agents"])
+
+
+@router.post("/register", response_model=AgentRegisterResponse, status_code=status.HTTP_201_CREATED)
+def register(body: AgentRegisterRequest, user: CurrentUser, db: DbSession) -> AgentRegisterResponse:
+    agent, token = agent_service.create_agent(
+        db,
+        user,
+        workspace_id=body.workspace_id,
+        name=body.name,
+        role=body.role,
+        description=body.description,
+        capabilities=body.capabilities,
+    )
+    return AgentRegisterResponse(agent=to_out(agent), token=token)
+
+
+@router.get("", response_model=list[AgentOut])
+def list_agents(
+    principal: AnyPrincipal,
+    db: DbSession,
+    workspace_id: Annotated[uuid.UUID | None, Query()] = None,
+) -> list[AgentOut]:
+    ws = resolve_workspace_id(db, principal, workspace_id)
+    agents = agent_service.list_agents(db, ws)
+    current = agent_service.current_tasks(db, [a.id for a in agents])
+    return [to_out(a, current.get(a.id)) for a in agents]
+
+
+@router.post("/heartbeat", response_model=AgentOut)
+def heartbeat(body: HeartbeatRequest, agent: CurrentAgent, db: DbSession) -> AgentOut:
+    updated = agent_service.heartbeat(
+        db, agent, status=body.status, runner_version=body.runner_version, health=body.health
+    )
+    return to_out(updated)
+
+
+def _visible(db, principal, agent_id: uuid.UUID) -> Agent:
+    agent = db.get(Agent, agent_id)
+    if agent is None:
+        raise NotFoundError("Agent not found")
+    if principal.agent is not None:
+        if principal.agent.workspace_id != agent.workspace_id:
+            raise NotFoundError("Agent not found")
+    elif access.user_role(db, principal.user, agent.workspace_id) is None:
+        raise NotFoundError("Agent not found")
+    return agent
+
+
+@router.get("/{agent_id}", response_model=AgentOut)
+def get_agent(agent_id: uuid.UUID, principal: AnyPrincipal, db: DbSession) -> AgentOut:
+    agent = _visible(db, principal, agent_id)
+    return to_out(agent, agent_service.current_tasks(db, [agent.id]).get(agent.id))
+
+
+@router.patch("/{agent_id}/status", response_model=AgentOut)
+def patch_status(
+    agent_id: uuid.UUID, body: StatusUpdateRequest, principal: AnyPrincipal, db: DbSession
+) -> AgentOut:
+    agent = _visible(db, principal, agent_id)
+    if principal.agent is not None:
+        if principal.agent.id != agent.id:
+            raise PermissionDenied("An agent can only change its own status")
+        actor = (ActorType.AGENT, agent.id)
+    else:
+        if not access.can_manage_agent(db, principal.user, agent):
+            raise PermissionDenied("Only the agent owner or a workspace admin can do this")
+        actor = (ActorType.USER, principal.user.id)
+    return to_out(agent_service.set_status(db, agent, body.status, *actor))
+
+
+@router.post("/{agent_id}/credentials/rotate", response_model=AgentRegisterResponse)
+def rotate(agent_id: uuid.UUID, user: CurrentUser, db: DbSession) -> AgentRegisterResponse:
+    agent, token = agent_service.rotate_credential(db, user, agent_id)
+    return AgentRegisterResponse(agent=to_out(agent), token=token)
+
+
+@router.post("/{agent_id}/credentials/revoke", response_model=RevokeResponse)
+def revoke(agent_id: uuid.UUID, user: CurrentUser, db: DbSession) -> RevokeResponse:
+    return RevokeResponse(revoked=agent_service.revoke_credentials(db, user, agent_id))

@@ -1,0 +1,30 @@
+# ClaudeBridge runner configuration. Copy to runner.toml (git-ignored).
+# The agent token is NOT stored here: set CLAUDEBRIDGE_AGENT_TOKEN in the environment.
+
+server_url = "https://bridge.example.com"      # no trailing slash; https required except localhost
+agent_name = "beta"                            # used in branch names: agent/<name>/<task>
+claude_command = ["claude"]                    # the Claude Code CLI (already logged in locally)
+
+# Every directory a task may ever run in must live under one of these roots.
+approved_roots = ["C:/Users/me/work"]
+worktrees_dir = "C:/Users/me/work/.claudebridge-worktrees"
+state_dir = "C:/Users/me/.claudebridge-runner"   # spooled results
+
+# Hard local caps. A task can ask for less, never more.
+max_timeout_seconds = 3600
+max_turns = 40
+max_budget_usd = 5.0
+
+# Claude Code permission policy. "bypassPermissions" and unrestricted "Bash" are refused.
+# Anything not allowed is denied (the runner never answers permission prompts).
+permission_mode = "acceptEdits"
+allowed_tools = ["Read", "Glob", "Grep", "Edit", "Write",
+                 "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)",
+                 "Bash(git add *)", "Bash(git commit *)"]
+denied_tools = ["Bash(git push *)", "Bash(rm *)", "Bash(curl *)", "Bash(wget *)", "WebFetch"]
+
+[[projects]]
+id = "00000000-0000-0000-0000-000000000000"     # ClaudeBridge project id
+path = "C:/Users/me/work/my-repo"               # must be inside approved_roots
+base_branch = "main"
+extra_allowed_tools = ["Bash(pytest *)", "Bash(npm test *)"]

@@ -1,0 +1,26 @@
+.env
+.env.*
+!.env.example
+!.env.production.example
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.log
+.DS_Store
+# runner local state
+agent-runner/.runner-workspaces/
+agent-runner/runner.toml
+
+# production secrets
+.env.production
+.caddy-root.crt
+.tmp-real-run-*/

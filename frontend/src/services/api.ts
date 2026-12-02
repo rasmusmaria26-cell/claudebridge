@@ -1,0 +1,214 @@
+import type {
+  ActivityItem,
+  Agent,
+  AuthConfig,
+  Member,
+  AgentRegistration,
+  Approval,
+  Decision,
+  Me,
+  Message,
+  Overview,
+  Page,
+  Project,
+  ProjectContext,
+  ProjectMember,
+  Task,
+  TaskDetail,
+  TokenResponse,
+  Workflow,
+  WorkflowDetail,
+} from "../types/api";
+
+const BASE = "/api/v1";
+const REFRESH_KEY = "claudebridge.refresh";
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+/** Refresh tokens persist across reloads; access tokens live only in memory. */
+export const tokenStore = {
+  access: null as string | null,
+  get refresh(): string | null {
+    try {
+      return localStorage.getItem(REFRESH_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set(pair: Pick<TokenResponse, "access_token" | "refresh_token"> | null) {
+    this.access = pair?.access_token ?? null;
+    try {
+      if (pair) localStorage.setItem(REFRESH_KEY, pair.refresh_token);
+      else localStorage.removeItem(REFRESH_KEY);
+    } catch {
+      /* storage unavailable: the session just won't survive a reload */
+    }
+  },
+};
+
+let refreshing: Promise<boolean> | null = null;
+let onAuthLost: (() => void) | null = null;
+export function setAuthLostHandler(fn: (() => void) | null) {
+  onAuthLost = fn;
+}
+
+/** Single-flight refresh so concurrent 401s trigger one rotation. */
+export function refreshSession(): Promise<boolean> {
+  if (refreshing) return refreshing;
+  const refresh = tokenStore.refresh;
+  if (!refresh) return Promise.resolve(false);
+  refreshing = (async () => {
+    try {
+      const res = await fetch(`${BASE}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refresh }),
+      });
+      if (!res.ok) return false;
+      tokenStore.set((await res.json()) as TokenResponse);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
+
+type Query = Record<string, string | number | boolean | string[] | undefined | null>;
+
+function qs(query?: Query): string {
+  if (!query) return "";
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v === undefined || v === null || v === "") continue;
+    if (Array.isArray(v)) v.forEach((x) => p.append(k, x));
+    else p.append(k, String(v));
+  }
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  opts: { query?: Query; body?: unknown; auth?: boolean; retried?: boolean } = {},
+): Promise<T> {
+  const { query, body, auth = true, retried = false } = opts;
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (auth && tokenStore.access) headers.Authorization = `Bearer ${tokenStore.access}`;
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}${qs(query)}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "network_error", "Cannot reach the ClaudeBridge server");
+  }
+  if (res.status === 401 && auth && !retried) {
+    if (await refreshSession()) return request<T>(method, path, { ...opts, retried: true });
+    tokenStore.set(null);
+    onAuthLost?.();
+  }
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    const err = (data as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new ApiError(res.status, err?.code ?? `http_${res.status}`, err?.message ?? res.statusText);
+  }
+  return data as T;
+}
+
+const get = <T>(path: string, query?: Query) => request<T>("GET", path, { query });
+const post = <T>(path: string, body?: unknown) => request<T>("POST", path, { body: body ?? {} });
+
+export const api = {
+  // auth
+  authConfig: () => request<AuthConfig>("GET", "/auth/config", { auth: false }),
+  signup: (email: string, password: string, display_name: string, invite_code?: string) =>
+    request<unknown>("POST", "/auth/signup", { body: { email, password, display_name, invite_code }, auth: false }),
+  login: (email: string, password: string) =>
+    request<TokenResponse>("POST", "/auth/login", { body: { email, password }, auth: false }),
+  logout: (refresh_token: string) => request<void>("POST", "/auth/logout", { body: { refresh_token }, auth: false }),
+  me: () => get<Me>("/auth/me"),
+
+  // dashboard data
+  overview: (workspace_id: string) => get<Overview>("/overview", { workspace_id }),
+  activity: (workspace_id: string, q: { resource_type?: string; action_prefix?: string; cursor?: string; limit?: number } = {}) =>
+    get<Page<ActivityItem>>("/activity", { workspace_id, ...q }),
+  messages: (workspace_id: string, q: { agent_id?: string; project_id?: string; cursor?: string; limit?: number } = {}) =>
+    get<Page<Message>>("/messages", { workspace_id, ...q }),
+
+  // team
+  members: (workspace_id: string) => get<Member[]>(`/workspaces/${workspace_id}/members`),
+  addMember: (workspace_id: string, email: string, role: string) =>
+    post<Member>(`/workspaces/${workspace_id}/members`, { email, role }),
+  setMemberRole: (workspace_id: string, user_id: string, role: string) =>
+    request<Member>("PATCH", `/workspaces/${workspace_id}/members/${user_id}`, { body: { role } }),
+  removeMember: (workspace_id: string, user_id: string) =>
+    request<void>("DELETE", `/workspaces/${workspace_id}/members/${user_id}`),
+
+  // agents
+  agents: (workspace_id: string) => get<Agent[]>("/agents", { workspace_id }),
+  registerAgent: (b: { workspace_id: string; name: string; role: string; description?: string; capabilities?: Record<string, unknown> }) =>
+    post<AgentRegistration>("/agents/register", b),
+  rotateAgent: (id: string) => post<AgentRegistration>(`/agents/${id}/credentials/rotate`),
+  revokeAgent: (id: string) => post<{ revoked: number }>(`/agents/${id}/credentials/revoke`),
+
+  // projects
+  projects: (workspace_id: string) => get<Project[]>("/projects", { workspace_id }),
+  createProject: (b: { workspace_id: string; name: string; description?: string; repository_url?: string }) =>
+    post<Project>("/projects", b),
+  projectMembers: (id: string) => get<ProjectMember[]>(`/projects/${id}/members`),
+  addProjectAgent: (id: string, agent_id: string, permissions: Record<string, unknown> = {}) =>
+    request<void>("POST", `/projects/${id}/agents`, { body: { agent_id, permissions } }),
+  projectContext: (id: string) => get<ProjectContext>(`/projects/${id}/context`),
+  decisions: (id: string) => get<Decision[]>(`/projects/${id}/decisions`),
+  approveDecision: (id: string) => post<Decision>(`/decisions/${id}/approve`),
+  rejectDecision: (id: string) => post<Decision>(`/decisions/${id}/reject`),
+
+  // tasks
+  tasks: (workspace_id: string, q: { project_id?: string; status?: string[]; limit?: number; cursor?: string } = {}) =>
+    get<Page<Task>>("/tasks", { workspace_id, limit: 100, ...q }),
+  task: (id: string) => get<TaskDetail>(`/tasks/${id}`),
+  createTask: (b: { project_id: string; title: string; description?: string; assigned_agent_id?: string; priority?: string }) =>
+    post<Task>("/tasks", b),
+  setTaskStatus: (id: string, status: string, reason?: string) =>
+    request<Task>("PATCH", `/tasks/${id}/status`, { body: { status, reason } }),
+  reviewTask: (id: string, action: "request_review" | "approve" | "reject", reason?: string) =>
+    post<Task>(`/tasks/${id}/review`, { action, reason }),
+  assignTask: (id: string, agent_id: string) => post<Task>(`/tasks/${id}/assign`, { agent_id }),
+  retryTask: (id: string) => post<Task>(`/tasks/${id}/retry`),
+
+  // approvals
+  approvals: (workspace_id: string, status?: string[]) => get<Approval[]>("/approvals", { workspace_id, status }),
+  approve: (id: string) => post<Approval>(`/approvals/${id}/approve`),
+  reject: (id: string) => post<Approval>(`/approvals/${id}/reject`),
+
+  // workflows
+  workflows: (workspace_id: string, project_id?: string) =>
+    get<{ items: Workflow[] }>("/workflows", { workspace_id, project_id }),
+  workflow: (id: string) => get<WorkflowDetail>(`/workflows/${id}`),
+  cancelWorkflow: (id: string) => post<WorkflowDetail>(`/workflows/${id}/cancel`),
+  resumeWorkflow: (id: string) => post<WorkflowDetail>(`/workflows/${id}/resume`),
+  executeWorkflow: (id: string) => post<WorkflowDetail>(`/workflows/${id}/execute`),
+};
