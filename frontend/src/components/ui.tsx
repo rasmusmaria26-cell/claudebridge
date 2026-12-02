@@ -8,30 +8,35 @@ const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boo
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <header className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-line/80 pb-4">
-      <div className="min-w-0">
-        <div className="mb-1 flex items-center gap-2">
-          <span className="h-1.5 w-1.5 rounded-xs bg-accent" aria-hidden />
-          <span className="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-faint">Control Plane</span>
-        </div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+    <header className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/12 pb-3.5">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h1 className="font-display text-xl font-semibold tracking-[-0.025em] text-ink md:text-2xl">{title}</h1>
+        {subtitle && <p className="text-xs text-muted md:text-sm">{subtitle}</p>}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && <div className="flex shrink-0 items-center gap-2.5">{actions}</div>}
     </header>
   );
 }
 
+function trackSheen(e: React.PointerEvent<HTMLElement>) {
+  const rect = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+  e.currentTarget.style.setProperty("--my", `${e.clientY - rect.top}px`);
+}
+
 export function Panel({ title, action, children, className, flush }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
   return (
-    <section className={cx("panel-surface relative overflow-hidden rounded-lg border border-line", className)}>
+    <section
+      onPointerMove={trackSheen}
+      className={cx("liquid-glass relative overflow-hidden rounded-xl", className)}
+    >
       {(title || action) && (
-        <div className="flex items-center justify-between border-b border-line bg-surface/60 px-4 py-2.5">
-          <h2 className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-muted">{title}</h2>
+        <div className="relative z-10 flex items-center justify-between border-b border-white/12 px-4 py-2.5">
+          <h2 className="font-mono text-[10px] font-medium uppercase tracking-[0.15em] text-muted">{title}</h2>
           {action}
         </div>
       )}
-      <div className={flush ? "" : "p-4"}>{children}</div>
+      <div className={cx("relative z-10", flush ? "" : "p-4")}>{children}</div>
     </section>
   );
 }
@@ -93,7 +98,7 @@ export function StatusPill({ status, label }: { status: string; label?: string }
 }
 
 export function Tag({ children }: { children: ReactNode }) {
-  return <span className="rounded border border-line2 bg-surface2 px-1.5 py-0.5 font-mono text-[11px] text-muted">{children}</span>;
+  return <span className="rounded-md border border-white/14 bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-muted">{children}</span>;
 }
 
 export function Mono({ children, className, title }: { children: ReactNode; className?: string; title?: string }) {
@@ -104,10 +109,12 @@ export function Mono({ children, className, title }: { children: ReactNode; clas
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 const VARIANT: Record<Variant, string> = {
-  primary: "bg-accent text-accent-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] hover:brightness-110 active:translate-y-[0.5px] disabled:opacity-50",
-  secondary: "border border-line2 bg-surface2 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:border-faint hover:bg-surface2/80 disabled:opacity-50",
-  ghost: "text-muted hover:text-ink hover:bg-surface2 disabled:opacity-50",
-  danger: "border border-bad/40 bg-bad/10 text-bad hover:bg-bad/20 disabled:opacity-50",
+  primary:
+    "glass-button glass-button-primary text-ink font-semibold hover:brightness-110 hover:shadow-[inset_0_1.5px_1.5px_rgba(255,255,255,0.72),0_14px_34px_-4px_rgba(255,92,98,0.58)] disabled:opacity-50",
+  secondary:
+    "glass-button text-ink hover:border-white/40 hover:bg-white/[0.14] disabled:opacity-50",
+  ghost: "text-muted hover:text-ink hover:bg-white/[0.08] disabled:opacity-50",
+  danger: "glass-button border-bad/45 bg-bad/15 text-bad hover:border-bad/70 hover:bg-bad/25 disabled:opacity-50",
 };
 
 export function Button({ variant = "secondary", size = "md", className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "sm" | "md" }) {
@@ -116,8 +123,8 @@ export function Button({ variant = "secondary", size = "md", className, ...rest 
       type="button"
       {...rest}
       className={cx(
-        "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors disabled:cursor-not-allowed",
-        size === "sm" ? "h-7 px-2.5 text-xs" : "h-9 px-3.5 text-sm",
+        "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-medium transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] disabled:pointer-events-none disabled:cursor-not-allowed",
+        size === "sm" ? "h-8 px-3.5 text-xs" : "h-9.5 px-4.5 text-sm",
         VARIANT[variant],
         className,
       )}
@@ -125,13 +132,14 @@ export function Button({ variant = "secondary", size = "md", className, ...rest 
   );
 }
 
-const fieldCls = "w-full rounded-md border border-line2 bg-canvas px-3 py-2 text-sm text-ink placeholder:text-faint focus:border-accent focus:outline-none";
+const fieldCls =
+  "w-full rounded-xl border border-white/14 bg-white/[0.045] px-3.5 py-2.5 text-sm text-ink backdrop-blur-md placeholder:text-faint shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all focus:border-accent/70 focus:bg-white/[0.07] focus:outline-none";
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: (id: string) => ReactNode }) {
   const id = useId();
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-xs font-medium text-muted">{label}</label>
+    <div className="space-y-2">
+      <label htmlFor={id} className="block font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted">{label}</label>
       {children(id)}
       {hint && <p className="text-xs text-faint">{hint}</p>}
     </div>
@@ -159,10 +167,12 @@ export function LoadingRows({ rows = 4, label = "Loading" }: { rows?: number; la
 
 export function EmptyState({ title, hint, action }: { title: string; hint?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-      <div className="h-8 w-8 rounded-full border border-dashed border-line2" aria-hidden />
-      <p className="text-sm font-medium text-ink">{title}</p>
-      {hint && <p className="max-w-sm text-sm text-muted">{hint}</p>}
+    <div className="flex flex-col items-center justify-center gap-2.5 px-6 py-12 text-center">
+      <div className="liquid-glass-soft grid h-10 w-10 place-items-center rounded-full border-white/20" aria-hidden>
+        <span className="h-2 w-2 rounded-full bg-accent/80 shadow-[0_0_12px_var(--color-accent)]" />
+      </div>
+      <p className="font-display text-sm font-medium text-ink">{title}</p>
+      {hint && <p className="max-w-md text-sm text-muted">{hint}</p>}
       {action}
     </div>
   );
@@ -199,8 +209,8 @@ export function Modal({ open, title, onClose, children, footer }: { open: boolea
       {open && (
         <motion.div className="fixed inset-0 z-50 flex items-center justify-center p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
           <div className="absolute inset-0 bg-black/70 backdrop-blur-xs" onClick={onClose} aria-hidden />
-          <motion.div role="dialog" aria-modal="true" aria-label={title} className="panel-surface relative w-full max-w-lg rounded-xl border border-line2 shadow-2xl" initial={{ y: 8, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 8, opacity: 0 }} transition={{ duration: 0.14 }}>
-            <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+          <motion.div role="dialog" aria-modal="true" aria-label={title} className="liquid-glass relative w-full max-w-lg rounded-2xl shadow-2xl" initial={{ y: 8, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 8, opacity: 0 }} transition={{ duration: 0.14 }}>
+            <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
               <h2 className="font-display text-sm font-semibold tracking-tight">{title}</h2>
               <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">✕</Button>
             </div>
@@ -225,8 +235,8 @@ export function Drawer({ open, title, onClose, children }: { open: boolean; titl
       {open && (
         <div className="fixed inset-0 z-40">
           <motion.div className="absolute inset-0 bg-black/60 backdrop-blur-xs" onClick={onClose} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }} aria-hidden />
-          <motion.aside role="dialog" aria-label={title} className="panel-surface absolute right-0 top-0 flex h-full w-full max-w-xl flex-col border-l border-line2 shadow-2xl" initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 40, opacity: 0 }} transition={{ duration: 0.16 }}>
-            <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+          <motion.aside role="dialog" aria-label={title} className="liquid-glass absolute right-0 top-0 flex h-full w-full max-w-xl flex-col rounded-l-2xl" initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 40, opacity: 0 }} transition={{ duration: 0.16 }}>
+            <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
               <h2 className="font-display truncate text-sm font-semibold tracking-tight">{title}</h2>
               <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">✕</Button>
             </div>

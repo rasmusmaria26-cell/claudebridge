@@ -1,25 +1,26 @@
 @import "tailwindcss";
 
-/* Precision Instrument Dark Theme: obsidian slate canvas, hairline borders, and warm brushed-brass
-   accent. Status colours stay muted so they read as telemetry signals rather than decoration. */
+/* Linear / Raycast Precision Dark System: calibrated tonal elevation (#09090b -> #111115 -> #18181e),
+   hairline 8% white borders on workspace surfaces, high-contrast typography, and Crystal #glass
+   reserved strictly for floating pills, buttons, and overlays. */
 @theme {
-  --color-canvas: #08090c;
-  --color-surface: #0e1015;
-  --color-surface2: #141820;
-  --color-line: #1d222b;
-  --color-line2: #2b3240;
-  --color-ink: #eceff4;
-  --color-muted: #8b94a3;
-  --color-faint: #5b6472;
-  --color-accent: #d4b26f;
-  --color-accent-ink: #141008;
-  --color-ok: #5ec28e;
-  --color-warn: #dfa944;
-  --color-bad: #e06c6c;
-  --color-info: #6fa3eb;
-  --color-review: #a790e2;
+  --color-canvas: #09090b;
+  --color-surface: #111115;
+  --color-surface2: #18181e;
+  --color-line: #23232b;
+  --color-line2: #32323d;
+  --color-ink: #f4f4f6;
+  --color-muted: #a1a1b0;
+  --color-faint: #6c6c7a;
+  --color-accent: #ff6363;
+  --color-accent-ink: #1a0606;
+  --color-ok: #4ade80;
+  --color-warn: #fbbf24;
+  --color-bad: #fb7185;
+  --color-info: #a78bfa;
+  --color-review: #e879f9;
   --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
@@ -38,7 +39,7 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   font-feature-settings: "tnum";
 }
@@ -47,26 +48,125 @@ body {
   font-family: var(--font-display);
 }
 
-/* Subtle architectural coordinate grid for control-plane depth */
-.bg-telemetry-grid {
-  background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--color-line) 55%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--color-line) 55%, transparent) 1px, transparent 1px);
-  background-size: 28px 28px;
+/* Floating Crystal Glass Pill — reserved for top bar islands and buttons */
+.glass-button {
+  position: relative;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.03) 100%);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    0 4px 16px -4px rgba(0, 0, 0, 0.55);
 }
 
-/* Top-edge hairline highlight giving panels physical instrument depth */
-.panel-surface {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--color-surface2) 45%, var(--color-surface)) 0%,
-    var(--color-surface) 38%
+.glass-button-primary {
+  background: linear-gradient(180deg, rgba(255, 114, 108, 0.34) 0%, rgba(232, 68, 88, 0.22) 100%);
+  border-color: rgba(255, 128, 120, 0.45);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.36),
+    0 6px 20px -4px rgba(255, 82, 95, 0.36);
+}
+
+@supports (backdrop-filter: url(#glass)) {
+  .glass-button {
+    backdrop-filter: url(#glass) saturate(175%);
+  }
+}
+
+/* Workspace panels: tonal elevation (#111115 at 88% opacity) + crisp 8% hairline border,
+   eliminating muddy double-bevels and warped text inside data containers. */
+.liquid-glass {
+  position: relative;
+  background: rgba(17, 17, 21, 0.86);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.65);
+  transition:
+    border-color 220ms ease,
+    background-color 220ms ease;
+}
+
+.liquid-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(255, 255, 255, 0.045),
+    transparent 65%
   );
-  box-shadow: inset 0 1px 0 0 color-mix(in srgb, white 4%, transparent);
+  transition: opacity 240ms ease;
+}
+
+.liquid-glass:hover::before {
+  opacity: 1;
+}
+
+.liquid-glass:hover {
+  border-color: rgba(255, 255, 255, 0.13);
+}
+
+/* Nested elevation layer (#18181e) — clean tonal step instead of bright white borders */
+.liquid-glass-soft {
+  background: rgba(24, 24, 30, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    background-color 200ms ease;
+}
+
+/* Floating header island pill with calibrated #glass edge refraction */
+.liquid-pill {
+  background: rgba(20, 20, 26, 0.72);
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
+    0 10px 30px -10px rgba(0, 0, 0, 0.75);
+}
+
+@supports (backdrop-filter: url(#glass)) {
+  .liquid-pill {
+    backdrop-filter: url(#glass) saturate(180%);
+  }
+}
+
+/* Subtle precision hover lift */
+.liquid-hover {
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    background-color 200ms ease;
+}
+
+.liquid-hover:hover {
+  transform: translateY(-1.5px);
+  border-color: rgba(255, 255, 255, 0.16);
+  background-color: rgba(30, 30, 38, 0.92);
+}
+
+.liquid-hover:active {
+  transform: translateY(0) scale(0.99);
+}
+
+/* Crisp row hover */
+.liquid-row {
+  transition: background-color 160ms ease;
+}
+
+.liquid-row:hover {
+  background-color: rgba(255, 255, 255, 0.035);
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 
 * {
@@ -77,7 +177,6 @@ body {
 :focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
-  border-radius: 4px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -98,8 +197,8 @@ body {
   }
 }
 .skeleton {
-  background: linear-gradient(90deg, var(--color-surface2) 25%, var(--color-line) 50%, var(--color-surface2) 75%);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.03) 25%, rgba(255, 255, 255, 0.08) 50%, rgba(255, 255, 255, 0.03) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.6s linear infinite;
-  border-radius: 6px;
+  border-radius: 10px;
 }

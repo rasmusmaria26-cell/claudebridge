@@ -27,14 +27,14 @@ function AgentRow({ agent, now }: { agent: Agent; now: number }) {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.15 }}
-      className="grid grid-cols-1 gap-3 px-4 py-3.5 transition-colors hover:bg-surface2/35 md:grid-cols-[1.45fr_0.95fr_1.4fr_0.8fr_1.6fr] md:items-center"
+      className="liquid-row group grid grid-cols-1 gap-4 px-5 py-4.5 md:grid-cols-[1.45fr_0.95fr_1.4fr_0.8fr_1.6fr] md:items-center"
       data-testid={`agent-${agent.name}`}
     >
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 items-center gap-3 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-1">
         <div
           className={cx(
-            "grid h-8 w-8 shrink-0 place-items-center rounded-md border font-mono text-[11px] font-semibold",
-            offline ? "border-line bg-canvas text-faint" : "border-accent/35 bg-accent/10 text-accent",
+            "grid h-8 w-8 shrink-0 place-items-center rounded-md border font-mono text-[11px] font-semibold transition-all duration-300 group-hover:scale-105",
+            offline ? "border-line bg-canvas text-faint" : "border-accent/35 bg-accent/10 text-accent group-hover:border-accent/60",
           )}
           aria-hidden
         >
@@ -87,11 +87,27 @@ export default function AgentsPage() {
         ) : agents.error && !agents.data ? (
           <div className="p-4"><ErrorState error={agents.error} onRetry={agents.refetch} /></div>
         ) : list.length === 0 ? (
-          <EmptyState
-            title="No agents yet"
-            hint="Register an agent in Settings to get its credential, then connect its runner."
-            action={<Link to="/settings" className="text-sm text-accent hover:underline">Go to Settings</Link>}
-          />
+          <div className="space-y-4 p-4">
+            <EmptyState
+              title="No agents yet"
+              hint="Register an agent in Settings to get its credential, then connect its runner."
+              action={<Link to="/settings" className="liquid-pill px-4 py-1.5 text-sm text-accent hover:text-ink">Go to Settings ↗</Link>}
+            />
+            <div className="grid gap-4 border-t border-white/10 pt-4 md:grid-cols-3">
+              <div className="liquid-glass-soft liquid-hover rounded-xl p-4">
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-accent">Runner Mode</p>
+                <p className="mt-1.5 text-sm text-muted">Background workers poll assigned tasks, run Claude Code in isolated git worktrees, and report test evidence.</p>
+              </div>
+              <div className="liquid-glass-soft liquid-hover rounded-xl p-4">
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-accent">MCP Interactive</p>
+                <p className="mt-1.5 text-sm text-muted">Connect local Claude Code terminals via HTTP MCP to message peers, query memory, and submit results.</p>
+              </div>
+              <div className="liquid-glass-soft liquid-hover rounded-xl p-4">
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-accent">Live Heartbeats</p>
+                <p className="mt-1.5 text-sm text-muted">Presence updates automatically via WebSockets, showing idle, busy, and active task telemetry.</p>
+              </div>
+            </div>
+          </div>
         ) : (
           <>
             <div className="hidden grid-cols-[1.45fr_0.95fr_1.4fr_0.8fr_1.6fr] gap-3 border-b border-line bg-surface/60 px-4 py-2.5 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-faint md:grid">

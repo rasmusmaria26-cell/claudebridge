@@ -42,7 +42,7 @@ function PendingCard({ approval, requester, onDecided }: { approval: Approval; r
   return (
     <li
       className={cx(
-        "panel-surface space-y-3 rounded-lg border border-line border-l-2 p-4",
+        "liquid-glass liquid-hover space-y-3 rounded-2xl border-l-2 p-5",
         RISK_BORDER[approval.risk_level] ?? "border-l-accent",
       )}
       data-testid={`approval-${approval.id}`}
@@ -77,40 +77,45 @@ export default function ApprovalsPage() {
   const history = useResource(useCallback(() => api.approvals(workspace.id, ["approved", "rejected", "expired"]), [workspace.id]), [workspace.id], ["approval."]);
   const refresh = () => { void pending.refetch(); void history.refetch(); };
 
+  const hasHistory = Boolean(history.data && history.data.length > 0);
   return (
     <>
       <PageHeader title="Approvals" subtitle="Sensitive actions wait here for a human decision" />
-      {pending.loading ? (
-        <LoadingRows rows={2} label="Loading approvals" />
-      ) : pending.error && !pending.data ? (
-        <ErrorState error={pending.error} onRetry={pending.refetch} />
-      ) : pending.data && pending.data.length === 0 ? (
-        <Panel><EmptyState title="Nothing needs your approval" hint="When an agent asks to do something sensitive, or a workflow reaches a checkpoint, it will show up here." /></Panel>
-      ) : (
-        <ul className="space-y-3" aria-label="Pending approvals">
-          {pending.data?.map((a) => (
-            <PendingCard key={a.id} approval={a} requester={a.requested_by_agent_id ? nameOf(a.requested_by_agent_id) : "a workflow"} onDecided={refresh} />
-          ))}
-        </ul>
-      )}
-      {history.data && history.data.length > 0 && (
-        <Panel title="Recent decisions" className="mt-6" flush>
-          <ul className="divide-y divide-line">
-            {history.data.map((a) => (
-              <li key={a.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm text-ink">{describe(a)}</p>
-                  <p className="text-xs text-faint">{a.requested_by_agent_id ? nameOf(a.requested_by_agent_id) : "workflow"}</p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <StatusPill status={a.status} />
-                  <Mono>{relativeTime(a.reviewed_at ?? a.created_at, now)}</Mono>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
+      <div className={cx("grid items-start gap-5", hasHistory && "lg:grid-cols-12")}>
+        <div className={hasHistory ? "lg:col-span-7" : ""}>
+          {pending.loading ? (
+            <LoadingRows rows={2} label="Loading approvals" />
+          ) : pending.error && !pending.data ? (
+            <ErrorState error={pending.error} onRetry={pending.refetch} />
+          ) : pending.data && pending.data.length === 0 ? (
+            <Panel><EmptyState title="Nothing needs your approval" hint="When an agent asks to do something sensitive, or a workflow reaches a checkpoint, it will show up here." /></Panel>
+          ) : (
+            <ul className="space-y-4" aria-label="Pending approvals">
+              {pending.data?.map((a) => (
+                <PendingCard key={a.id} approval={a} requester={a.requested_by_agent_id ? nameOf(a.requested_by_agent_id) : "a workflow"} onDecided={refresh} />
+              ))}
+            </ul>
+          )}
+        </div>
+        {hasHistory && (
+          <Panel title="Recent decisions" className="lg:col-span-5" flush>
+            <ul className="divide-y divide-white/10">
+              {history.data?.map((a) => (
+                <li key={a.id} className="liquid-row flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm text-ink">{describe(a)}</p>
+                    <p className="text-xs text-faint">{a.requested_by_agent_id ? nameOf(a.requested_by_agent_id) : "workflow"}</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <StatusPill status={a.status} />
+                    <Mono>{relativeTime(a.reviewed_at ?? a.created_at, now)}</Mono>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
+      </div>
     </>
   );
 }

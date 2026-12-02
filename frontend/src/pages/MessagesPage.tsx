@@ -89,9 +89,9 @@ export default function MessagesPage() {
       ) : conversations.length === 0 ? (
         <Panel><EmptyState title="No matching conversations" hint="Clear your filter to see all agent messages." /></Panel>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[290px_1fr]">
+        <div className={cx("grid items-start gap-4", selected ? "lg:grid-cols-[260px_1fr] xl:grid-cols-[260px_1fr_340px]" : "lg:grid-cols-[280px_1fr]")}>
           <Panel title="Conversations" flush className="self-start">
-            <ul className="max-h-[70vh] divide-y divide-line overflow-y-auto" aria-label="Conversations">
+            <ul className="max-h-[75vh] divide-y divide-white/10 overflow-y-auto" aria-label="Conversations">
               {conversations.map(({ key, msgs, last }) => (
                 <li key={key}>
                   <button
@@ -99,8 +99,8 @@ export default function MessagesPage() {
                     onClick={() => { setSelectedPair(key); setSelectedId(null); }}
                     aria-current={key === activeKey}
                     className={cx(
-                      "relative block w-full px-4 py-3 text-left transition-colors hover:bg-surface2/60",
-                      key === activeKey && "bg-surface2",
+                      "liquid-row relative block w-full px-4 py-3 text-left",
+                      key === activeKey && "bg-white/[0.08]",
                     )}
                   >
                     {key === activeKey && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-accent" aria-hidden />}
@@ -124,52 +124,50 @@ export default function MessagesPage() {
             )}
           </Panel>
 
-          <div className="space-y-4">
-            <Panel title="Thread" flush>
-              <ul className="divide-y divide-line" aria-label="Message history">
-                {thread.map((m) => (
-                  <li key={m.id}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedId(m.id)}
-                      aria-pressed={m.id === selectedId}
-                      className={cx(
-                        "relative block w-full px-4 py-3.5 text-left transition-colors hover:bg-surface2/50",
-                        m.id === selectedId && "bg-surface2",
-                      )}
-                    >
-                      {m.id === selectedId && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-accent" aria-hidden />}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-display text-sm font-medium text-ink">{nameOf(m.sender_agent_id)}</span>
-                        <span className="text-accent/70">→</span>
-                        <span className="text-sm text-ink">{nameOf(m.receiver_agent_id)}</span>
-                        <Tag>{m.message_type}</Tag>
-                        <StatusPill status={m.delivery_status} />
-                        <Mono className="ml-auto">{new Date(m.created_at).toLocaleString()}</Mono>
-                      </div>
-                      <p className="mt-1.5 text-sm text-muted">{preview(m)}</p>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+          <Panel title="Thread" flush>
+            <ul className="max-h-[75vh] divide-y divide-white/10 overflow-y-auto" aria-label="Message history">
+              {thread.map((m) => (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(m.id)}
+                    aria-pressed={m.id === selectedId}
+                    className={cx(
+                      "liquid-row relative block w-full px-4 py-3 text-left",
+                      m.id === selectedId && "bg-white/[0.08]",
+                    )}
+                  >
+                    {m.id === selectedId && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-accent" aria-hidden />}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display text-sm font-medium text-ink">{nameOf(m.sender_agent_id)}</span>
+                      <span className="text-accent/80">→</span>
+                      <span className="text-sm text-ink">{nameOf(m.receiver_agent_id)}</span>
+                      <Tag>{m.message_type}</Tag>
+                      <StatusPill status={m.delivery_status} />
+                      <Mono className="ml-auto">{new Date(m.created_at).toLocaleString()}</Mono>
+                    </div>
+                    <p className="mt-1 text-sm text-muted">{preview(m)}</p>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+          {selected && (
+            <Panel title="Message details">
+              <KeyValue items={[
+                ["From", nameOf(selected.sender_agent_id)],
+                ["To", nameOf(selected.receiver_agent_id)],
+                ["Type", selected.message_type],
+                ["Priority", selected.priority],
+                ["Delivery", <StatusPill key="s" status={selected.delivery_status} />],
+                ["Sent", new Date(selected.created_at).toLocaleString()],
+                ["Delivered", selected.delivered_at ? new Date(selected.delivered_at).toLocaleString() : "—"],
+                ["Read", selected.read_at ? new Date(selected.read_at).toLocaleString() : "—"],
+                ["Correlation", selected.correlation_id ?? "—"],
+              ]} />
+              <div className="mt-4"><Json value={selected.content} /></div>
             </Panel>
-            {selected && (
-              <Panel title="Message details">
-                <KeyValue items={[
-                  ["From", nameOf(selected.sender_agent_id)],
-                  ["To", nameOf(selected.receiver_agent_id)],
-                  ["Type", selected.message_type],
-                  ["Priority", selected.priority],
-                  ["Delivery", <StatusPill key="s" status={selected.delivery_status} />],
-                  ["Sent", new Date(selected.created_at).toLocaleString()],
-                  ["Delivered", selected.delivered_at ? new Date(selected.delivered_at).toLocaleString() : "—"],
-                  ["Read", selected.read_at ? new Date(selected.read_at).toLocaleString() : "—"],
-                  ["Correlation", selected.correlation_id ?? "—"],
-                ]} />
-                <div className="mt-4"><Json value={selected.content} /></div>
-              </Panel>
-            )}
-          </div>
+          )}
         </div>
       )}
     </>
