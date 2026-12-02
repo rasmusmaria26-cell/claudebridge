@@ -13,8 +13,12 @@ from app.schemas.agents import (
     HeartbeatRequest,
     RevokeResponse,
     StatusUpdateRequest,
+    SyncRequest,
+    SyncResponse,
+    TaskBriefOut,
 )
-from app.services import access, agent_service
+from app.schemas.messages import MessageOut
+from app.services import access, agent_service, sync_service
 from app.services.presenters import agent_out as to_out
 from app.utils.errors import NotFoundError, PermissionDenied
 
@@ -53,6 +57,37 @@ def heartbeat(body: HeartbeatRequest, agent: CurrentAgent, db: DbSession) -> Age
         db, agent, status=body.status, runner_version=body.runner_version, health=body.health
     )
     return to_out(updated)
+
+
+@router.post("/sync", response_model=SyncResponse)
+def sync(body: SyncRequest, agent: CurrentAgent, db: DbSession) -> SyncResponse:
+    """Agent-only, one round-trip for an interactive Claude Code hook (see docs/API.md)."""
+    result = sync_service.sync(
+        db,
+        agent,
+        status=body.status,
+        runner_version=body.runner_version,
+        health=body.health,
+        include_pending=body.include_pending,
+        all_unread=body.all_unread,
+        limit=body.limit,
+    )
+    return SyncResponse(
+        status=result.agent.status,
+        heartbeat_at=result.agent.last_seen_at,
+        unread_count=result.unread_count,
+        new_messages=[MessageOut.model_validate(m) for m in result.new_messages],
+        tasks=[
+            TaskBriefOut(
+                id=t.id,
+                title=t.title,
+                status=t.status.value,
+                priority=t.priority.value,
+                project_id=t.project_id,
+            )
+            for t in result.tasks
+        ],
+    )
 
 
 def _visible(db, principal, agent_id: uuid.UUID) -> Agent:

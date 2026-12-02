@@ -8,27 +8,32 @@ import { useAgents, useProjects } from "../hooks/useWorkspaceData";
 import { api, ApiError } from "../services/api";
 import type { Task, TaskDetail, TaskStatus } from "../types/api";
 
-export const COLUMNS: { key: string; title: string; statuses: TaskStatus[] }[] = [
-  { key: "pending", title: "Pending", statuses: ["pending", "blocked"] },
-  { key: "assigned", title: "Assigned", statuses: ["assigned", "accepted"] },
-  { key: "running", title: "Running", statuses: ["running"] },
-  { key: "review", title: "Review", statuses: ["submitted", "reviewing"] },
-  { key: "completed", title: "Completed", statuses: ["completed"] },
-  { key: "failed", title: "Failed", statuses: ["failed", "cancelled"] },
+export const COLUMNS: { key: string; title: string; statuses: TaskStatus[]; accent: string }[] = [
+  { key: "pending", title: "Pending", statuses: ["pending", "blocked"], accent: "bg-faint" },
+  { key: "assigned", title: "Assigned", statuses: ["assigned", "accepted"], accent: "bg-info/70" },
+  { key: "running", title: "Running", statuses: ["running"], accent: "bg-info" },
+  { key: "review", title: "Review", statuses: ["submitted", "reviewing"], accent: "bg-review" },
+  { key: "completed", title: "Completed", statuses: ["completed"], accent: "bg-ok" },
+  { key: "failed", title: "Failed", statuses: ["failed", "cancelled"], accent: "bg-bad" },
 ];
 
 function TaskCard({ task, assignee, project, onOpen }: { task: Task; assignee: string; project: string; onOpen: () => void }) {
   return (
     <motion.li initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }}>
-      <button type="button" onClick={onOpen} data-testid={`task-${task.title}`} className="w-full rounded-md border border-line bg-surface2/50 p-3 text-left transition-colors hover:border-line2">
-        <p className="text-sm font-medium leading-snug text-ink">{task.title}</p>
-        <p className="mt-1 truncate text-xs text-faint">{project}</p>
+      <button
+        type="button"
+        onClick={onOpen}
+        data-testid={`task-${task.title}`}
+        className="w-full rounded-md border border-line bg-canvas/80 p-3 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:bg-surface2/70"
+      >
+        <p className="font-display text-sm font-medium leading-snug text-ink">{task.title}</p>
+        <p className="mt-1 truncate font-mono text-[11px] text-faint">{project}</p>
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           <StatusPill status={task.status} />
           {task.priority !== "normal" && <StatusPill status={task.priority} />}
           {task.dependencies.length > 0 && <Tag>{task.dependencies.length} dep{task.dependencies.length > 1 ? "s" : ""}</Tag>}
         </div>
-        <p className="mt-2 truncate text-xs text-muted">{assignee === "—" ? "Unassigned" : assignee}</p>
+        <p className="mt-2.5 truncate border-t border-line/60 pt-2 text-xs text-muted">{assignee === "—" ? "Unassigned" : assignee}</p>
       </button>
     </motion.li>
   );
@@ -225,12 +230,13 @@ export default function TasksPage() {
       ) : (
         <div className="flex gap-3 overflow-x-auto pb-3" data-testid="task-board">
           {grouped.map((col) => (
-            <section key={col.key} aria-label={`${col.title} tasks`} className="w-[220px] min-w-[220px] flex-1 rounded-lg border border-line bg-surface">
-              <header className="flex items-center justify-between border-b border-line px-3 py-2">
-                <h2 className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted">{col.title}</h2>
-                <Pill className={cx("tabular-nums", col.tasks.length === 0 && "opacity-50")}>{col.tasks.length}</Pill>
+            <section key={col.key} aria-label={`${col.title} tasks`} className="panel-surface relative w-[225px] min-w-[225px] flex-1 overflow-hidden rounded-lg border border-line">
+              <span className={cx("absolute inset-x-0 top-0 h-0.5", col.accent)} aria-hidden />
+              <header className="flex items-center justify-between border-b border-line bg-surface/60 px-3 py-2.5">
+                <h2 className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted">{col.title}</h2>
+                <Pill className={cx("font-mono tabular-nums", col.tasks.length === 0 && "opacity-50")}>{col.tasks.length}</Pill>
               </header>
-              <ul className="space-y-2 p-2">
+              <ul className="space-y-2 p-2.5">
                 {col.tasks.length === 0 && <li className="px-2 py-6 text-center text-xs text-faint">Nothing here</li>}
                 {col.tasks.map((t) => (
                   <TaskCard key={t.id} task={t} assignee={agents.nameOf(t.assigned_agent_id)} project={projects.nameOf(t.project_id)} onOpen={() => setOpenId(t.id)} />

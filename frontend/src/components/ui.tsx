@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { useEffect, useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { useEffect, useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import type { ApiError } from "../services/api";
 
 const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
@@ -8,22 +8,26 @@ const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boo
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-ink">{title}</h1>
-        {subtitle && <p className="mt-0.5 text-sm text-muted">{subtitle}</p>}
+    <header className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-line/80 pb-4">
+      <div className="min-w-0">
+        <div className="mb-1 flex items-center gap-2">
+          <span className="h-1.5 w-1.5 rounded-xs bg-accent" aria-hidden />
+          <span className="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-faint">Control Plane</span>
+        </div>
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">{title}</h1>
+        {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </header>
   );
 }
 
 export function Panel({ title, action, children, className, flush }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
   return (
-    <section className={cx("rounded-lg border border-line bg-surface", className)}>
+    <section className={cx("panel-surface relative overflow-hidden rounded-lg border border-line", className)}>
       {(title || action) && (
-        <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
-          <h2 className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted">{title}</h2>
+        <div className="flex items-center justify-between border-b border-line bg-surface/60 px-4 py-2.5">
+          <h2 className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-muted">{title}</h2>
           {action}
         </div>
       )}
@@ -100,8 +104,8 @@ export function Mono({ children, className, title }: { children: ReactNode; clas
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 const VARIANT: Record<Variant, string> = {
-  primary: "bg-accent text-accent-ink hover:brightness-110 disabled:opacity-50",
-  secondary: "border border-line2 bg-surface2 text-ink hover:border-faint disabled:opacity-50",
+  primary: "bg-accent text-accent-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] hover:brightness-110 active:translate-y-[0.5px] disabled:opacity-50",
+  secondary: "border border-line2 bg-surface2 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:border-faint hover:bg-surface2/80 disabled:opacity-50",
   ghost: "text-muted hover:text-ink hover:bg-surface2 disabled:opacity-50",
   danger: "border border-bad/40 bg-bad/10 text-bad hover:bg-bad/20 disabled:opacity-50",
 };
@@ -194,10 +198,10 @@ export function Modal({ open, title, onClose, children, footer }: { open: boolea
     <AnimatePresence>
       {open && (
         <motion.div className="fixed inset-0 z-50 flex items-center justify-center p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
-          <div className="absolute inset-0 bg-black/60" onClick={onClose} aria-hidden />
-          <motion.div role="dialog" aria-modal="true" aria-label={title} className="relative w-full max-w-lg rounded-xl border border-line2 bg-surface shadow-2xl" initial={{ y: 8, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 8, opacity: 0 }} transition={{ duration: 0.14 }}>
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-xs" onClick={onClose} aria-hidden />
+          <motion.div role="dialog" aria-modal="true" aria-label={title} className="panel-surface relative w-full max-w-lg rounded-xl border border-line2 shadow-2xl" initial={{ y: 8, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 8, opacity: 0 }} transition={{ duration: 0.14 }}>
             <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-              <h2 className="text-sm font-semibold">{title}</h2>
+              <h2 className="font-display text-sm font-semibold tracking-tight">{title}</h2>
               <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">✕</Button>
             </div>
             <div className="space-y-4 p-5">{children}</div>
@@ -220,10 +224,10 @@ export function Drawer({ open, title, onClose, children }: { open: boolean; titl
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-40">
-          <motion.div className="absolute inset-0 bg-black/50" onClick={onClose} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }} aria-hidden />
-          <motion.aside role="dialog" aria-label={title} className="absolute right-0 top-0 flex h-full w-full max-w-xl flex-col border-l border-line2 bg-surface" initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 40, opacity: 0 }} transition={{ duration: 0.16 }}>
+          <motion.div className="absolute inset-0 bg-black/60 backdrop-blur-xs" onClick={onClose} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }} aria-hidden />
+          <motion.aside role="dialog" aria-label={title} className="panel-surface absolute right-0 top-0 flex h-full w-full max-w-xl flex-col border-l border-line2 shadow-2xl" initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 40, opacity: 0 }} transition={{ duration: 0.16 }}>
             <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-              <h2 className="truncate text-sm font-semibold">{title}</h2>
+              <h2 className="font-display truncate text-sm font-semibold tracking-tight">{title}</h2>
               <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">✕</Button>
             </div>
             <div className="flex-1 space-y-5 overflow-y-auto p-5">{children}</div>
@@ -235,13 +239,19 @@ export function Drawer({ open, title, onClose, children }: { open: boolean; titl
 }
 
 export function CopyBox({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  function handleCopy() {
+    void navigator.clipboard?.writeText(value);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  }
   return (
     <div className="flex items-stretch gap-2">
       <code aria-label={label} className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-md border border-line2 bg-canvas px-3 py-2 font-mono text-xs text-accent">
         {value}
       </code>
-      <Button size="sm" className="h-auto" onClick={() => void navigator.clipboard?.writeText(value)}>
-        Copy
+      <Button size="sm" className="h-auto min-w-[64px]" onClick={handleCopy}>
+        {copied ? "Copied" : "Copy"}
       </Button>
     </div>
   );

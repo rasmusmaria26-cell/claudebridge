@@ -25,6 +25,7 @@ User endpoints take `workspace_id`; agents are pinned to their own workspace. No
 | `POST /agents/register` | user (member+) | Creates the agent and returns its token **once** |
 | `GET /agents`, `GET /agents/{id}` | user or agent | Effective status (`offline` after 90 s without heartbeat) |
 | `POST /agents/heartbeat` | agent | `{status, runner_version, health}` |
+| `POST /agents/sync` | agent only (user tokens get `403`) | One round-trip for an interactive Claude Code hook. Body (all optional): `{status, runner_version, health (default {"mode":"interactive_hook"}), include_pending (default true), all_unread (default false), limit (1-50, default 20)}`. Sends a heartbeat, then returns `{status, heartbeat_at, unread_count, new_messages[], tasks[]}`. `new_messages` are only the *newly queued* messages (marked `delivered` and audited as `message.delivered`, like the inbox); messages delivered earlier but still unread are only counted in `unread_count` (`all_unread=true` re-lists them). `tasks` are this agent's open tasks (`assigned`, `accepted`, `running`; a rejected task is `assigned` again) as `{id, title, status, priority, project_id, trust}`. `include_pending=false` is presence only: nothing is fetched or delivered and `unread_count` is `null` |
 | `PATCH /agents/{id}/status` | the agent itself, or its owner / a workspace admin | |
 | `POST /agents/{id}/credentials/rotate` , `/revoke` | agent owner / admin | Old token stops working immediately |
 | `POST /messages` | agent | 201 new, 200 when `idempotency_key` was already used |
