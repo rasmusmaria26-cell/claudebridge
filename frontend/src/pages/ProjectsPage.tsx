@@ -6,13 +6,205 @@ import { relativeTime, useNow } from "../hooks/useNow";
 import { useResource } from "../hooks/useResource";
 import { useAgents, useProjects } from "../hooks/useWorkspaceData";
 import { api, ApiError } from "../services/api";
-import type { Project } from "../types/api";
+import { MEMORY_CATEGORIES, type Decision, type MemoryCategory, type Project } from "../types/api";
+
+type AgentPick = { selected: boolean; canReview: boolean };
+
+/** Parses the optional JSON metadata box. Returns undefined when blank, throws a readable Error otherwise. */
+function parseMetadata(text: string): Record<string, unknown> | undefined {
+  if (!text.trim()) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Metadata must be valid JSON, e.g. {"owner": "platform"}');
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Metadata must be a JSON object");
+  return parsed as Record<string, unknown>;
+}
 
 function CreateProject({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (p: Project) => void }) {
   const { workspace } = useWorkspace();
+  const agents = useAgents();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [repo, setRepo] = useState("");
+  const [picks, setPicks] = useState<Record<string, AgentPick>>({});
+  const [brief, setBrief] = useState("");
+  const [architecture, setArchitecture] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<Project | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  function reset() {
+    setName(""); setDescription(""); setRepo(""); setPicks({}); setBrief(""); setArchitecture(""); setError(null); setCreated(null);
+  }
+  function close() {
+    reset();
+    onClose();
+  }
+  function setPick(id: string, patch: Partial<AgentPick>) {
+    setPicks((cur) => ({ ...cur, [id]: { ...(cur[id] ?? { selected: false, canReview: false }), ...patch } }));
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    let p: Project;
+    try {
+      p = await api.createProject({ workspace_id: workspace.id, name, description: description || undefined, repository_url: repo || undefined });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not create the project");
+      setBusy(false);
+      return;
+    }
+    // The project exists from here on: follow-up failures are reported, never rolled back.
+    setCreated(p);
+    const failures: string[] = [];
+    for (const a of agents.data ?? []) {
+      const pick = picks[a.id];
+      if (!pick?.selected) continue;
+      try {
+        await api.addProjectAgent(p.id, a.id, pick.canReview ? { can_review: true } : {});
+      } catch (err) {
+        failures.push(`add agent ${a.name} (${err instanceof ApiError ? err.message : "failed"})`);
+      }
+    }
+    const notes: { category: MemoryCategory; title: string; text: string }[] = [
+      { category: "project_context", title: "Project context and requirements", text: brief },
+      { category: "architecture", title: "Architecture and constraints", text: architecture },
+    ];
+    for (const n of notes) {
+      if (!n.text.trim()) continue;
+      try {
+        await api.createMemory({ project_id: p.id, category: n.category, title: n.title, content: n.text.trim() });
+      } catch (err) {
+        failures.push(`save "${n.title}" (${err instanceof ApiError ? err.message : "failed"})`);
+      }
+    }
+    setBusy(false);
+    onCreated(p);
+    if (failures.length === 0) {
+      reset();
+      onClose();
+    } else {
+      setError(`Project "${p.name}" was created, but some steps failed: ${failures.join("; ")}. You can finish them from the project page.`);
+    }
+  }
+
+  const roster = agents.data ?? [];
+  return (
+    <Modal open={open} title="New project" onClose={close}>
+      <form onSubmit={submit} className="space-y-4" aria-label="New project">
+        <fieldset disabled={busy || created !== null} className="space-y-4">
+          <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} required maxLength={160} />}</Field>
+          <Field label="Description">{(id) => <Textarea id={id} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={5000} />}</Field>
+          <Field label="Repository URL">{(id) => <Input id={id} value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="https://github.com/org/repo" />}</Field>
+
+          <div className="space-y-2 border-t border-white/10 pt-4">
+            <h3 className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted">Initial agents &amp; review roles (optional)</h3>
+            {roster.length === 0 ? (
+              <p className="text-xs text-faint">No agents in this workspace yet. Register one in Settings, then add it to the project.</p>
+            ) : (
+              <ul className="space-y-1.5" aria-label="Initial agents">
+                {roster.map((a) => {
+                  const pick = picks[a.id];
+                  return (
+                    <li key={a.id} className="flex items-center justify-between gap-3 text-sm">
+                      <label className="flex items-center gap-2 text-ink">
+                        <input type="checkbox" checked={pick?.selected ?? false} onChange={(e) => setPick(a.id, { selected: e.target.checked })} aria-label={`Add ${a.name}`} />
+                        <span>{a.name}</span>
+                        <span className="text-xs text-muted">{a.role}</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-xs text-muted">
+                        <input type="checkbox" checked={pick?.canReview ?? false} disabled={!pick?.selected} onChange={(e) => setPick(a.id, { canReview: e.target.checked })} aria-label={`${a.name} can review`} />
+                        Can review
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          <div className="space-y-4 border-t border-white/10 pt-4">
+            <h3 className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted">Initial project brief (optional)</h3>
+            <Field label="Project context / requirements" hint="Saved to shared memory so agents have context on their first task.">
+              {(id) => <Textarea id={id} value={brief} onChange={(e) => setBrief(e.target.value)} />}
+            </Field>
+            <Field label="Architecture / constraints">
+              {(id) => <Textarea id={id} value={architecture} onChange={(e) => setArchitecture(e.target.value)} />}
+            </Field>
+          </div>
+        </fieldset>
+        {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button onClick={close}>{created ? "Close" : "Cancel"}</Button>
+          {!created && <Button type="submit" variant="primary" disabled={busy || !name.trim()}>Create project</Button>}
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Add a shared-memory entry (POST /memory) from the dashboard. */
+function AddContext({ project, open, onClose, onSaved }: { project: Project; open: boolean; onClose: () => void; onSaved: () => void }) {
+  const [category, setCategory] = useState<MemoryCategory>("project_context");
+  const [title, setTitle] = useState("");
+  const [content, setContent] = useState("");
+  const [metadata, setMetadata] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    let meta: Record<string, unknown> | undefined;
+    try {
+      meta = parseMetadata(metadata);
+    } catch (err) {
+      setError((err as Error).message);
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.createMemory({ project_id: project.id, category, title, content, ...(meta ? { metadata: meta } : {}) });
+      setTitle(""); setContent(""); setMetadata(""); setCategory("project_context");
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save the context");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal open={open} title="Add context" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4" aria-label="Add context">
+        <Field label="Category" hint="Technical decisions go through Propose decision instead.">
+          {(id) => <Select id={id} value={category} onChange={(e) => setCategory(e.target.value as MemoryCategory)}>{MEMORY_CATEGORIES.map((c) => <option key={c} value={c}>{c.replace(/_/g, " ")}</option>)}</Select>}
+        </Field>
+        <Field label="Title">{(id) => <Input id={id} value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={300} />}</Field>
+        <Field label="Content">{(id) => <Textarea id={id} value={content} onChange={(e) => setContent(e.target.value)} required />}</Field>
+        <Field label="Metadata (JSON, optional)" hint="Never put passwords, tokens or connection strings here: the server rejects them.">
+          {(id) => <Textarea id={id} value={metadata} onChange={(e) => setMetadata(e.target.value)} placeholder='{"source": "design review"}' className="font-mono" />}
+        </Field>
+        {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={busy || !title.trim() || !content.trim()}>Save context</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Propose a technical decision (POST /projects/{id}/decisions); a human approves it afterwards. */
+function ProposeDecision({ project, approved, open, onClose, onSaved }: { project: Project; approved: Decision[]; open: boolean; onClose: () => void; onSaved: () => void }) {
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [rationale, setRationale] = useState("");
+  const [supersedes, setSupersedes] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
@@ -20,26 +212,31 @@ function CreateProject({ open, onClose, onCreated }: { open: boolean; onClose: (
     setBusy(true);
     setError(null);
     try {
-      const p = await api.createProject({ workspace_id: workspace.id, name, description: description || undefined, repository_url: repo || undefined });
-      setName(""); setDescription(""); setRepo("");
-      onCreated(p);
+      await api.proposeDecision(project.id, { title, description, rationale: rationale.trim() || undefined, supersedes_id: supersedes || undefined });
+      setTitle(""); setDescription(""); setRationale(""); setSupersedes("");
+      onSaved();
       onClose();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not create the project");
+      setError(err instanceof ApiError ? err.message : "Could not propose the decision");
     } finally {
       setBusy(false);
     }
   }
   return (
-    <Modal open={open} title="New project" onClose={onClose}>
-      <form onSubmit={submit} className="space-y-4" aria-label="New project">
-        <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} required />}</Field>
-        <Field label="Description">{(id) => <Textarea id={id} value={description} onChange={(e) => setDescription(e.target.value)} />}</Field>
-        <Field label="Repository URL">{(id) => <Input id={id} value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="https://github.com/org/repo" />}</Field>
+    <Modal open={open} title="Propose decision" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4" aria-label="Propose decision">
+        <Field label="Title">{(id) => <Input id={id} value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={300} />}</Field>
+        <Field label="Description">{(id) => <Textarea id={id} value={description} onChange={(e) => setDescription(e.target.value)} required />}</Field>
+        <Field label="Rationale (optional)">{(id) => <Textarea id={id} value={rationale} onChange={(e) => setRationale(e.target.value)} />}</Field>
+        {approved.length > 0 && (
+          <Field label="Replaces (optional)" hint="Approving this decision will supersede the one you pick.">
+            {(id) => <Select id={id} value={supersedes} onChange={(e) => setSupersedes(e.target.value)}><option value="">Nothing</option>{approved.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}</Select>}
+          </Field>
+        )}
         {error && <p role="alert" className="text-sm text-bad">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={busy || !name.trim()}>Create project</Button>
+          <Button type="submit" variant="primary" disabled={busy || !title.trim() || !description.trim()}>Propose decision</Button>
         </div>
       </form>
     </Modal>
@@ -127,8 +324,10 @@ function ProjectTasks({ project }: { project: Project }) {
 function SharedContext({ project }: { project: Project }) {
   const ctx = useResource(useCallback(() => api.projectContext(project.id), [project.id]), [project.id], ["memory.", "decision.", "task."]);
   const sections = Object.entries(ctx.data?.sections ?? {}).filter(([, v]) => v.length > 0);
+  const [adding, setAdding] = useState(false);
   return (
-    <Panel title="Shared context">
+    <Panel title="Shared context" action={<Button size="sm" onClick={() => setAdding(true)}>Add context</Button>}>
+      <AddContext project={project} open={adding} onClose={() => setAdding(false)} onSaved={() => void ctx.refetch()} />
       {ctx.loading ? <LoadingRows rows={2} /> : ctx.error && !ctx.data ? <ErrorState error={ctx.error} onRetry={ctx.refetch} /> : sections.length === 0 ? (
         <p className="text-sm text-muted">Agents haven't saved any shared knowledge for this project yet.</p>
       ) : (
@@ -157,6 +356,7 @@ function Decisions({ project }: { project: Project }) {
   const now = useNow();
   const list = useResource(useCallback(() => api.decisions(project.id), [project.id]), [project.id], ["decision."]);
   const [error, setError] = useState<string | null>(null);
+  const [proposing, setProposing] = useState(false);
   async function decide(id: string, ok: boolean) {
     setError(null);
     try {
@@ -167,7 +367,8 @@ function Decisions({ project }: { project: Project }) {
     }
   }
   return (
-    <Panel title="Technical decisions" flush>
+    <Panel title="Technical decisions" flush action={<Button size="sm" onClick={() => setProposing(true)}>Propose decision</Button>}>
+      <ProposeDecision project={project} approved={(list.data ?? []).filter((d) => d.status === "approved")} open={proposing} onClose={() => setProposing(false)} onSaved={() => void list.refetch()} />
       {list.loading ? <div className="p-4"><LoadingRows rows={2} /></div> : list.error && !list.data ? <div className="p-4"><ErrorState error={list.error} onRetry={list.refetch} /></div> : (list.data ?? []).length === 0 ? (
         <EmptyState title="No decisions recorded" hint="Agents propose decisions here; you approve them to make them authoritative." />
       ) : (

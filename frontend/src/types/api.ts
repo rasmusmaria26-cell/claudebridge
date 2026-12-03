@@ -24,6 +24,9 @@ export type StepStatus =
   | "cancelled"
   | "skipped";
 export type DecisionStatus = "proposed" | "approved" | "rejected" | "superseded";
+/** Categories accepted by POST /memory. Technical decisions go through the decisions endpoint. */
+export type MemoryCategory = "project_context" | "architecture" | "discovery" | "task_finding" | "lesson_learned";
+export const MEMORY_CATEGORIES: MemoryCategory[] = ["project_context", "architecture", "discovery", "task_finding", "lesson_learned"];
 
 export interface User {
   id: string;
@@ -189,6 +192,19 @@ export interface Decision {
   supersedes_id: string | null;
   created_at: string;
   decided_at: string | null;
+}
+
+export interface MemoryEntry {
+  id: string;
+  project_id: string;
+  category: MemoryCategory;
+  title: string;
+  content: string;
+  metadata: Record<string, unknown>;
+  version: number;
+  is_current: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface WorkflowStep {

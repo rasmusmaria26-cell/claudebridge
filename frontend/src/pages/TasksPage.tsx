@@ -141,7 +141,31 @@ function TaskDrawerBody({ taskId, onChanged }: { taskId: string; onChanged: () =
   );
 }
 
+const LIMIT_DEFAULTS = { minutes: "30", turns: "20", retries: "0" };
+
+/** Validates the guardrail inputs against the backend ranges (TaskCreateRequest). */
+function parseLimits(v: { minutes: string; turns: string; budget: string; retries: string }) {
+  const out: { timeout_seconds?: number; max_turns?: number; max_budget_usd?: number; max_retries?: number } = {};
+  const int = (raw: string, label: string, min: number, max: number) => {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${label} must be a whole number from ${min} to ${max}.`);
+    return n;
+  };
+  if (v.minutes !== LIMIT_DEFAULTS.minutes) out.timeout_seconds = int(v.minutes, "Timeout (minutes)", 1, 1440) * 60;
+  if (v.turns !== LIMIT_DEFAULTS.turns) out.max_turns = int(v.turns, "Max turns", 1, 200);
+  if (v.retries !== LIMIT_DEFAULTS.retries) out.max_retries = int(v.retries, "Max retries", 0, 10);
+  if (v.budget.trim() !== "") {
+    const n = Number(v.budget);
+    if (!Number.isFinite(n) || n < 0 || n > 10000 || Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) {
+      throw new Error("Max budget must be an amount from 0 to 10000 with at most 2 decimals.");
+    }
+    out.max_budget_usd = Math.round(n * 100) / 100;
+  }
+  return out;
+}
+
 function CreateTask({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: () => void }) {
+  const { workspace } = useWorkspace();
   const projects = useProjects();
   const agents = useAgents();
   const [project, setProject] = useState("");
@@ -149,17 +173,56 @@ function CreateTask({ open, onClose, onCreated }: { open: boolean; onClose: () =
   const [description, setDescription] = useState("");
   const [assignee, setAssignee] = useState("");
   const [priority, setPriority] = useState("normal");
+  const [criteria, setCriteria] = useState("");
+  const [deps, setDeps] = useState<string[]>([]);
+  const [parent, setParent] = useState("");
+  const [minutes, setMinutes] = useState(LIMIT_DEFAULTS.minutes);
+  const [turns, setTurns] = useState(LIMIT_DEFAULTS.turns);
+  const [budget, setBudget] = useState("");
+  const [retries, setRetries] = useState(LIMIT_DEFAULTS.retries);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const projectId = project || projects.data?.[0]?.id || "";
+  // Existing tasks of the chosen project: candidates for dependencies and a parent task.
+  const siblings = useResource(
+    useCallback(() => (open && projectId ? api.tasks(workspace.id, { project_id: projectId }) : Promise.resolve({ items: [], next_cursor: null })), [open, workspace.id, projectId]),
+    [open, workspace.id, projectId],
+    ["task."],
+  );
+  const existing = siblings.data?.items ?? [];
+
+  function chooseProject(id: string) {
+    setProject(id);
+    setDeps([]);
+    setParent("");
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError(null);
+    let limits: ReturnType<typeof parseLimits>;
     try {
-      await api.createTask({ project_id: projectId, title, description, priority, assigned_agent_id: assignee || undefined });
-      setTitle(""); setDescription(""); setAssignee("");
+      limits = parseLimits({ minutes, turns, budget, retries });
+    } catch (err) {
+      setError((err as Error).message);
+      return;
+    }
+    const lines = criteria.split("\n").map((l) => l.trim()).filter(Boolean);
+    setBusy(true);
+    try {
+      await api.createTask({
+        project_id: projectId,
+        title,
+        description,
+        priority,
+        assigned_agent_id: assignee || undefined,
+        ...(lines.length ? { acceptance_criteria: lines } : {}),
+        ...(deps.length ? { dependencies: deps } : {}),
+        ...(parent ? { parent_task_id: parent } : {}),
+        ...limits,
+      });
+      setTitle(""); setDescription(""); setAssignee(""); setCriteria(""); setDeps([]); setParent("");
+      setMinutes(LIMIT_DEFAULTS.minutes); setTurns(LIMIT_DEFAULTS.turns); setBudget(""); setRetries(LIMIT_DEFAULTS.retries);
       onCreated();
       onClose();
     } catch (err) {
@@ -171,13 +234,49 @@ function CreateTask({ open, onClose, onCreated }: { open: boolean; onClose: () =
   return (
     <Modal open={open} title="New task" onClose={onClose}>
       <form onSubmit={submit} className="space-y-4" aria-label="New task">
-        <Field label="Project">{(id) => <Select id={id} value={projectId} onChange={(e) => setProject(e.target.value)} required>{(projects.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>}</Field>
-        <Field label="Title">{(id) => <Input id={id} value={title} onChange={(e) => setTitle(e.target.value)} required />}</Field>
+        <Field label="Project">{(id) => <Select id={id} value={projectId} onChange={(e) => chooseProject(e.target.value)} required>{(projects.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>}</Field>
+        <Field label="Title">{(id) => <Input id={id} value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={300} />}</Field>
         <Field label="Description">{(id) => <Textarea id={id} value={description} onChange={(e) => setDescription(e.target.value)} />}</Field>
+        <Field label="Acceptance criteria" hint="One criterion per line. The reviewer checks the result against these.">
+          {(id) => <Textarea id={id} value={criteria} onChange={(e) => setCriteria(e.target.value)} placeholder={"pytest passes\nREADME updated"} />}
+        </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Assign to" hint="Must be a member of the project.">{(id) => <Select id={id} value={assignee} onChange={(e) => setAssignee(e.target.value)}><option value="">Unassigned</option>{(agents.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select>}</Field>
           <Field label="Priority">{(id) => <Select id={id} value={priority} onChange={(e) => setPriority(e.target.value)}>{["low", "normal", "high", "urgent"].map((p) => <option key={p}>{p}</option>)}</Select>}</Field>
         </div>
+
+        {existing.length > 0 && (
+          <div className="space-y-4 border-t border-white/10 pt-4">
+            <fieldset className="space-y-1.5">
+              <legend className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted">Depends on</legend>
+              <p className="text-xs text-faint">This task waits until the ones you tick are completed.</p>
+              <ul className="max-h-32 space-y-1 overflow-y-auto" aria-label="Dependencies">
+                {existing.map((t) => (
+                  <li key={t.id}>
+                    <label className="flex items-center gap-2 text-sm text-ink">
+                      <input type="checkbox" checked={deps.includes(t.id)} onChange={(e) => setDeps((cur) => (e.target.checked ? [...cur, t.id] : cur.filter((x) => x !== t.id)))} aria-label={`Depends on ${t.title}`} />
+                      <span className="truncate">{t.title}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </fieldset>
+            <Field label="Parent task (optional)" hint="Makes this a subtask.">
+              {(id) => <Select id={id} value={parent} onChange={(e) => setParent(e.target.value)}><option value="">None</option>{existing.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</Select>}
+            </Field>
+          </div>
+        )}
+
+        <details className="rounded-xl border border-white/10 p-3">
+          <summary className="cursor-pointer font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted">Limits &amp; guardrails</summary>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <Field label="Timeout (minutes)" hint="Default 30.">{(id) => <Input id={id} type="number" inputMode="numeric" min={1} max={1440} step={1} value={minutes} onChange={(e) => setMinutes(e.target.value)} />}</Field>
+            <Field label="Max turns" hint="1 to 200. Default 20.">{(id) => <Input id={id} type="number" inputMode="numeric" min={1} max={200} step={1} value={turns} onChange={(e) => setTurns(e.target.value)} />}</Field>
+            <Field label="Max budget (USD)" hint="Optional spending cap.">{(id) => <Input id={id} type="number" inputMode="decimal" min={0} max={10000} step={0.01} value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="no cap" />}</Field>
+            <Field label="Max retries" hint="0 to 10. Default 0.">{(id) => <Input id={id} type="number" inputMode="numeric" min={0} max={10} step={1} value={retries} onChange={(e) => setRetries(e.target.value)} />}</Field>
+          </div>
+        </details>
+
         {error && <p role="alert" className="text-sm text-bad">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>

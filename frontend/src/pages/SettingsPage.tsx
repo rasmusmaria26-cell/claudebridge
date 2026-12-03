@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from "react";
-import { Button, CopyBox, ErrorState, Field, Input, LoadingRows, Modal, PageHeader, Panel, Select, StatusPill, Tag, cx } from "../components/ui";
+import { Button, CopyBox, ErrorState, Field, Input, LoadingRows, Modal, PageHeader, Panel, Select, StatusPill, Tag, Textarea, cx } from "../components/ui";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useResource } from "../hooks/useResource";
 import { useAgents, useProjects } from "../hooks/useWorkspaceData";
@@ -40,6 +40,7 @@ function RegisterAgent({ onRegistered }: { onRegistered: (name: string, token: s
   const [name, setName] = useState("");
   const [role, setRole] = useState("developer");
   const [caps, setCaps] = useState("");
+  const [description, setDescription] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
@@ -48,9 +49,9 @@ function RegisterAgent({ onRegistered }: { onRegistered: (name: string, token: s
     setBusy(true);
     try {
       const capabilities = Object.fromEntries(caps.split(",").map((c) => c.trim()).filter(Boolean).map((c) => [c, true]));
-      const res = await api.registerAgent({ workspace_id: workspace.id, name, role, capabilities });
+      const res = await api.registerAgent({ workspace_id: workspace.id, name, role, capabilities, ...(description.trim() ? { description: description.trim() } : {}) });
       onRegistered(res.agent.name, res.token);
-      setName(""); setCaps("");
+      setName(""); setCaps(""); setDescription("");
     } catch (err) {
       setError(err instanceof ApiError ? (err.code === "conflict" ? "An agent with that name already exists." : err.message) : "Could not register the agent");
     } finally {
@@ -64,6 +65,11 @@ function RegisterAgent({ onRegistered }: { onRegistered: (name: string, token: s
       <div className="sm:col-span-2">
         <Field label="Capabilities" hint="Comma separated, e.g. python, react, testing">
           {(id) => <Input id={id} value={caps} onChange={(e) => setCaps(e.target.value)} placeholder="python, react, testing" />}
+        </Field>
+      </div>
+      <div className="sm:col-span-2">
+        <Field label="Description" hint="Optional: this agent's instructions, scope or environment.">
+          {(id) => <Textarea id={id} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} placeholder="Owns the billing service; works only in the api/ folder." />}
         </Field>
       </div>
       {error && <p role="alert" className="text-sm text-bad sm:col-span-2">{error}</p>}
