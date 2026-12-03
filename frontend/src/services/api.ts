@@ -7,6 +7,8 @@ import type {
   Approval,
   Decision,
   Me,
+  MemoryCategory,
+  MemoryEntry,
   Message,
   Overview,
   Page,
@@ -182,6 +184,10 @@ export const api = {
   projectMembers: (id: string) => get<ProjectMember[]>(`/projects/${id}/members`),
   addProjectAgent: (id: string, agent_id: string, permissions: Record<string, unknown> = {}) =>
     request<void>("POST", `/projects/${id}/agents`, { body: { agent_id, permissions } }),
+  createMemory: (b: { project_id: string; category: MemoryCategory; title: string; content: string; metadata?: Record<string, unknown> }) =>
+    post<MemoryEntry>("/memory", b),
+  proposeDecision: (project_id: string, b: { title: string; description: string; rationale?: string; supersedes_id?: string }) =>
+    post<Decision>(`/projects/${project_id}/decisions`, b),
   projectContext: (id: string) => get<ProjectContext>(`/projects/${id}/context`),
   decisions: (id: string) => get<Decision[]>(`/projects/${id}/decisions`),
   approveDecision: (id: string) => post<Decision>(`/decisions/${id}/approve`),
@@ -191,8 +197,20 @@ export const api = {
   tasks: (workspace_id: string, q: { project_id?: string; status?: string[]; limit?: number; cursor?: string } = {}) =>
     get<Page<Task>>("/tasks", { workspace_id, limit: 100, ...q }),
   task: (id: string) => get<TaskDetail>(`/tasks/${id}`),
-  createTask: (b: { project_id: string; title: string; description?: string; assigned_agent_id?: string; priority?: string }) =>
-    post<Task>("/tasks", b),
+  createTask: (b: {
+    project_id: string;
+    title: string;
+    description?: string;
+    assigned_agent_id?: string;
+    priority?: string;
+    acceptance_criteria?: string[];
+    dependencies?: string[];
+    parent_task_id?: string;
+    timeout_seconds?: number;
+    max_turns?: number;
+    max_budget_usd?: number;
+    max_retries?: number;
+  }) => post<Task>("/tasks", b),
   setTaskStatus: (id: string, status: string, reason?: string) =>
     request<Task>("PATCH", `/tasks/${id}/status`, { body: { status, reason } }),
   reviewTask: (id: string, action: "request_review" | "approve" | "reject", reason?: string) =>
