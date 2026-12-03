@@ -593,6 +593,7 @@ def test_every_important_action_is_audited(client, db):
     client.post(f"{API}/decisions/{d['id']}/approve", headers=w.user_headers)
     client.post(f"{API}/agents/{b.id}/credentials/rotate", headers=w.user_headers)
     client.post(f"{API}/agents/{a.id}/credentials/revoke", headers=w.user_headers)
+    client.delete(f"{API}/agents/{b.id}", headers=w.user_headers)
     seen = {x.action for x in db.scalars(select(AuditLog))}
     required = {
         "user.signup",
@@ -613,6 +614,7 @@ def test_every_important_action_is_audited(client, db):
         "decision.approved",
         "agent.credential_rotated",
         "agent.credential_revoked",
+        "agent.deleted",
         "project.created",
     }
     assert required <= seen, f"missing audit events: {sorted(required - seen)}"

@@ -121,6 +121,35 @@ def revoke_credentials(db: Session, user: User, agent_id: uuid.UUID) -> int:
     return count
 
 
+def delete_agent(db: Session, user: User, agent_id: uuid.UUID) -> None:
+    """Deletes an agent, clears active task assignments back to pending, and records an audit event."""
+    agent = _managed_agent(db, user, agent_id)
+    # Release incomplete tasks back to pending before ON DELETE SET NULL clears assigned_agent_id.
+    db.execute(
+        update(Task)
+        .where(
+            Task.assigned_agent_id == agent.id,
+            Task.status.in_([TaskStatus.ASSIGNED, TaskStatus.ACCEPTED, TaskStatus.RUNNING]),
+        )
+        .values(assigned_agent_id=None, status=TaskStatus.PENDING, started_at=None)
+    )
+    audit_service.record(
+        db,
+        action="agent.deleted",
+        actor_type=ActorType.USER,
+        actor_id=user.id,
+        workspace_id=agent.workspace_id,
+        resource_type="agent",
+        resource_id=agent.id,
+        meta={"name": agent.name},
+    )
+    event_dispatcher.notify(
+        db, agent.workspace_id, "agent.deleted", "agent", agent.id, {"name": agent.name}
+    )
+    db.delete(agent)
+    db.commit()
+
+
 def _managed_agent(db: Session, user: User, agent_id: uuid.UUID) -> Agent:
     agent = db.get(Agent, agent_id)
     # Hide agents in workspaces the user cannot see.

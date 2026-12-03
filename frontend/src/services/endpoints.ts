@@ -19,3 +19,18 @@ export function defaultWebSocketUrl(): string {
   const proto = window.location.protocol === "https:" ? "wss" : "ws";
   return `${proto}://${window.location.host}/api/v1/ws`;
 }
+
+/**
+ * Origin of the ClaudeBridge server that agents must call (MCP, runner, hook).
+ * With separate dashboard/API hosts (Render) this is the API origin, not the dashboard's.
+ */
+export function serverOrigin(): string {
+  if (/^https?:\/\//i.test(apiBaseUrl)) {
+    try {
+      return new URL(apiBaseUrl).origin;
+    } catch {
+      /* fall through to the page origin */
+    }
+  }
+  return window.location.origin;
+}

@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
 
 from app.api.deps import AnyPrincipal, CurrentAgent, CurrentUser, DbSession, resolve_workspace_id
 from app.models import Agent
@@ -133,3 +133,9 @@ def rotate(agent_id: uuid.UUID, user: CurrentUser, db: DbSession) -> AgentRegist
 @router.post("/{agent_id}/credentials/revoke", response_model=RevokeResponse)
 def revoke(agent_id: uuid.UUID, user: CurrentUser, db: DbSession) -> RevokeResponse:
     return RevokeResponse(revoked=agent_service.revoke_credentials(db, user, agent_id))
+
+
+@router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_agent(agent_id: uuid.UUID, user: CurrentUser, db: DbSession) -> Response:
+    agent_service.delete_agent(db, user, agent_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

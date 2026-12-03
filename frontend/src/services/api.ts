@@ -176,6 +176,7 @@ export const api = {
     post<AgentRegistration>("/agents/register", b),
   rotateAgent: (id: string) => post<AgentRegistration>(`/agents/${id}/credentials/rotate`),
   revokeAgent: (id: string) => post<{ revoked: number }>(`/agents/${id}/credentials/revoke`),
+  deleteAgent: (id: string) => request<void>("DELETE", `/agents/${id}`),
 
   // projects
   projects: (workspace_id: string) => get<Project[]>("/projects", { workspace_id }),
