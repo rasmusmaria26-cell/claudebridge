@@ -421,4 +421,20 @@ describe("Projects and settings", () => {
     await waitFor(() => expect(api.count("POST", "/agents/a1/credentials/revoke")).toBe(1));
     expect(await screen.findByRole("status")).toHaveTextContent(/credentials were revoked/);
   });
+
+  it("asks for confirmation before deleting an agent", async () => {
+    let list = [agent(), beta];
+    const { api } = await renderApp("/settings", withRoutes({
+      ...projectRoutes,
+      "GET /agents": () => list,
+      "DELETE /agents/a1": () => { list = [beta]; return status(204); },
+    }));
+    const row = (await screen.findAllByText("alpha")).map((n) => n.closest("li")).find(Boolean)!;
+    await userEvent.click(within(row as HTMLElement).getByRole("button", { name: "Delete" }));
+    expect(api.count("DELETE", "/agents/a1")).toBe(0);
+    const dialog = await screen.findByRole("dialog", { name: "Delete agent?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(api.count("DELETE", "/agents/a1")).toBe(1));
+    expect(await screen.findByRole("status")).toHaveTextContent(/alpha was deleted/);
+  });
 });

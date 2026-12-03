@@ -4,13 +4,32 @@ import { useWorkspace } from "../context/WorkspaceContext";
 import { useResource } from "../hooks/useResource";
 import { useAgents, useProjects } from "../hooks/useWorkspaceData";
 import { api, ApiError } from "../services/api";
+import { serverOrigin } from "../services/endpoints";
 import type { Agent } from "../types/api";
 
 function TokenReveal({ agent, token, onClose }: { agent: string; token: string; onClose: () => void }) {
+  const server = serverOrigin();
+  // The real token is filled in on purpose: an empty $VARIABLE silently produced a broken config before.
   return (
     <Modal open title={`Credential for ${agent}`} onClose={onClose} footer={<Button variant="primary" onClick={onClose}>I've saved it</Button>}>
-      <p className="text-sm text-muted">This token is shown only once. Put it in the agent's runner configuration; it can't be retrieved later, only rotated.</p>
+      <p className="text-sm text-muted">This token is shown only once. It can't be retrieved later, only rotated. Copy a ready-made command below, or the token itself.</p>
       <CopyBox value={token} label="Agent token" />
+      <CodeSnippet
+        label="Connect Claude Code (any shell)"
+        code={`claude mcp add --transport http claudebridge ${server}/mcp --header "Authorization: Bearer ${token}"`}
+      />
+      <p className="text-xs text-faint">Already added claudebridge before? Run <span className="font-mono">claude mcp remove claudebridge</span> first, then restart Claude Code.</p>
+      <CodeSnippet
+        label="Hook environment (PowerShell)"
+        code={`$env:CLAUDEBRIDGE_URL = "${server}"
+$env:CLAUDEBRIDGE_TOKEN = "${token}"`}
+      />
+      <CodeSnippet
+        label="Hook environment (bash / zsh)"
+        code={`export CLAUDEBRIDGE_URL="${server}"
+export CLAUDEBRIDGE_TOKEN="${token}"`}
+      />
+      <p className="text-xs text-faint">These commands contain the secret: don't paste them into chat or commit them. Hook setup: docs/RUNNER_SETUP.md.</p>
     </Modal>
   );
 }
@@ -80,9 +99,17 @@ function RegisterAgent({ onRegistered }: { onRegistered: (name: string, token: s
   );
 }
 
-function Credentials({ agents, onToken }: { agents: Agent[]; onToken: (name: string, token: string) => void }) {
+function Credentials({
+  agents,
+  onToken,
+  onDeleted,
+}: {
+  agents: Agent[];
+  onToken: (name: string, token: string) => void;
+  onDeleted: () => void;
+}) {
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{ agent: Agent; kind: "rotate" | "revoke" } | null>(null);
+  const [confirm, setConfirm] = useState<{ agent: Agent; kind: "rotate" | "revoke" | "delete" } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   async function run() {
     if (!confirm) return;
@@ -94,14 +121,27 @@ function Credentials({ agents, onToken }: { agents: Agent[]; onToken: (name: str
       if (kind === "rotate") {
         const res = await api.rotateAgent(agent.id);
         onToken(agent.name, res.token);
-      } else {
+      } else if (kind === "revoke") {
         await api.revokeAgent(agent.id);
         setNotice(`${agent.name}'s credentials were revoked. It can no longer connect.`);
+      } else {
+        await api.deleteAgent(agent.id);
+        onDeleted();
+        setNotice(`${agent.name} was deleted.`);
       }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Action failed");
     }
   }
+  const modalTitle =
+    confirm?.kind === "rotate"
+      ? "Rotate credential?"
+      : confirm?.kind === "revoke"
+        ? "Revoke credential?"
+        : "Delete agent?";
+  const modalAction =
+    confirm?.kind === "rotate" ? "Rotate" : confirm?.kind === "revoke" ? "Revoke" : "Delete";
+
   return (
     <>
       {agents.length === 0 ? (
@@ -125,6 +165,7 @@ function Credentials({ agents, onToken }: { agents: Agent[]; onToken: (name: str
               <div className="flex shrink-0 gap-2">
                 <Button size="sm" onClick={() => setConfirm({ agent: a, kind: "rotate" })}>Rotate</Button>
                 <Button size="sm" variant="danger" onClick={() => setConfirm({ agent: a, kind: "revoke" })}>Revoke</Button>
+                <Button size="sm" variant="danger" onClick={() => setConfirm({ agent: a, kind: "delete" })}>Delete</Button>
               </div>
             </li>
           ))}
@@ -134,19 +175,21 @@ function Credentials({ agents, onToken }: { agents: Agent[]; onToken: (name: str
       {error && <p role="alert" className="mt-3 rounded-xl border border-bad/30 bg-bad/10 px-3.5 py-2 text-sm text-bad">{error}</p>}
       <Modal
         open={!!confirm}
-        title={confirm?.kind === "rotate" ? "Rotate credential?" : "Revoke credential?"}
+        title={modalTitle}
         onClose={() => setConfirm(null)}
         footer={
           <>
             <Button onClick={() => setConfirm(null)}>Cancel</Button>
-            <Button variant="danger" onClick={() => void run()}>{confirm?.kind === "rotate" ? "Rotate" : "Revoke"}</Button>
+            <Button variant="danger" onClick={() => void run()}>{modalAction}</Button>
           </>
         }
       >
         <p className="text-sm text-muted">
           {confirm?.kind === "rotate"
             ? `The current token for ${confirm.agent.name} stops working immediately and a new one is issued.`
-            : `${confirm?.agent.name} will be disconnected and unable to authenticate until you rotate its credential.`}
+            : confirm?.kind === "revoke"
+              ? `${confirm?.agent.name} will be disconnected and unable to authenticate until you rotate its credential.`
+              : `Permanently delete ${confirm?.agent.name}? Its credentials will be wiped and any active tasks assigned to it will return to pending.`}
         </p>
       </Modal>
     </>
@@ -305,7 +348,7 @@ export default function SettingsPage() {
   const { workspace } = useWorkspace();
   const agents = useAgents();
   const [reveal, setReveal] = useState<{ agent: string; token: string } | null>(null);
-  const origin = window.location.origin;
+  const origin = serverOrigin();
 
   const onToken = (agent: string, token: string) => { setReveal({ agent, token }); void agents.refetch(); };
 
@@ -322,7 +365,7 @@ export default function SettingsPage() {
             ) : agents.error && !agents.data ? (
               <ErrorState error={agents.error} onRetry={agents.refetch} />
             ) : (
-              <Credentials agents={agents.data ?? []} onToken={onToken} />
+              <Credentials agents={agents.data ?? []} onToken={onToken} onDeleted={() => void agents.refetch()} />
             )}
           </Panel>
 

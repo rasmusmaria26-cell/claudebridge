@@ -193,3 +193,43 @@ def test_project_membership_visibility(client):
     assert client.get(f"/api/v1/projects/{w.project_id}", headers=loner.headers).status_code == 403
     members = client.get(f"/api/v1/projects/{w.project_id}/agents", headers=w.user_headers).json()
     assert [m["name"] for m in members] == ["alpha"]
+
+
+def test_delete_agent_removes_agent_and_releases_active_tasks(client, db):
+    w = make_world(client, agents=("alpha", "beta"))
+    alpha = w.agents["alpha"]
+    beta = w.agents["beta"]
+    task = client.post(
+        "/api/v1/tasks",
+        headers=beta.headers,
+        json={"project_id": w.project_id, "title": "wip", "assigned_agent_id": alpha.id},
+    ).json()
+    assert task["status"] == "assigned"
+
+    r = client.delete(f"/api/v1/agents/{alpha.id}", headers=w.user_headers)
+    assert r.status_code == 204
+    assert client.get(f"/api/v1/agents/{alpha.id}", headers=w.user_headers).status_code == 404
+    assert client.get("/api/v1/messages/inbox", headers=alpha.headers).status_code == 401
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "agent.deleted"))
+
+    updated_task = client.get(f"/api/v1/tasks/{task['id']}", headers=w.user_headers).json()
+    assert updated_task["assigned_agent_id"] is None
+    assert updated_task["status"] == "pending"
+
+    # The freed name can be registered again cleanly.
+    re_reg = client.post(
+        "/api/v1/agents/register",
+        headers=w.user_headers,
+        json={"workspace_id": w.workspace_id, "name": "alpha"},
+    )
+    assert re_reg.status_code == 201
+
+
+def test_delete_agent_enforces_ownership_and_workspace_scope(client):
+    w, other = make_world(client), make_world(client)
+    aid = w.agents["alpha"].id
+    assert client.delete(f"/api/v1/agents/{aid}", headers=other.user_headers).status_code == 404
+    assert (
+        client.delete(f"/api/v1/agents/{aid}", headers=w.agents["beta"].headers).status_code == 403
+    )
+    assert client.get(f"/api/v1/agents/{aid}", headers=w.user_headers).status_code == 200

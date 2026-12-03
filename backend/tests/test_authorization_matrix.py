@@ -67,6 +67,7 @@ PROBES = [
     P("PATCH", "/agents/{alpha_id}/status", {"status": "busy"}, write=True),
     P("POST", "/agents/{alpha_id}/credentials/rotate", write=True),
     P("POST", "/agents/{alpha_id}/credentials/revoke", write=True),
+    P("DELETE", "/agents/{alpha_id}", write=True),
     # messages
     P("POST", "/messages", {"recipient_agent_id": "{alpha_id}", "content": "x"}, agent_only=True),
     P("GET", "/messages/inbox", self_ok=True, agent_only=True),
