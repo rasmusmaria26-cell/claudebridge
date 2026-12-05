@@ -164,7 +164,9 @@ class TaskExecutor:
             log.exception("unexpected error preparing workspace")
             return self._fail(job_id, f"Unexpected workspace error: {exc}", retryable=True)
 
-        # EXECUTE CLAUDE CODE
+        self._state.set(branch=workspace.branch)  # shown on the dashboard while the task runs
+
+        # EXECUTE
         def progress(message: str) -> None:
             try:
                 resp = self._api.job_progress(job_id, message)

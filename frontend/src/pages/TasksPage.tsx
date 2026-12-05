@@ -17,7 +17,7 @@ export const COLUMNS: { key: string; title: string; statuses: TaskStatus[]; acce
   { key: "failed", title: "Failed", statuses: ["failed", "cancelled"], accent: "bg-bad" },
 ];
 
-function TaskCard({ task, assignee, project, onOpen }: { task: Task; assignee: string; project: string; onOpen: () => void }) {
+function TaskCard({ task, assignee, project, branch, onOpen }: { task: Task; assignee: string; project: string; branch?: string; onOpen: () => void }) {
   return (
     <motion.li initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }}>
       <button
@@ -34,6 +34,7 @@ function TaskCard({ task, assignee, project, onOpen }: { task: Task; assignee: s
           {task.dependencies.length > 0 && <Tag>{task.dependencies.length} dep{task.dependencies.length > 1 ? "s" : ""}</Tag>}
         </div>
         <p className="mt-2.5 truncate border-t border-line/60 pt-2 text-xs text-muted">{assignee === "—" ? "Unassigned" : assignee}</p>
+        {branch && <p className="mt-1 truncate font-mono text-[11px] text-accent" title="Branch being worked on right now">⎇ {branch}</p>}
       </button>
     </motion.li>
   );
@@ -356,7 +357,7 @@ export default function TasksPage() {
               <ul className="space-y-2 p-2.5">
                 {col.tasks.length === 0 && <li className="px-2 py-6 text-center text-xs text-faint">Nothing here</li>}
                 {col.tasks.map((t) => (
-                  <TaskCard key={t.id} task={t} assignee={agents.nameOf(t.assigned_agent_id)} project={projects.nameOf(t.project_id)} onOpen={() => setOpenId(t.id)} />
+                  <TaskCard key={t.id} task={t} assignee={agents.nameOf(t.assigned_agent_id)} branch={agents.branchByTask.get(t.id)} project={projects.nameOf(t.project_id)} onOpen={() => setOpenId(t.id)} />
                 ))}
               </ul>
             </section>

@@ -284,7 +284,7 @@ const DONE_TASK = new Set(["completed", "cancelled"]);
 /** "blocked" is deliberately absent: tasks waiting on a dependency are blocked by design. */
 const TROUBLED_TASK = new Set(["failed", "rejected", "timed_out"]);
 
-function TaskRow({ t, numberOf, assignee }: { t: Task; numberOf: Map<string, number>; assignee: string }) {
+function TaskRow({ t, numberOf, assignee, branch }: { t: Task; numberOf: Map<string, number>; assignee: string; branch?: string }) {
   const waits = t.dependencies.map((d) => numberOf.get(d)).filter((n): n is number => n !== undefined).sort((x, y) => x - y);
   return (
     <li className="px-4 py-3">
@@ -298,6 +298,7 @@ function TaskRow({ t, numberOf, assignee }: { t: Task; numberOf: Map<string, num
       <p className="mt-0.5 text-xs text-muted">
         {assignee}
         {waits.length > 0 && <> · waits for {waits.map((n) => `T${n}`).join(", ")}</>}
+        {branch && <> · <span className="font-mono text-accent" title="Branch being worked on right now">⎇ {branch}</span></>}
       </p>
     </li>
   );
@@ -337,7 +338,7 @@ function ProgressPanel({ tasks }: { tasks: Resource<Page<Task>> }) {
 }
 
 function TasksTab({ tasks }: { tasks: Resource<Page<Task>> }) {
-  const { nameOf } = useAgents();
+  const { nameOf, branchByTask } = useAgents();
   const items = tasks.data?.items ?? [];
   const open = items.filter((t) => !DONE_TASK.has(t.status));
   const done = items.filter((t) => DONE_TASK.has(t.status));
@@ -355,10 +356,10 @@ function TasksTab({ tasks }: { tasks: Resource<Page<Task>> }) {
       ) : (
         <>
           {open.length === 0 ? <p className="px-4 py-3 text-sm text-muted">Everything is done.</p> : (
-            <ul className="divide-y divide-line">{open.map((t) => <TaskRow key={t.id} t={t} numberOf={numberOf} assignee={who(t)} />)}</ul>
+            <ul className="divide-y divide-line">{open.map((t) => <TaskRow key={t.id} t={t} numberOf={numberOf} assignee={who(t)} branch={branchByTask.get(t.id)} />)}</ul>
           )}
           <FoldedGroup label="Completed" count={done.length}>
-            <ul className="divide-y divide-line">{done.map((t) => <TaskRow key={t.id} t={t} numberOf={numberOf} assignee={who(t)} />)}</ul>
+            <ul className="divide-y divide-line">{done.map((t) => <TaskRow key={t.id} t={t} numberOf={numberOf} assignee={who(t)} branch={branchByTask.get(t.id)} />)}</ul>
           </FoldedGroup>
         </>
       )}

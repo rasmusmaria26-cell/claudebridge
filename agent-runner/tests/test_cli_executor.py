@@ -161,3 +161,16 @@ def test_factory_and_config_validation(root, repo):
 def test_build_argv_rejects_unknown_kind(req):
     with pytest.raises(ValueError):
         build_argv("nope", ("x",), req(), None)
+
+
+def test_runner_health_reports_tool_and_working_branch():
+    from claude_bridge_runner.heartbeat import RunnerState
+
+    state = RunnerState()
+    state.set(executor="codex")
+    state.begin_job("t1", "j1")
+    state.set(branch="agent/codex/t1")
+    health = state.health()
+    assert health["executor"] == "codex" and health["current_branch"] == "agent/codex/t1"
+    state.end_job()
+    assert state.health()["current_branch"] is None and state.health()["executor"] == "codex"

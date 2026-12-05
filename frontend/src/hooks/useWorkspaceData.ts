@@ -13,7 +13,16 @@ export function useAgents() {
   );
   const names = useMemo(() => new Map((res.data ?? []).map((a) => [a.id, a.name])), [res.data]);
   const nameOf = useCallback((id: string | null | undefined) => (id ? (names.get(id) ?? id.slice(0, 8)) : "—"), [names]);
-  return { ...res, nameOf };
+  // Branch each agent is working on right now, keyed by the task it is executing.
+  const branchByTask = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const a of res.data ?? []) {
+      const branch = a.runner_health?.current_branch;
+      if (a.current_task && typeof branch === "string" && branch) m.set(a.current_task.id, branch);
+    }
+    return m;
+  }, [res.data]);
+  return { ...res, nameOf, branchByTask };
 }
 
 export function useProjects() {

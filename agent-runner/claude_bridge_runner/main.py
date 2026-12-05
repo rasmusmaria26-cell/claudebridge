@@ -44,6 +44,7 @@ class Runner:
         self.config = config
         self.api = api or ApiClient(config)
         self.state = RunnerState()
+        self.state.set(executor=config.executor)
         self.shutdown = threading.Event()
         self.reporter = ResultReporter(self.api, config.state_dir)
         self.listener = TaskListener(self.api)

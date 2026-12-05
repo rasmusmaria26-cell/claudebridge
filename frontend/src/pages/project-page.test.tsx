@@ -119,6 +119,20 @@ describe("Project page organisation", () => {
     expect(screen.getByText("Finished work")).toBeInTheDocument();
   });
 
+  it("shows the branch an agent is working on beside the task it is running", async () => {
+    await renderApp("/projects/p1", withRoutes({
+      "GET /agents": () => [agent({ status: "busy", current_task: { id: "t2", title: "Open work", status: "running" },
+        runner_health: { runner_state: "executing", executor: "codex", current_branch: "agent/alpha/t2" } })],
+      "GET /tasks": () => ({
+        items: [task({ id: "t2", title: "Open work", status: "running" }), task({ id: "t3", title: "Idle work", status: "pending" })],
+        next_cursor: null,
+      }),
+    }));
+    await userEvent.click(await screen.findByRole("tab", { name: /Tasks/ }));
+    expect(await screen.findByText(/agent\/alpha\/t2/)).toBeInTheDocument();
+    expect(screen.getAllByText(/⎇/)).toHaveLength(1); // only the running task has a branch
+  });
+
   it("warns about failed tasks but not about tasks that merely wait on a dependency", async () => {
     await renderApp("/projects/p1", withRoutes({
       "GET /tasks": () => ({ items: [task({ status: "failed" }), task({ id: "t2", title: "Waiting", status: "blocked" })], next_cursor: null }),

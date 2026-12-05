@@ -107,6 +107,23 @@ describe("Agents", () => {
     expect(screen.getByText("1 of 2 connected")).toBeInTheDocument();
   });
 
+  it("shows which tool each agent runs and the branch it is working on", async () => {
+    await renderApp("/agents", withRoutes({
+      "GET /agents": () => [
+        agent({ name: "alpha", status: "busy", current_task: { id: "t1", title: "Build login", status: "running" },
+          runner_health: { runner_state: "executing", claude_active: true, executor: "codex", current_branch: "agent/alpha/t1" } }),
+        agent({ id: "a9", name: "gamma", status: "idle", runner_health: { runner_state: "idle", executor: "agy", current_branch: null } }),
+      ],
+    }));
+    const row = await screen.findByTestId("agent-alpha");
+    expect(within(row).getByText(/executing · Codex active/)).toBeInTheDocument();
+    expect(within(row).getAllByText(/Codex/)).toHaveLength(2); // role line and status line
+    expect(screen.getByTestId("branch-alpha")).toHaveTextContent("agent/alpha/t1");
+    const g = screen.getByTestId("agent-gamma");
+    expect(within(g).getByText(/Antigravity/)).toBeInTheDocument();
+    expect(screen.queryByTestId("branch-gamma")).not.toBeInTheDocument();
+  });
+
   it("updates live when an agent heartbeat event arrives", async () => {
     let current = [agent({ status: "idle" }), beta];
     await renderApp("/agents", withRoutes({ "GET /agents": () => current }));

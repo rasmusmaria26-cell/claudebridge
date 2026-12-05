@@ -5,13 +5,22 @@ import { relativeTime, useNow } from "../hooks/useNow";
 import { useAgents } from "../hooks/useWorkspaceData";
 import type { Agent } from "../types/api";
 
+const TOOL_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
+
+/** Which coding tool backs this agent, from its self-reported health. Null when unknown. */
+export function toolName(agent: Agent): string | null {
+  if (agent.runner_health?.mode === "interactive_hook") return "Claude Code";
+  const exec = agent.runner_health?.executor;
+  return typeof exec === "string" ? (TOOL_NAMES[exec] ?? exec) : null;
+}
+
 /** What the runner is doing, derived from its self-reported health (distinct from "online"). */
 export function runnerLabel(agent: Agent): string {
   if (agent.status === "offline") return "disconnected";
   if (agent.runner_health?.mode === "interactive_hook") return "interactive · Claude Code";
   const state = agent.runner_health?.runner_state;
   if (typeof state === "string") {
-    if (agent.runner_health?.claude_active === true) return "executing · Claude active";
+    if (agent.runner_health?.claude_active === true) return `executing · ${toolName(agent) ?? "Claude"} active`;
     return state;
   }
   return agent.status === "busy" ? "executing" : "idle";
@@ -44,6 +53,7 @@ function AgentRow({ agent, now }: { agent: Agent; now: number }) {
           <p className="font-display truncate text-sm font-medium text-ink">{agent.name}</p>
           <p className="truncate text-xs text-muted">
             {agent.role}
+            {toolName(agent) ? ` · ${toolName(agent)}` : ""}
             {agent.runner_version ? ` · runner ${agent.runner_version}` : ""}
           </p>
         </div>
@@ -57,6 +67,11 @@ function AgentRow({ agent, now }: { agent: Agent; now: number }) {
           </Link>
         ) : (
           <span className="text-muted">No active task</span>
+        )}
+        {typeof agent.runner_health?.current_branch === "string" && agent.runner_health.current_branch && (
+          <p className="mt-0.5 truncate font-mono text-[11px] text-accent" title="Git branch being worked on" data-testid={`branch-${agent.name}`}>
+            ⎇ {agent.runner_health.current_branch}
+          </p>
         )}
       </div>
       <Mono>{relativeTime(agent.last_seen_at, now)}</Mono>
