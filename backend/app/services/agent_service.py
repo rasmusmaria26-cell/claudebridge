@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.core import event_dispatcher
-from app.models import Agent, AgentCredential, Task, User
+from app.models import Agent, AgentCredential, ProjectAgent, Task, User
 from app.models.enums import ActorType, AgentStatus, TaskStatus, WorkspaceRole
 from app.services import access, audit_service
 from app.utils.errors import ConflictError, NotFoundError, PermissionDenied
@@ -110,6 +110,74 @@ def create_agent(
         resource_type="agent",
         resource_id=agent.id,
         meta={"name": name},
+    )
+    db.commit()
+    return agent, token
+
+
+def register_subagent(
+    db: Session,
+    commander: Agent,
+    *,
+    name: str,
+    role: str,
+    description: str | None,
+    capabilities: dict,
+    project_id: uuid.UUID | None,
+) -> tuple[Agent, str]:
+    """A unit's commander registers a new agent under itself and gets its one-time credential.
+
+    The new agent belongs to the commander's owner and workspace, is commanded by the caller, and can
+    join only a project the caller already belongs to. Sub-agents cannot register further agents.
+    """
+    settings = get_settings()
+    if not settings.agent_self_registration_enabled:
+        raise PermissionDenied("This server does not let agents register other agents")
+    if commander.commander_id is not None:
+        raise PermissionDenied("Only a unit's commander can register sub-agents")
+    existing = db.scalar(
+        select(func.count()).select_from(Agent).where(Agent.commander_id == commander.id)
+    )
+    if existing >= settings.max_subagents_per_commander:
+        raise ConflictError(
+            f"A commander may have at most {settings.max_subagents_per_commander} sub-agents"
+        )
+    if project_id is not None:
+        access.require_agent_project_access(db, commander, project_id)
+    agent = Agent(
+        workspace_id=commander.workspace_id,
+        owner_id=commander.owner_id,
+        name=name,
+        role=role,
+        description=description,
+        capabilities=capabilities,
+        commander_id=commander.id,
+    )
+    db.add(agent)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise ConflictError("An agent with this name already exists in the workspace") from None
+    token = _issue_credential(db, agent)
+    if project_id is not None:
+        db.add(ProjectAgent(project_id=project_id, agent_id=agent.id, permissions={}))
+    audit_service.record(
+        db,
+        action="agent.registered",
+        actor_type=ActorType.AGENT,
+        actor_id=commander.id,
+        workspace_id=agent.workspace_id,
+        resource_type="agent",
+        resource_id=agent.id,
+        meta={
+            "name": name,
+            "registered_by_commander": str(commander.id),
+            "project_id": str(project_id) if project_id else None,
+        },
+    )
+    event_dispatcher.notify(
+        db, agent.workspace_id, "agent.registered", "agent", agent.id, {"name": name}
     )
     db.commit()
     return agent, token

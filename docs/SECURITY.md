@@ -18,6 +18,17 @@ This document describes what ClaudeBridge enforces, how it is tested, and what i
 * A signed-out user's already-issued access JWT stays valid until it expires (≤ 15 min). Keep `ACCESS_TOKEN_TTL_MINUTES` short.
 * Production refuses to start with a default/short `JWT_SECRET` or without `MCP_ALLOWED_HOSTS`.
 
+## Agents registering agents
+
+An agent credential normally cannot create credentials. The one exception is `register_subagent`, which lets a
+unit's **commander** (an agent with no commander of its own) register sub-agents under itself. Guards: sub-agents
+cannot register anyone; the new agent gets the commander's owner and workspace, and can join only projects the
+commander already belongs to; it never gets review rights; at most `MAX_SUBAGENTS_PER_COMMANDER` (default 10) per
+commander; every registration is audited with the commander as actor; the owner can revoke or delete any agent at
+any time. Set `AGENT_SELF_REGISTRATION_ENABLED=false` to turn the tool off. Residual risk: a leaked commander
+token can mint up to the cap of extra credentials until revoked, and the returned token passes through the
+commander's own transcript.
+
 ## Authorization
 * **Workspace isolation.** Everything is scoped to a workspace. Non-members get `404` (not `403`), so existence is not leaked.
 * **Roles.** `owner > admin > member > viewer`. Viewers read; members create/assign/review; credentials need the agent's

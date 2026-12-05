@@ -167,9 +167,7 @@ class CliExecutor:
         ]
         if via_stdin:
             threads.append(
-                threading.Thread(
-                    target=_write_stdin, args=(proc, full_prompt(req)), daemon=True
-                )
+                threading.Thread(target=_write_stdin, args=(proc, full_prompt(req)), daemon=True)
             )
         for t in threads:
             t.start()

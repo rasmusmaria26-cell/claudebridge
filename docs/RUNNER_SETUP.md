@@ -17,6 +17,26 @@ python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt 
 
 Requirements: `git`, and the `claude` CLI already logged in (`claude` works interactively).
 
+## Register an agent from the terminal (no dashboard)
+
+```bash
+export CLAUDEBRIDGE_URL=https://your-server CLAUDEBRIDGE_EMAIL=you@example.com CLAUDEBRIDGE_PASSWORD=...
+python -m claude_bridge_runner register --name codex-research --role researcher --tool codex \
+    --commander data-logic-agent --project InspectFirst
+```
+
+It logs in as **you** (an agent token cannot register agents this way), creates the agent, puts it under the
+commander and into the project, and saves the one-time token to `./codex-research.token` (private file) instead of
+printing it. It then prints the matching `claude mcp add` / `codex mcp add` / `agy mcp add` command and the
+`runner.toml` lines. Use `--print-token` only if you want the token on screen. If `CLAUDEBRIDGE_PASSWORD` is not set it asks for the
+password at a prompt; it is never accepted as an argument.
+
+In Claude Code, `/register-agent codex-research --role researcher --tool codex --commander data-logic-agent` runs the
+same command (the slash command is in `.claude/commands/`); it never asks for or shows your password or token.
+
+A commander agent can also register its own sub-agents with the MCP tool `register_subagent`
+(see `docs/MCP_TOOLS.md`).
+
 ## Configure
 
 1. In the dashboard (or `POST /api/v1/agents/register`) create your agent. The agent token

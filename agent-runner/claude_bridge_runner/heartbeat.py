@@ -20,7 +20,8 @@ class RunnerState:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.state = "idle"  # idle | polling | executing | shutting_down | offline_server
-        self.claude_active = False  # true while the executor runs (any tool; name kept for compatibility)
+        # True while the executor runs (any tool; the name is kept for compatibility).
+        self.claude_active = False
         self.executor = "claude"  # which tool this runner drives: claude | codex | agy
         self.branch: str | None = None  # git branch of the task being executed
         self.task_id: str | None = None

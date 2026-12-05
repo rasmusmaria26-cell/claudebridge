@@ -2,9 +2,11 @@ import json
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
+from claude_bridge_runner.claude_executor import ClaudeExecutor, ExecRequest
 from claude_bridge_runner.cli_executor import (
     MAX_ARGV_PROMPT_CHARS,
     CliExecutor,
@@ -12,11 +14,9 @@ from claude_bridge_runner.cli_executor import (
     make_executor,
     resolve_command,
 )
-from claude_bridge_runner.claude_executor import ClaudeExecutor, ExecRequest
 from claude_bridge_runner.config import ConfigError
 from claude_bridge_runner.permission_manager import PLATFORM_RULES, build_policy
 from tests.conftest import PROJECT_ID, TOKEN, make_config, read_log
-from pathlib import Path
 
 FAKE_CLI = Path(__file__).parent / "fake_cli.py"
 
@@ -139,8 +139,15 @@ def test_timeout_and_cancel_kill_the_process(kind, root, req, monkeypatch, fake_
 
 def test_progress_is_reported_while_running(root, req, monkeypatch, fake_log):
     seen = []
-    run(root, "codex", req(timeout_seconds=2), monkeypatch, mode="slow",
-        on_progress=seen.append, progress_interval=0.2)
+    run(
+        root,
+        "codex",
+        req(timeout_seconds=2),
+        monkeypatch,
+        mode="slow",
+        on_progress=seen.append,
+        progress_interval=0.2,
+    )
     assert seen and "codex working" in seen[0]
 
 

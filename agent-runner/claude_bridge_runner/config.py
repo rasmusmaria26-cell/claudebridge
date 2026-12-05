@@ -146,10 +146,14 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
         cmd = [cmd]
     executor = str(raw.get("executor", "claude"))
     if executor not in EXECUTORS:
-        raise ConfigError(f"executor '{executor}' is not supported (use one of {sorted(EXECUTORS)})")
+        raise ConfigError(
+            f"executor '{executor}' is not supported (use one of {sorted(EXECUTORS)})"
+        )
     allow_rules = tuple(str(r).strip() for r in raw.get("executor_allow", ()))
     if any(r in ("*", "command(*)") or r.endswith("(*)") for r in allow_rules):
-        raise ConfigError("executor_allow must not contain a catch-all rule; list specific commands")
+        raise ConfigError(
+            "executor_allow must not contain a catch-all rule; list specific commands"
+        )
     exec_cmd = raw.get("executor_command", [])
     if isinstance(exec_cmd, str):
         exec_cmd = [exec_cmd]

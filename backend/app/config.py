@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     access_token_ttl_minutes: int = 15
     refresh_token_ttl_days: int = 14
     agent_offline_after_seconds: int = 90
+    # A unit's commander may register its own sub-agents through MCP (register_subagent).
+    # Set false to make registration a dashboard/CLI-only (human) action.
+    agent_self_registration_enabled: bool = True
+    max_subagents_per_commander: int = 10
     cors_origins: str = "http://localhost:5173"
     # Comma-separated Host headers accepted by the MCP endpoint (DNS-rebinding protection).
     # Empty disables the check (development only).

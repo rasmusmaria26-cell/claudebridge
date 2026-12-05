@@ -36,6 +36,35 @@ def register(mcp: MCPServer) -> None:
         )
 
     @mcp.tool()
+    async def register_subagent(
+        name: Annotated[str, Field(min_length=1, max_length=120)],
+        role: Annotated[str, Field(min_length=1, max_length=120)],
+        project_id: uuid.UUID | None = None,
+        description: Annotated[str | None, Field(max_length=2000)] = None,
+        capabilities: dict[str, Any] | None = None,
+    ) -> dict:
+        """Register a new sub-agent under you (you become its commander) and get its credential.
+
+        Only a unit's commander may call this; a sub-agent cannot. Pass project_id (a project you belong
+        to) so the new agent can work on it. The returned `token` is shown once: give it to that agent's
+        MCP config or runner and do not store or repeat it. The owner can revoke it from the dashboard.
+        """
+
+        def run(db, agent):
+            created, token = agent_service.register_subagent(
+                db,
+                agent,
+                name=name,
+                role=role,
+                description=description,
+                capabilities=capabilities or {},
+                project_id=project_id,
+            )
+            return {"agent": agent_out(created).model_dump(mode="json"), "token": token}
+
+        return await with_agent(run)
+
+    @mcp.tool()
     async def get_agent_status(agent_id: uuid.UUID | None = None) -> dict:
         """Status and last heartbeat of an agent in your workspace (default: yourself)."""
 
