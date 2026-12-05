@@ -4,6 +4,11 @@
 server_url = "https://bridge.example.com"      # no trailing slash; https required except localhost
 agent_name = "beta"                            # used in branch names: agent/<name>/<task>
 claude_command = ["claude"]                    # the Claude Code CLI (already logged in locally)
+# Which coding tool this runner drives: "claude" (default), "codex" or "agy" (Antigravity).
+# Run one runner per tool, each with its own agent token, so each shows as its own agent.
+# executor = "codex"
+# executor_command = ["codex"]                 # optional: override the binary
+# executor_allow = ["command(git status*)"]   # agy only: commands it may run (no catch-all rules)
 
 # Every directory a task may ever run in must live under one of these roots.
 approved_roots = ["C:/Users/me/work"]

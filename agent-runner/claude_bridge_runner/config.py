@@ -29,6 +29,7 @@ DEFAULT_DENIED_TOOLS = (
 )
 # Modes that would let Claude act without any permission checks are never accepted.
 FORBIDDEN_PERMISSION_MODES = frozenset({"bypassPermissions"})
+EXECUTORS = frozenset({"claude", "codex", "agy"})
 ALLOWED_PERMISSION_MODES = frozenset({"acceptEdits", "dontAsk", "plan", "manual", "auto"})
 
 
@@ -54,6 +55,9 @@ class RunnerConfig:
     state_dir: Path
     projects: dict[str, ProjectConfig]
     claude_command: tuple[str, ...] = ("claude",)
+    executor: str = "claude"  # which coding tool this runner drives: claude | codex | agy
+    executor_command: tuple[str, ...] = ()  # override the binary for codex/agy; empty = default
+    executor_allow: tuple[str, ...] = ()  # agy only: permission rules, e.g. "command(git status*)"
     max_timeout_seconds: int = 3600
     max_turns: int = 40
     max_budget_usd: float | None = 5.0
@@ -140,6 +144,15 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
     cmd = raw.get("claude_command", ["claude"])
     if isinstance(cmd, str):
         cmd = [cmd]
+    executor = str(raw.get("executor", "claude"))
+    if executor not in EXECUTORS:
+        raise ConfigError(f"executor '{executor}' is not supported (use one of {sorted(EXECUTORS)})")
+    allow_rules = tuple(str(r).strip() for r in raw.get("executor_allow", ()))
+    if any(r in ("*", "command(*)") or r.endswith("(*)") for r in allow_rules):
+        raise ConfigError("executor_allow must not contain a catch-all rule; list specific commands")
+    exec_cmd = raw.get("executor_command", [])
+    if isinstance(exec_cmd, str):
+        exec_cmd = [exec_cmd]
     budget = raw.get("max_budget_usd", 5.0)
     return RunnerConfig(
         server_url=server_url,
@@ -150,6 +163,9 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
         state_dir=_resolve(raw["state_dir"]),
         projects=projects,
         claude_command=tuple(cmd),
+        executor=executor,
+        executor_command=tuple(exec_cmd),
+        executor_allow=allow_rules,
         max_timeout_seconds=int(raw.get("max_timeout_seconds", 3600)),
         max_turns=int(raw.get("max_turns", 40)),
         max_budget_usd=float(budget) if budget is not None else None,

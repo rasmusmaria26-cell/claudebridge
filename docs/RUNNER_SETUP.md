@@ -90,6 +90,24 @@ that Python, run it from the `agent-runner` directory (`cd` first) or set `PYTHO
   silently, so Claude Code is never blocked. Set `CLAUDEBRIDGE_HOOK_DEBUG=1` to see the error type on
   stderr (the token is always masked).
 
+## Driving Codex or Antigravity instead of Claude
+
+Set `executor = "codex"` or `executor = "agy"` in `runner.toml`. The runner then claims tasks, makes a
+branch per task, sends heartbeats, commits and reports exactly as for Claude, but launches that tool.
+Run one runner per tool, each with its own agent token and `agent_name`, so each appears as its own
+agent on the dashboard with its own current task and branch.
+
+Differences from Claude (verified against codex-cli 0.172.0 and `agy` on 2026-12-05):
+
+- **Codex** runs with `--sandbox workspace-write` and never a bypass flag. The prompt goes via stdin.
+- **agy** runs with `--sandbox --mode accept-edits`. Headless `agy` cannot ask permission, so by
+  default it can only read and edit files (the runner commits for it). To let it run commands, list
+  specific rules in `executor_allow`, e.g. `["command(git status*)"]`. Narrow rules may not match
+  compound command lines; catch-all rules are rejected. Its prompt goes on the command line, so a
+  task over ~24k characters fails with a clear error.
+- **Limits:** the turn limit and USD budget are Claude-only. Timeout and cancellation work for all.
+- **Progress** is a periodic "still working" message, not per-turn detail.
+
 ## What a task run looks like
 
 `idle -> poll -> claim -> validate -> prepare workspace -> run Claude -> collect -> submit -> idle`

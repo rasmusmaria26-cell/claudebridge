@@ -8,7 +8,8 @@ import logging
 import re
 
 from .api_client import ApiClient
-from .claude_executor import ClaudeExecutor, ExecRequest, ExecResult
+from .claude_executor import ExecRequest, ExecResult
+from .cli_executor import make_executor
 from .config import RunnerConfig
 from .heartbeat import RunnerState
 from .permission_manager import PLATFORM_RULES, build_policy
@@ -172,7 +173,7 @@ class TaskExecutor:
             except Exception as exc:  # progress is best-effort
                 log.debug("progress report failed: %s", exc)
 
-        executor = ClaudeExecutor(self._c, on_progress=progress)
+        executor = make_executor(self._c, progress)
         request = ExecRequest(
             prompt=build_prompt(claim),
             system_append=PLATFORM_RULES,
@@ -253,6 +254,7 @@ class TaskExecutor:
             "duration_seconds": round(r.duration_seconds, 2),
             "turns": r.num_turns,
             "cost_usd": r.cost_usd,
+            "executor": self._c.executor,
             "claude_session_id": r.session_id,
             "base_commit": ws.base_commit,
         }
