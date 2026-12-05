@@ -3,12 +3,12 @@ import type { Agent, Task } from "../types/api";
 import { toolKeyOf } from "./tools";
 
 /**
- * A "commander" is an agent that directs others. An agent says who commands it with
- * `capabilities.commander = "<agent name>"`; without it (or with an unknown name) it is its own commander.
+ * A "commander" is an agent that directs others (`commander_id` on the agent). Without one, or if the
+ * commander is not in the list, the agent is its own commander. Returns the commander's name.
  */
-export function commanderOf(agent: Agent, byName: Map<string, Agent>): string {
-  const c = agent.capabilities?.commander;
-  return typeof c === "string" && c !== agent.name && byName.has(c) ? c : agent.name;
+export function commanderOf(agent: Agent, byId: Map<string, Agent>): string {
+  const lead = agent.commander_id ? byId.get(agent.commander_id) : undefined;
+  return lead && lead.id !== agent.id ? lead.name : agent.name;
 }
 
 export const UNASSIGNED_LANE = "Unassigned";
@@ -19,7 +19,7 @@ export function buildLanes(tasks: Task[], agents: Agent[]): { lanes: GraphLane[]
   const byId = new Map(agents.map((a) => [a.id, a]));
   const placed = tasks.map((t) => {
     const a = t.assigned_agent_id ? byId.get(t.assigned_agent_id) : undefined;
-    return { t, agent: a, lane: a ? commanderOf(a, byName) : UNASSIGNED_LANE };
+    return { t, agent: a, lane: a ? commanderOf(a, byId) : UNASSIGNED_LANE };
   });
   const members = new Map<string, Set<string>>();
   for (const { lane, agent } of placed) {

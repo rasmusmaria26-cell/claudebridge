@@ -172,8 +172,9 @@ export const api = {
 
   // agents
   agents: (workspace_id: string) => get<Agent[]>("/agents", { workspace_id }),
-  registerAgent: (b: { workspace_id: string; name: string; role: string; description?: string; capabilities?: Record<string, unknown> }) =>
+  registerAgent: (b: { workspace_id: string; name: string; role: string; description?: string; capabilities?: Record<string, unknown>; commander_id?: string }) =>
     post<AgentRegistration>("/agents/register", b),
+  setCommander: (id: string, commander_id: string | null) => request<Agent>("PUT", `/agents/${id}/commander`, { body: { commander_id } }),
   rotateAgent: (id: string) => post<AgentRegistration>(`/agents/${id}/credentials/rotate`),
   revokeAgent: (id: string) => post<{ revoked: number }>(`/agents/${id}/credentials/revoke`),
   deleteAgent: (id: string) => request<void>("DELETE", `/agents/${id}`),

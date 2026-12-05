@@ -7,7 +7,7 @@ const XSS = `<img src=x onerror="window.__pwned = true">`;
 
 const base: Record<string, Handler> = {
   "GET /overview": () => ({ agents: { total: 0, online: 0, busy: 0, idle: 0, error: 0, offline: 0 }, active_projects: 1, tasks_by_status: {}, running_tasks: 0, pending_approvals: 0, running_workflows: 0, messages_last_24h: 0 }),
-  "GET /agents": () => [{ id: "a1", workspace_id: "ws-1", name: XSS, role: "dev", description: null, capabilities: {}, status: "online", last_seen_at: NOW, runner_version: null, runner_health: {}, current_task: null }],
+  "GET /agents": () => [{ id: "a1", workspace_id: "ws-1", name: XSS, role: "dev", description: null, capabilities: {}, status: "online", last_seen_at: NOW, runner_version: null, runner_health: {}, current_task: null, commander_id: null }],
   "GET /projects": () => [{ id: "p1", workspace_id: "ws-1", name: XSS, description: XSS, repository_url: "javascript:alert(1)", status: "active", created_at: NOW }],
   "GET /messages": () => ({ items: [], next_cursor: null }),
   "GET /activity": () => ({ items: [], next_cursor: null }),

@@ -13,6 +13,15 @@ class AgentRegisterRequest(BaseModel):
     role: str = Field(default="developer", min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=2000)
     capabilities: dict[str, Any] = Field(default_factory=dict)
+    commander_id: uuid.UUID | None = Field(
+        default=None, description="The agent that directs this one; omit for the lead of a unit."
+    )
+
+
+class CommanderUpdateRequest(BaseModel):
+    commander_id: uuid.UUID | None = Field(
+        description="The new commander, or null to make the agent its own commander."
+    )
 
 
 class CurrentTaskOut(BaseModel):
@@ -28,6 +37,7 @@ class AgentOut(BaseModel):
     role: str
     description: str | None
     capabilities: dict[str, Any]
+    commander_id: uuid.UUID | None = None
     status: AgentStatus  # effective: 'offline' once heartbeats stop
     last_seen_at: datetime | None
     runner_version: str | None

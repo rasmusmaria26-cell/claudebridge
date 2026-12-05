@@ -15,12 +15,17 @@ def agent_out(agent: Agent, current_task: Task | None = None) -> AgentOut:
         role=agent.role,
         description=agent.description,
         capabilities=agent.capabilities,
+        commander_id=agent.commander_id,
         status=agent_service.effective_status(agent),
         last_seen_at=agent.last_seen_at,
         runner_version=agent.runner_version,
         runner_health=agent.runner_health,
         current_task=(
-            {"id": current_task.id, "title": current_task.title, "status": current_task.status.value}
+            {
+                "id": current_task.id,
+                "title": current_task.title,
+                "status": current_task.status.value,
+            }
             if current_task
             else None
         ),

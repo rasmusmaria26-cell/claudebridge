@@ -71,6 +71,8 @@ export interface Agent {
   role: string;
   description: string | null;
   capabilities: Record<string, unknown>;
+  /** The agent that directs this one; null when it leads its own unit. */
+  commander_id: string | null;
   status: AgentStatus;
   last_seen_at: string | null;
   runner_version: string | null;

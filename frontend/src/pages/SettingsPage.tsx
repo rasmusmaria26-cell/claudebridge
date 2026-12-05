@@ -54,23 +54,25 @@ function CodeSnippet({ label, code }: { label: string; code: string }) {
   );
 }
 
-function RegisterAgent({ onRegistered }: { onRegistered: (name: string, token: string) => void }) {
+function RegisterAgent({ agents, onRegistered }: { agents: Agent[]; onRegistered: (name: string, token: string) => void }) {
   const { workspace } = useWorkspace();
   const [name, setName] = useState("");
   const [role, setRole] = useState("developer");
   const [caps, setCaps] = useState("");
   const [description, setDescription] = useState("");
+  const [commander, setCommander] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const leads = agents.filter((a) => a.commander_id === null);
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
       const capabilities = Object.fromEntries(caps.split(",").map((c) => c.trim()).filter(Boolean).map((c) => [c, true]));
-      const res = await api.registerAgent({ workspace_id: workspace.id, name, role, capabilities, ...(description.trim() ? { description: description.trim() } : {}) });
+      const res = await api.registerAgent({ workspace_id: workspace.id, name, role, capabilities, ...(commander ? { commander_id: commander } : {}), ...(description.trim() ? { description: description.trim() } : {}) });
       onRegistered(res.agent.name, res.token);
-      setName(""); setCaps(""); setDescription("");
+      setName(""); setCaps(""); setDescription(""); setCommander("");
     } catch (err) {
       setError(err instanceof ApiError ? (err.code === "conflict" ? "An agent with that name already exists." : err.message) : "Could not register the agent");
     } finally {
@@ -81,6 +83,16 @@ function RegisterAgent({ onRegistered }: { onRegistered: (name: string, token: s
     <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2" aria-label="Register agent">
       <Field label="Agent name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} placeholder="alpha" required />}</Field>
       <Field label="Role">{(id) => <Input id={id} value={role} onChange={(e) => setRole(e.target.value)} required />}</Field>
+      <div className="sm:col-span-2">
+        <Field label="Commander" hint="The agent that directs this one. Leave empty if it leads its own unit.">
+          {(id) => (
+            <Select id={id} value={commander} onChange={(e) => setCommander(e.target.value)}>
+              <option value="">None: leads its own unit</option>
+              {leads.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </Select>
+          )}
+        </Field>
+      </div>
       <div className="sm:col-span-2">
         <Field label="Capabilities" hint="Comma separated, e.g. python, react, testing">
           {(id) => <Input id={id} value={caps} onChange={(e) => setCaps(e.target.value)} placeholder="python, react, testing" />}
@@ -103,14 +115,26 @@ function Credentials({
   agents,
   onToken,
   onDeleted,
+  onChanged,
 }: {
   agents: Agent[];
   onToken: (name: string, token: string) => void;
   onDeleted: () => void;
+  onChanged: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ agent: Agent; kind: "rotate" | "revoke" | "delete" } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  async function changeCommander(agent: Agent, commanderId: string | null) {
+    setError(null);
+    setNotice(null);
+    try {
+      await api.setCommander(agent.id, commanderId);
+      onChanged();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not change the commander");
+    }
+  }
   async function run() {
     if (!confirm) return;
     const { agent, kind } = confirm;
@@ -162,7 +186,18 @@ function Credentials({
                   <p className="truncate text-xs text-faint">{a.role}</p>
                 </div>
               </div>
-              <div className="flex shrink-0 gap-2">
+              <div className="flex shrink-0 items-center gap-2">
+                <Select
+                  aria-label={`Commander of ${a.name}`}
+                  className="h-8 w-44 py-1 text-xs"
+                  value={a.commander_id ?? ""}
+                  disabled={agents.some((o) => o.commander_id === a.id)}
+                  title={agents.some((o) => o.commander_id === a.id) ? "This agent commands others; move them first" : undefined}
+                  onChange={(e) => void changeCommander(a, e.target.value || null)}
+                >
+                  <option value="">Leads its own unit</option>
+                  {agents.filter((o) => o.id !== a.id && o.commander_id === null).map((o) => <option key={o.id} value={o.id}>Under {o.name}</option>)}
+                </Select>
                 <Button size="sm" onClick={() => setConfirm({ agent: a, kind: "rotate" })}>Rotate</Button>
                 <Button size="sm" variant="danger" onClick={() => setConfirm({ agent: a, kind: "revoke" })}>Revoke</Button>
                 <Button size="sm" variant="danger" onClick={() => setConfirm({ agent: a, kind: "delete" })}>Delete</Button>
@@ -357,7 +392,7 @@ export default function SettingsPage() {
       <PageHeader title="Settings" subtitle={`Workspace identity, team access, and agent credentials for ${workspace.name}`} />
       <div className="grid items-start gap-6 lg:grid-cols-12">
         <div className="flex flex-col gap-6 lg:order-2 lg:col-span-7">
-          <Panel title="Register an agent"><RegisterAgent onRegistered={onToken} /></Panel>
+          <Panel title="Register an agent"><RegisterAgent agents={agents.data ?? []} onRegistered={onToken} /></Panel>
 
           <Panel title="API credentials">
             {agents.loading ? (
@@ -365,7 +400,7 @@ export default function SettingsPage() {
             ) : agents.error && !agents.data ? (
               <ErrorState error={agents.error} onRetry={agents.refetch} />
             ) : (
-              <Credentials agents={agents.data ?? []} onToken={onToken} onDeleted={() => void agents.refetch()} />
+              <Credentials agents={agents.data ?? []} onToken={onToken} onDeleted={() => void agents.refetch()} onChanged={() => void agents.refetch()} />
             )}
           </Panel>
 

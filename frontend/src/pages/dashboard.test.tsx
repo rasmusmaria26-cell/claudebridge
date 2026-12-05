@@ -9,7 +9,7 @@ const NOW = new Date().toISOString();
 const agent = (over: Partial<Agent> = {}): Agent => ({
   id: "a1", workspace_id: "ws-1", name: "alpha", role: "backend", description: null,
   capabilities: { python: true }, status: "online", last_seen_at: NOW, runner_version: "0.1.0",
-  runner_health: {}, current_task: null, ...over,
+  runner_health: {}, current_task: null, commander_id: null, ...over,
 });
 const beta = agent({ id: "a2", name: "beta", role: "frontend", status: "offline", last_seen_at: null, capabilities: {} });
 

@@ -68,6 +68,11 @@ class Agent(Base):
     role: Mapped[str] = mapped_column(String(120), default="developer", server_default="developer")
     description: Mapped[str | None] = mapped_column(Text)
     capabilities: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    # The agent that directs this one. Null = the agent is its own commander (the lead of a unit).
+    # Two levels only: a commander is never itself commanded. Deleting a commander frees its agents.
+    commander_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="SET NULL"), index=True
+    )
     status: Mapped[AgentStatus] = enum_col(AgentStatus, "agent_status", AgentStatus.OFFLINE)
     last_seen_at: Mapped[datetime | None] = tstz()
     runner_version: Mapped[str | None] = mapped_column(String(64))

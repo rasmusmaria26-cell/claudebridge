@@ -10,6 +10,7 @@ from app.schemas.agents import (
     AgentOut,
     AgentRegisterRequest,
     AgentRegisterResponse,
+    CommanderUpdateRequest,
     HeartbeatRequest,
     RevokeResponse,
     StatusUpdateRequest,
@@ -35,6 +36,7 @@ def register(body: AgentRegisterRequest, user: CurrentUser, db: DbSession) -> Ag
         role=body.role,
         description=body.description,
         capabilities=body.capabilities,
+        commander_id=body.commander_id,
     )
     return AgentRegisterResponse(agent=to_out(agent), token=token)
 
@@ -122,6 +124,14 @@ def patch_status(
             raise PermissionDenied("Only the agent owner or a workspace admin can do this")
         actor = (ActorType.USER, principal.user.id)
     return to_out(agent_service.set_status(db, agent, body.status, *actor))
+
+
+@router.put("/{agent_id}/commander", response_model=AgentOut)
+def put_commander(
+    agent_id: uuid.UUID, body: CommanderUpdateRequest, user: CurrentUser, db: DbSession
+) -> AgentOut:
+    agent = agent_service.set_commander(db, user, agent_id, body.commander_id)
+    return to_out(agent, agent_service.current_tasks(db, [agent.id]).get(agent.id))
 
 
 @router.post("/{agent_id}/credentials/rotate", response_model=AgentRegisterResponse)

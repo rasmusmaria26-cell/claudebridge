@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,7 @@ from app.core import event_dispatcher
 from app.models import Agent, AgentCredential, Task, User
 from app.models.enums import ActorType, AgentStatus, TaskStatus, WorkspaceRole
 from app.services import access, audit_service
-from app.utils.errors import ConflictError, PermissionDenied
+from app.utils.errors import ConflictError, NotFoundError, PermissionDenied
 from app.utils.security import generate_opaque_token, hash_token
 
 AGENT_TOKEN_PREFIX = "cbat"
@@ -46,6 +46,31 @@ def _revoke_all(db: Session, agent_id: uuid.UUID) -> int:
     return result.rowcount
 
 
+def _check_commander(
+    db: Session, workspace_id: uuid.UUID, agent: Agent | None, commander_id: uuid.UUID | None
+) -> None:
+    """A commander must be another agent of the same workspace, and units are two levels deep."""
+    if commander_id is None:
+        return
+    if agent is not None and commander_id == agent.id:
+        raise ConflictError(
+            "An agent cannot be its own commander; leave the commander empty instead"
+        )
+    commander = db.get(Agent, commander_id)
+    if commander is None or commander.workspace_id != workspace_id:
+        raise NotFoundError("Commander not found")
+    if commander.commander_id is not None:
+        raise ConflictError("That agent is itself commanded; choose the lead of its unit")
+    if agent is not None:
+        commands_others = db.scalar(
+            select(func.count()).select_from(Agent).where(Agent.commander_id == agent.id)
+        )
+        if commands_others:
+            raise ConflictError(
+                "This agent commands other agents; move them to another commander first"
+            )
+
+
 def create_agent(
     db: Session,
     user: User,
@@ -55,9 +80,11 @@ def create_agent(
     role: str,
     description: str | None,
     capabilities: dict,
+    commander_id: uuid.UUID | None = None,
 ) -> tuple[Agent, str]:
     """Registers an agent for a user and returns the one-time plaintext credential."""
     access.require_workspace_role(db, user, workspace_id, WorkspaceRole.MEMBER)
+    _check_commander(db, workspace_id, None, commander_id)
     agent = Agent(
         workspace_id=workspace_id,
         owner_id=user.id,
@@ -65,6 +92,7 @@ def create_agent(
         role=role,
         description=description,
         capabilities=capabilities,
+        commander_id=commander_id,
     )
     db.add(agent)
     try:
@@ -85,6 +113,39 @@ def create_agent(
     )
     db.commit()
     return agent, token
+
+
+def set_commander(
+    db: Session, user: User, agent_id: uuid.UUID, commander_id: uuid.UUID | None
+) -> Agent:
+    """Moves an agent into another commander's unit, or makes it its own commander (None)."""
+    agent = _managed_agent(db, user, agent_id)
+    _check_commander(db, agent.workspace_id, agent, commander_id)
+    previous = agent.commander_id
+    agent.commander_id = commander_id
+    audit_service.record(
+        db,
+        action="agent.commander_changed",
+        actor_type=ActorType.USER,
+        actor_id=user.id,
+        workspace_id=agent.workspace_id,
+        resource_type="agent",
+        resource_id=agent.id,
+        meta={
+            "from": str(previous) if previous else None,
+            "to": str(commander_id) if commander_id else None,
+        },
+    )
+    event_dispatcher.notify(
+        db,
+        agent.workspace_id,
+        "agent.updated",
+        "agent",
+        agent.id,
+        {"commander_id": str(commander_id) if commander_id else None},
+    )
+    db.commit()
+    return agent
 
 
 def rotate_credential(db: Session, user: User, agent_id: uuid.UUID) -> tuple[Agent, str]:
@@ -281,6 +342,8 @@ def current_tasks(db: Session, agent_ids: list[uuid.UUID]) -> dict[uuid.UUID, Ta
     out: dict[uuid.UUID, Task] = {}
     for task in rows:
         current = out.get(task.assigned_agent_id)
-        if current is None or (current.status != TaskStatus.RUNNING and task.status == TaskStatus.RUNNING):
+        if current is None or (
+            current.status != TaskStatus.RUNNING and task.status == TaskStatus.RUNNING
+        ):
             out[task.assigned_agent_id] = task
     return out

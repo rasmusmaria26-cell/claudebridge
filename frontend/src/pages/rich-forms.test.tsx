@@ -9,7 +9,7 @@ const NOW = new Date().toISOString();
 const agent = (over: Partial<Agent> = {}): Agent => ({
   id: "a1", workspace_id: "ws-1", name: "alpha", role: "backend", description: null,
   capabilities: {}, status: "online", last_seen_at: NOW, runner_version: "0.1.0",
-  runner_health: {}, current_task: null, ...over,
+  runner_health: {}, current_task: null, commander_id: null, ...over,
 });
 const beta = agent({ id: "a2", name: "beta", role: "frontend", status: "offline", last_seen_at: null });
 
@@ -352,5 +352,38 @@ describe("Register agent form", () => {
     await userEvent.click(within(form).getByRole("button", { name: "Register agent" }));
     await screen.findByRole("dialog", { name: "Credential for gamma" });
     expect(bodies(api, "POST", "/agents/register")[0]).not.toHaveProperty("description");
+  });
+});
+
+describe("Commander (unit lead)", () => {
+  it("lets you pick a commander when registering, and offers only agents that lead their own unit", async () => {
+    const lead = agent({ id: "a1", name: "alpha" });
+    const sub = agent({ id: "a2", name: "beta", commander_id: "a1" });
+    const { api } = await renderApp("/settings", withRoutes({
+      "GET /agents": () => [lead, sub],
+      "POST /agents/register": ({ body }) => ({ agent: agent({ id: "a9", name: body.name }), token: "cbat_secret_value_123" }),
+    }));
+    const form = await screen.findByRole("form", { name: "Register agent" });
+    const select = within(form).getByLabelText("Commander");
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["None: leads its own unit", "alpha"]);
+    await userEvent.type(within(form).getByLabelText("Agent name"), "gamma");
+    await userEvent.selectOptions(select, "a1");
+    await userEvent.click(within(form).getByRole("button", { name: "Register agent" }));
+    await screen.findByRole("dialog", { name: "Credential for gamma" });
+    expect(bodies(api, "POST", "/agents/register")[0]).toMatchObject({ name: "gamma", commander_id: "a1" });
+  });
+
+  it("moves an existing agent into a unit, and locks agents that already command others", async () => {
+    const lead = agent({ id: "a1", name: "alpha" });
+    const sub = agent({ id: "a2", name: "beta", commander_id: "a1" });
+    const solo = agent({ id: "a3", name: "gamma" });
+    const { api } = await renderApp("/settings", withRoutes({
+      "GET /agents": () => [lead, sub, solo],
+      "PUT /agents/a3/commander": ({ body }) => agent({ id: "a3", name: "gamma", commander_id: body.commander_id }),
+    }));
+    expect(await screen.findByLabelText("Commander of alpha")).toBeDisabled(); // beta is under alpha
+    expect(screen.getByLabelText("Commander of beta")).toHaveValue("a1");
+    await userEvent.selectOptions(screen.getByLabelText("Commander of gamma"), "a1");
+    expect(bodies(api, "PUT", "/agents/a3/commander")).toEqual([{ commander_id: "a1" }]);
   });
 });

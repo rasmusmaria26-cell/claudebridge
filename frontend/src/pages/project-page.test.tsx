@@ -9,7 +9,7 @@ const NOW = new Date().toISOString();
 const agent = (over: Partial<Agent> = {}): Agent => ({
   id: "a1", workspace_id: "ws-1", name: "alpha", role: "backend", description: null,
   capabilities: {}, status: "online", last_seen_at: NOW, runner_version: "0.1.0",
-  runner_health: {}, current_task: null, ...over,
+  runner_health: {}, current_task: null, commander_id: null, ...over,
 });
 
 const task = (over: Partial<Task> = {}): Task => ({
@@ -162,8 +162,8 @@ describe("Project page organisation", () => {
 
   it("draws a lane per commander with a row per agent, showing role and tool", async () => {
     const lead = agent({ id: "a1", name: "boss", role: "orchestrator", runner_health: { executor: "claude" } });
-    const painter = agent({ id: "a2", name: "painter", role: "frontend", capabilities: { commander: "boss" }, runner_health: { executor: "agy" } });
-    const scout = agent({ id: "a4", name: "scout", role: "research", capabilities: { commander: "boss" }, runner_health: { executor: "codex" } });
+    const painter = agent({ id: "a2", name: "painter", role: "frontend", commander_id: "a1", runner_health: { executor: "agy" } });
+    const scout = agent({ id: "a4", name: "scout", role: "research", commander_id: "a1", runner_health: { executor: "codex" } });
     const other = agent({ id: "a3", name: "rival", role: "backend", runner_health: { executor: "claude" } });
     const tasks = { items: [
       task({ id: "t1", title: "Data", assigned_agent_id: "a1", created_at: "2026-12-01T00:00:00Z" }),

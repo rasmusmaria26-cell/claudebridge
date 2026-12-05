@@ -8,7 +8,7 @@ const NOW = new Date().toISOString();
 const TOKEN = "cbat_abc123XYZ_secret";
 const agent = (over: Partial<Agent> = {}): Agent => ({
   id: "a1", workspace_id: "ws-1", name: "alpha", role: "backend", description: null,
-  capabilities: {}, status: "online", last_seen_at: NOW, runner_version: null, runner_health: {}, current_task: null, ...over,
+  capabilities: {}, status: "online", last_seen_at: NOW, runner_version: null, runner_health: {}, current_task: null, commander_id: null, ...over,
 });
 
 const routes: Record<string, Handler> = {

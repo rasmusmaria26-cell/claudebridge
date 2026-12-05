@@ -65,6 +65,7 @@ PROBES = [
     P("POST", "/agents/sync", {}, self_ok=True, agent_only=True),
     P("GET", "/agents/{alpha_id}"),
     P("PATCH", "/agents/{alpha_id}/status", {"status": "busy"}, write=True),
+    P("PUT", "/agents/{alpha_id}/commander", {"commander_id": None}, write=True),
     P("POST", "/agents/{alpha_id}/credentials/rotate", write=True),
     P("POST", "/agents/{alpha_id}/credentials/revoke", write=True),
     P("DELETE", "/agents/{alpha_id}", write=True),
@@ -288,7 +289,7 @@ def call(client, probe, ids, headers):
     query = fill(probe["query"], ids) if probe["query"] else None
     body = fill(probe["body"], ids) if probe["body"] is not None else None
     kwargs = {"headers": headers, "params": query}
-    if probe["method"] in ("POST", "PATCH"):
+    if probe["method"] in ("POST", "PATCH", "PUT"):
         kwargs["json"] = body if body is not None else {}
     return client.request(probe["method"], path, **kwargs)
 
