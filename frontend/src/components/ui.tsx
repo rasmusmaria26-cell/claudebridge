@@ -78,11 +78,13 @@ export function Pill({ tone = "neutral", children, className }: { tone?: Tone; c
 
 const DOT = { ok: "bg-ok", warn: "bg-warn", bad: "bg-bad", info: "bg-info", review: "bg-review", neutral: "bg-faint", accent: "bg-accent" } as const;
 
-export function Dot({ tone = "neutral", pulse }: { tone?: Tone; pulse?: boolean }) {
+/** Shape carries state as well as colour: hollow = disconnected, one ring = working, two rings = busy right now. */
+export function Dot({ tone = "neutral", pulse, hollow, double }: { tone?: Tone; pulse?: boolean; hollow?: boolean; double?: boolean }) {
   return (
     <span className="relative inline-flex h-2 w-2" aria-hidden>
       {pulse && <span className={cx("absolute inline-flex h-full w-full animate-ping rounded-full opacity-50", DOT[tone])} />}
-      <span className={cx("relative inline-flex h-2 w-2 rounded-full", DOT[tone])} />
+      {pulse && double && <span style={{ animationDelay: "0.55s" }} className={cx("absolute inline-flex h-full w-full animate-ping rounded-full opacity-35", DOT[tone])} />}
+      <span className={cx("relative inline-flex h-2 w-2 rounded-full", hollow ? "border border-edge bg-transparent" : DOT[tone])} />
     </span>
   );
 }
@@ -91,7 +93,7 @@ export function StatusPill({ status, label }: { status: string; label?: string }
   const tone = toneFor(status);
   return (
     <Pill tone={tone}>
-      <Dot tone={tone} pulse={status === "running" || status === "busy"} />
+      <Dot tone={tone} pulse={status === "running" || status === "busy"} double={status === "busy"} hollow={status === "offline"} />
       <span>{label ?? status.replace(/_/g, " ")}</span>
     </Pill>
   );

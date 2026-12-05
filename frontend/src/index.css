@@ -11,7 +11,10 @@
   --color-line2: #32323d;
   --color-ink: #f4f4f6;
   --color-muted: #a1a1b0;
-  --color-faint: #6c6c7a;
+  /* Tertiary text: 5.3:1 on surface2 (the old #6c6c7a was 3.4:1, below AA for small text). */
+  --color-faint: #8b8b9b;
+  /* Lines that carry meaning (graph edges, outlines): at least 3:1 on the panels. */
+  --color-edge: #6c6c7a;
   --color-accent: #ff6363;
   --color-accent-ink: #1a0606;
   --color-ok: #4ade80;

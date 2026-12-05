@@ -139,6 +139,7 @@ export default function LiquidBackdrop() {
     const onMove = (e: PointerEvent) => {
       targetMouse.x = e.clientX / Math.max(window.innerWidth, 1);
       targetMouse.y = 1 - e.clientY / Math.max(window.innerHeight, 1);
+      wake();
     };
 
     resize();
@@ -147,8 +148,15 @@ export default function LiquidBackdrop() {
 
     let raf = 0;
     const start = performance.now();
+    let lastMove = start;
+    const IDLE_MS = 3000; // after this long without pointer movement (and once the glow has settled) stop drawing
+
+    const schedule = () => {
+      if (raf === 0 && !document.hidden) raf = window.requestAnimationFrame(draw);
+    };
 
     const draw = (now: number) => {
+      raf = 0;
       if (!gl) return;
       mouse.x += (targetMouse.x - mouse.x) * 0.08;
       mouse.y += (targetMouse.y - mouse.y) * 0.08;
@@ -156,26 +164,32 @@ export default function LiquidBackdrop() {
       gl.uniform2f(resLoc, canvas.width, canvas.height);
       gl.uniform2f(mouseLoc, mouse.x, mouse.y);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      if (!reducedMotion && !document.hidden) {
-        raf = window.requestAnimationFrame(draw);
-      }
+      const settled = Math.abs(targetMouse.x - mouse.x) < 0.001 && Math.abs(targetMouse.y - mouse.y) < 0.001;
+      if (!reducedMotion && (!settled || now - lastMove < IDLE_MS)) schedule();
+    };
+
+    const wake = () => {
+      lastMove = performance.now();
+      schedule();
     };
 
     const onVisibility = () => {
-      if (!document.hidden && !reducedMotion && raf === 0) {
-        raf = window.requestAnimationFrame(draw);
-      } else if (document.hidden && raf !== 0) {
+      if (document.hidden && raf !== 0) {
         window.cancelAnimationFrame(raf);
         raf = 0;
+      } else if (!document.hidden) {
+        wake();
       }
     };
 
     document.addEventListener("visibilitychange", onVisibility);
-    raf = window.requestAnimationFrame(draw);
+    window.addEventListener("resize", wake);
+    schedule();
 
     return () => {
       window.cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", wake);
       window.removeEventListener("pointermove", onMove);
       document.removeEventListener("visibilitychange", onVisibility);
       gl?.deleteBuffer(buffer);

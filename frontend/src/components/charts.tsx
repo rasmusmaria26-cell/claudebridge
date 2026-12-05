@@ -283,7 +283,7 @@ export function TaskGraph({ tasks, lanes, caption }: { tasks: GraphTask[]; lanes
             const mid = (x1 + x2) / 2;
             const cross = laned && laneOf.get(from) !== laneOf.get(to);
             return <path key={`${from}-${to}`} d={`M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`} fill="none"
-              stroke={cross ? "var(--color-accent)" : "var(--color-line2)"} strokeWidth={1.5} strokeLinecap="round" strokeDasharray={cross ? "5 4" : undefined} />;
+              stroke={cross ? "var(--color-accent)" : "var(--color-edge)"} strokeWidth={1.5} strokeLinecap="round" strokeDasharray={cross ? "5 4" : undefined} />;
           })}
           {nodes.map((n) => {
             const p = pos.get(n.id)!;
