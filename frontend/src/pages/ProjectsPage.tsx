@@ -2,6 +2,7 @@ import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Button, EmptyState, ErrorState, Field, Input, LoadingRows, Modal, Mono, PageHeader, Panel, Select, StatusPill, Tag, Textarea, cx, toneFor } from "../components/ui";
 import { BarList, HeroStat, SegmentedBar, TaskGraph, type BarPart } from "../components/charts";
+import { buildLanes } from "../lib/commanders";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { relativeTime, useNow } from "../hooks/useNow";
 import { useResource, type Resource } from "../hooks/useResource";
@@ -338,17 +339,18 @@ function ProgressPanel({ tasks }: { tasks: Resource<Page<Task>> }) {
 }
 
 function TasksTab({ tasks }: { tasks: Resource<Page<Task>> }) {
-  const { nameOf, branchByTask } = useAgents();
+  const { nameOf, branchByTask, data: agentList } = useAgents();
   const items = tasks.data?.items ?? [];
   const open = items.filter((t) => !DONE_TASK.has(t.status));
   const done = items.filter((t) => DONE_TASK.has(t.status));
   const ordered = [...items].sort((a, b) => a.created_at.localeCompare(b.created_at));
   const numberOf = new Map(ordered.map((t, i) => [t.id, i + 1]));
   const who = (t: Task) => (nameOf(t.assigned_agent_id) === "—" ? "Unassigned" : nameOf(t.assigned_agent_id));
+  const { lanes, graphTasks } = buildLanes(ordered, agentList ?? []);
   return (
     <div className="space-y-4">
     {ordered.some((t) => t.dependencies.length > 0) && (
-      <Panel title="How the work flows"><TaskGraph tasks={ordered} /></Panel>
+      <Panel title="How the work flows"><TaskGraph tasks={graphTasks} lanes={lanes} /></Panel>
     )}
     <Panel title="Tasks" action={<Link to="/tasks" className="text-xs text-muted hover:text-ink">Open board</Link>} flush>
       {tasks.loading ? <div className="p-4"><LoadingRows rows={3} /></div> : tasks.error && !tasks.data ? <div className="p-4"><ErrorState error={tasks.error} onRetry={tasks.refetch} /></div> : items.length === 0 ? (

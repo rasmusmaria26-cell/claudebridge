@@ -92,6 +92,17 @@ export interface GraphTask {
   title: string;
   status: string;
   dependencies: string[];
+  /** Key of the lane (commander) this task belongs to. Only used when lanes are passed to TaskGraph. */
+  lane?: string;
+  /** Who is doing it; shown on the node when lanes are used. */
+  assignee?: string;
+}
+
+/** One swimlane: a commander and the sub-agents working under it. */
+export interface GraphLane {
+  key: string;
+  label: string;
+  detail?: string;
 }
 
 export interface GraphNode {
@@ -134,28 +145,77 @@ const NODE_W = 176;
 const NODE_H = 42;
 const GAP_X = 52;
 const GAP_Y = 12;
+const LANE_HEAD = 28;
+const LANE_PAD = 12;
+const LANE_GAP = 12;
 
 function clip(text: string, max: number) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-/** Dependency flow, left to right. Each node carries its number, a short title and its status as text and colour. */
-export function TaskGraph({ tasks, caption }: { tasks: GraphTask[]; caption?: ReactNode }) {
-  if (tasks.length === 0) return null;
+export interface Placed {
+  pos: Map<string, { x: number; y: number }>;
+  bands: { lane: GraphLane; y: number; height: number }[];
+  width: number;
+  height: number;
+}
+
+/** Positions every node. With two or more lanes, each lane gets its own band; columns stay shared so lines read left to right. */
+export function placeNodes(tasks: GraphTask[], lanes?: GraphLane[]): Placed & { nodes: GraphNode[]; edges: [string, string][]; columns: number } {
   const { nodes, edges, columns, rows } = layoutTasks(tasks);
-  const width = columns * NODE_W + (columns - 1) * GAP_X;
-  const height = rows * NODE_H + (rows - 1) * GAP_Y;
-  const pos = new Map(nodes.map((n) => [n.id, { x: n.level * (NODE_W + GAP_X), y: n.row * (NODE_H + GAP_Y) }]));
+  const flatWidth = columns * NODE_W + (columns - 1) * GAP_X;
+  const laned = (lanes?.length ?? 0) >= 2;
+  if (!laned) {
+    const pos = new Map(nodes.map((n) => [n.id, { x: n.level * (NODE_W + GAP_X), y: n.row * (NODE_H + GAP_Y) }]));
+    return { nodes, edges, columns, pos, bands: [], width: flatWidth, height: rows * NODE_H + (rows - 1) * GAP_Y };
+  }
+  const laneOf = new Map(tasks.map((t) => [t.id, t.lane]));
+  const pos = new Map<string, { x: number; y: number }>();
+  const bands: Placed["bands"] = [];
+  let top = 0;
+  for (const lane of lanes!) {
+    const mine = nodes.filter((n) => laneOf.get(n.id) === lane.key);
+    if (mine.length === 0) continue;
+    const used = new Map<number, number>();
+    for (const n of mine) {
+      const row = used.get(n.level) ?? 0;
+      used.set(n.level, row + 1);
+      pos.set(n.id, { x: LANE_PAD + n.level * (NODE_W + GAP_X), y: top + LANE_HEAD + row * (NODE_H + GAP_Y) });
+    }
+    const laneRows = Math.max(...used.values());
+    const height = LANE_HEAD + laneRows * NODE_H + (laneRows - 1) * GAP_Y + LANE_PAD;
+    bands.push({ lane, y: top, height });
+    top += height + LANE_GAP;
+  }
+  return { nodes: nodes.filter((n) => pos.has(n.id)), edges: edges.filter(([a, b]) => pos.has(a) && pos.has(b)), columns, pos, bands, width: flatWidth + 2 * LANE_PAD, height: top - LANE_GAP };
+}
+
+/** Dependency flow, left to right. Each node carries its number, a short title and its status as text and colour. */
+export function TaskGraph({ tasks, lanes, caption }: { tasks: GraphTask[]; lanes?: GraphLane[]; caption?: ReactNode }) {
+  if (tasks.length === 0) return null;
+  const { nodes, edges, columns, pos, bands, width, height } = placeNodes(tasks, lanes);
+  const laned = bands.length > 0;
+  const assigneeOf = new Map(tasks.map((t) => [t.id, t.assignee]));
+  const laneOf = new Map(tasks.map((t) => [t.id, t.lane]));
   const hasEdges = edges.length > 0;
   return (
     <figure className="m-0">
       <div className="overflow-x-auto pb-1">
         <svg style={{ minWidth: Math.min(width, 720) }}
           role="img"
-          aria-label={`Task dependency graph: ${nodes.length} tasks in ${columns} step${columns === 1 ? "" : "s"}, ${edges.length} dependenc${edges.length === 1 ? "y" : "ies"}`}
+          aria-label={`Task dependency graph: ${nodes.length} tasks in ${columns} step${columns === 1 ? "" : "s"}, ${edges.length} dependenc${edges.length === 1 ? "y" : "ies"}${laned ? `, in ${bands.length} lanes` : ""}`}
           viewBox={`0 0 ${width} ${height}`}
           className="block h-auto w-full"
         >
+          {bands.map(({ lane, y, height: h }) => (
+            <g key={lane.key} data-testid={`lane-${lane.key}`}>
+              <rect x={0} y={y} width={width} height={h} rx={10} fill="var(--color-surface)" fillOpacity={0.55} stroke="var(--color-line)" />
+              <text x={LANE_PAD} y={y + 18} fontSize={12} fontWeight={700} fill="var(--color-ink)">
+                {lane.label}
+                {lane.detail && <tspan fontWeight={400} fontSize={11} fill="var(--color-muted)">{`   ${lane.detail}`}</tspan>}
+              </text>
+            </g>
+          ))}
           {edges.map(([from, to]) => {
             const a = pos.get(from)!;
             const b = pos.get(to)!;
@@ -164,25 +224,31 @@ export function TaskGraph({ tasks, caption }: { tasks: GraphTask[]; caption?: Re
             const x2 = b.x;
             const y2 = b.y + NODE_H / 2;
             const mid = (x1 + x2) / 2;
-            return <path key={`${from}-${to}`} d={`M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`} fill="none" stroke="var(--color-line2)" strokeWidth={1.5} strokeLinecap="round" />;
+            const cross = laned && laneOf.get(from) !== laneOf.get(to);
+            return <path key={`${from}-${to}`} d={`M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`} fill="none"
+              stroke={cross ? "var(--color-accent)" : "var(--color-line2)"} strokeWidth={1.5} strokeLinecap="round" strokeDasharray={cross ? "5 4" : undefined} />;
           })}
           {nodes.map((n) => {
             const p = pos.get(n.id)!;
             const color = toneColor(toneFor(n.status));
+            const who = laned ? assigneeOf.get(n.id) : undefined;
+            const status = n.status.replace(/_/g, " ");
             return (
-              <g key={n.id} transform={`translate(${p.x},${p.y})`} tabIndex={0} aria-label={`T${n.index} ${n.title}, ${n.status.replace(/_/g, " ")}`}>
-                <title>{`T${n.index}: ${n.title} (${n.status.replace(/_/g, " ")})`}</title>
+              <g key={n.id} transform={`translate(${p.x},${p.y})`} tabIndex={0} aria-label={`T${n.index} ${n.title}, ${status}${who ? `, ${who}` : ""}`}>
+                <title>{`T${n.index}: ${n.title} (${status})${who ? ` — ${who}` : ""}`}</title>
                 <rect width={NODE_W} height={NODE_H} rx={8} fill="var(--color-surface2)" stroke="var(--color-line2)" />
                 <rect x={0} y={0} width={4} height={NODE_H} rx={2} fill={color} />
                 <text x={14} y={17} fontSize={11} fill="var(--color-ink)" fontWeight={600}>{`T${n.index}  ${clip(n.title, 20)}`}</text>
-                <text x={14} y={33} fontSize={10.5} fill="var(--color-muted)">{n.status.replace(/_/g, " ")}</text>
+                <text x={14} y={33} fontSize={10.5} fill="var(--color-muted)">{who ? `${status} · ${clip(who, 18)}` : status}</text>
               </g>
             );
           })}
         </svg>
       </div>
-      {(caption || hasEdges) && (
-        <figcaption className="mt-2 text-xs text-faint">{caption ?? "Reads left to right: a task starts after the ones linked into it."}</figcaption>
+      {(caption || hasEdges || laned) && (
+        <figcaption className="mt-2 text-xs text-faint">
+          {caption ?? (laned ? "Each lane is one commander and its sub-agents. Dashed lines cross from one lane to another." : "Reads left to right: a task starts after the ones linked into it.")}
+        </figcaption>
       )}
     </figure>
   );

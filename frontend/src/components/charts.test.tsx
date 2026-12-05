@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { BarList, HeroStat, SegmentedBar, TaskGraph, layoutTasks } from "./charts";
+import { BarList, HeroStat, SegmentedBar, TaskGraph, layoutTasks, placeNodes } from "./charts";
 
 const t = (id: string, deps: string[] = [], status = "pending", title = id) => ({ id, title, status, dependencies: deps });
 
@@ -71,5 +71,24 @@ describe("chart components", () => {
   it("TaskGraph renders nothing for an empty list", () => {
     const { container } = render(<TaskGraph tasks={[]} />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("lanes", () => {
+  const lt = (id: string, lane: string, deps: string[] = []) => ({ id, title: id, status: "pending", dependencies: deps, lane });
+  const lanes = [{ key: "a", label: "A" }, { key: "b", label: "B" }];
+
+  it("stacks lanes vertically, shares columns, and skips empty lanes", () => {
+    const placed = placeNodes([lt("x", "a"), lt("y", "b", ["x"]), lt("z", "a", ["x"])], lanes);
+    expect(placed.bands.map((b) => b.lane.key)).toEqual(["a", "b"]);
+    expect(placed.bands[1].y).toBeGreaterThan(placed.bands[0].y);
+    expect(placed.pos.get("y")!.x).toBe(placed.pos.get("z")!.x); // same dependency level, same column
+    expect(placed.pos.get("y")!.y).toBeGreaterThan(placed.pos.get("z")!.y); // lane b sits below lane a
+    expect(placeNodes([lt("x", "a")], lanes).bands).toHaveLength(1);
+  });
+
+  it("falls back to the plain layout with fewer than two lanes", () => {
+    expect(placeNodes([lt("x", "a")], [lanes[0]]).bands).toEqual([]);
+    expect(placeNodes([lt("x", "a")]).bands).toEqual([]);
   });
 });

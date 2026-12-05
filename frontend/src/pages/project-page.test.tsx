@@ -157,7 +157,27 @@ describe("Project page organisation", () => {
     expect(within(load).getByText("Unassigned")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: /Tasks/ }));
     expect(await screen.findByRole("img", { name: /3 tasks in 3 steps, 2 dependencies/ })).toBeInTheDocument();
-    expect(screen.getByLabelText("T2 Rules, blocked")).toBeInTheDocument();
+    expect(screen.getByLabelText("T2 Rules, blocked, alpha")).toBeInTheDocument();
+  });
+
+  it("draws one lane per commander, with its sub-agents' tasks inside and cross-lane links dashed", async () => {
+    const lead = agent({ id: "a1", name: "boss", runner_health: { executor: "claude" } });
+    const sub = agent({ id: "a2", name: "painter", capabilities: { commander: "boss" }, runner_health: { executor: "agy" } });
+    const other = agent({ id: "a3", name: "rival", runner_health: { executor: "codex" } });
+    const tasks = { items: [
+      task({ id: "t1", title: "Data", assigned_agent_id: "a1", created_at: "2026-12-01T00:00:00Z" }),
+      task({ id: "t2", title: "Screen", assigned_agent_id: "a2", dependencies: ["t1"], created_at: "2026-12-02T00:00:00Z" }),
+      task({ id: "t3", title: "Review", assigned_agent_id: "a3", dependencies: ["t2"], created_at: "2026-12-03T00:00:00Z" }),
+    ], next_cursor: null };
+    await renderApp("/projects/p1", withRoutes({ "GET /agents": () => [lead, sub, other], "GET /tasks": () => tasks }));
+    await userEvent.click(await screen.findByRole("tab", { name: /Tasks/ }));
+    const boss = await screen.findByTestId("lane-boss");
+    expect(boss).toHaveTextContent("boss · commander");
+    expect(boss).toHaveTextContent("with painter (Antigravity)");
+    expect(screen.getByTestId("lane-rival")).toHaveTextContent("rival · commander");
+    expect(screen.queryByTestId("lane-painter")).not.toBeInTheDocument(); // a sub-agent is not its own lane
+    expect(screen.getByLabelText("T2 Screen, pending, painter")).toBeInTheDocument();
+    const dashed = [...document.querySelectorAll("figure path[stroke-dasharray]")]; expect(dashed).toHaveLength(1); // only t2 -> t3 crosses lanes
   });
 
   it("summarises decisions in a bar on the Decisions tab", async () => {
