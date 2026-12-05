@@ -187,8 +187,6 @@ export const api = {
     request<void>("POST", `/projects/${id}/agents`, { body: { agent_id, permissions } }),
   createMemory: (b: { project_id: string; category: MemoryCategory; title: string; content: string; metadata?: Record<string, unknown> }) =>
     post<MemoryEntry>("/memory", b),
-  proposeDecision: (project_id: string, b: { title: string; description: string; rationale?: string; supersedes_id?: string }) =>
-    post<Decision>(`/projects/${project_id}/decisions`, b),
   projectContext: (id: string) => get<ProjectContext>(`/projects/${id}/context`),
   decisions: (id: string) => get<Decision[]>(`/projects/${id}/decisions`),
   approveDecision: (id: string) => post<Decision>(`/decisions/${id}/approve`),

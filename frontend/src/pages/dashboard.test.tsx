@@ -384,8 +384,10 @@ describe("Projects and settings", () => {
     }));
     expect(await screen.findByText("Participating agents")).toBeInTheDocument();
     expect(await screen.findByText("can review")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Context" }));
     expect(await screen.findByText("Layers")).toBeInTheDocument();
     expect(screen.getByText("routes -> services")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /Decisions/ }));
     expect(await screen.findByText("Use Postgres")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(approved).toBe(true));

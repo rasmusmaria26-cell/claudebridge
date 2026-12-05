@@ -162,6 +162,7 @@ describe("Project shared context and decisions", () => {
       "GET /projects/p1/context": () => { contextCalls += 1; return projectPage["GET /projects/p1/context"]({} as never); },
       "POST /memory": ({ body }) => ({ id: "m9", ...body, version: 1 }),
     }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Context" }));
     await userEvent.click(await screen.findByRole("button", { name: "Add context" }));
     const form = await screen.findByRole("form", { name: "Add context" });
 
@@ -190,6 +191,7 @@ describe("Project shared context and decisions", () => {
       ...projectPage,
       "POST /memory": ({ body }) => ({ id: "m9", ...body }),
     }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Context" }));
     await userEvent.click(await screen.findByRole("button", { name: "Add context" }));
     const form = await screen.findByRole("form", { name: "Add context" });
     await userEvent.type(within(form).getByLabelText("Title"), "T");
@@ -218,6 +220,7 @@ describe("Project shared context and decisions", () => {
       ...projectPage,
       "POST /memory": () => status(400, { error: { code: "secret_detected", message: "Content looks like it contains a credential" } }),
     }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Context" }));
     await userEvent.click(await screen.findByRole("button", { name: "Add context" }));
     const form = await screen.findByRole("form", { name: "Add context" });
     await userEvent.type(within(form).getByLabelText("Title"), "T");
@@ -227,49 +230,6 @@ describe("Project shared context and decisions", () => {
     expect(screen.getByRole("form", { name: "Add context" })).toBeInTheDocument();
   });
 
-  it("proposes a decision with a rationale and the decision it replaces", async () => {
-    let listCalls = 0;
-    const { api } = await renderApp("/projects/p1", withRoutes({
-      ...projectPage,
-      "GET /projects/p1/decisions": () => { listCalls += 1; return [decision(), decision({ id: "d2", title: "Draft idea", status: "proposed" })]; },
-      "POST /projects/p1/decisions": ({ body }) => decision({ id: "d3", ...body, status: "proposed" }),
-    }));
-    await userEvent.click(await screen.findByRole("button", { name: "Propose decision" }));
-    const form = await screen.findByRole("form", { name: "Propose decision" });
-
-    const replaces = within(form).getByLabelText(/Replaces/) as HTMLSelectElement;
-    const labels = Array.from(replaces.options).map((o) => o.text);
-    expect(labels).toEqual(["Nothing", "Use Postgres"]); // only approved decisions can be replaced
-
-    await userEvent.type(within(form).getByLabelText("Title"), "Use Postgres 16");
-    await userEvent.type(within(form).getByLabelText("Description"), "Upgrade the database major version");
-    await userEvent.type(within(form).getByLabelText(/Rationale/), "Better partitioning");
-    await userEvent.selectOptions(replaces, "d1");
-    const before = listCalls;
-    await userEvent.click(within(form).getByRole("button", { name: "Propose decision" }));
-    await waitFor(() => expect(api.count("POST", "/projects/p1/decisions")).toBe(1));
-    expect(bodies(api, "POST", "/projects/p1/decisions")[0]).toEqual({
-      title: "Use Postgres 16", description: "Upgrade the database major version", rationale: "Better partitioning", supersedes_id: "d1",
-    });
-    await waitFor(() => expect(screen.queryByRole("form", { name: "Propose decision" })).not.toBeInTheDocument());
-    await waitFor(() => expect(listCalls).toBeGreaterThan(before));
-  });
-
-  it("proposes a minimal decision without optional fields", async () => {
-    const { api } = await renderApp("/projects/p1", withRoutes({
-      ...projectPage,
-      "GET /projects/p1/decisions": () => [],
-      "POST /projects/p1/decisions": ({ body }) => decision({ id: "d3", ...body, status: "proposed" }),
-    }));
-    await userEvent.click(await screen.findByRole("button", { name: "Propose decision" }));
-    const form = await screen.findByRole("form", { name: "Propose decision" });
-    expect(within(form).queryByLabelText(/Replaces/)).not.toBeInTheDocument(); // nothing approved yet
-    await userEvent.type(within(form).getByLabelText("Title"), "Use Redis");
-    await userEvent.type(within(form).getByLabelText("Description"), "For sessions");
-    await userEvent.click(within(form).getByRole("button", { name: "Propose decision" }));
-    await waitFor(() => expect(api.count("POST", "/projects/p1/decisions")).toBe(1));
-    expect(bodies(api, "POST", "/projects/p1/decisions")[0]).toEqual({ title: "Use Redis", description: "For sessions" });
-  });
 });
 
 describe("New task modal", () => {
