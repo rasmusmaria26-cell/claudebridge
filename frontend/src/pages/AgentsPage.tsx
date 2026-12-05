@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { EmptyState, ErrorState, LoadingRows, Mono, PageHeader, Panel, StatusPill, Tag, cx } from "../components/ui";
 import { relativeTime, useNow } from "../hooks/useNow";
 import { useAgents } from "../hooks/useWorkspaceData";
+import { ToolIcon } from "../components/ToolIcon";
+import { toolKeyOf } from "../lib/tools";
 import type { Agent } from "../types/api";
 
 const TOOL_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
@@ -40,15 +42,21 @@ function AgentRow({ agent, now }: { agent: Agent; now: number }) {
       data-testid={`agent-${agent.name}`}
     >
       <div className="flex min-w-0 items-center gap-3 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-1">
-        <div
-          className={cx(
-            "grid h-8 w-8 shrink-0 place-items-center rounded-md border font-mono text-[11px] font-semibold transition-all duration-300 group-hover:scale-105",
-            offline ? "border-line bg-canvas text-faint" : "border-accent/35 bg-accent/10 text-accent group-hover:border-accent/60",
-          )}
-          aria-hidden
-        >
-          {initials}
-        </div>
+        {toolKeyOf(agent) ? (
+          <span className={cx("transition-transform duration-300 group-hover:scale-105", offline && "opacity-45")}>
+            <ToolIcon tool={toolKeyOf(agent)!} size={32} />
+          </span>
+        ) : (
+          <div
+            className={cx(
+              "grid h-8 w-8 shrink-0 place-items-center rounded-md border font-mono text-[11px] font-semibold transition-all duration-300 group-hover:scale-105",
+              offline ? "border-line bg-canvas text-faint" : "border-accent/35 bg-accent/10 text-accent group-hover:border-accent/60",
+            )}
+            aria-hidden
+          >
+            {initials}
+          </div>
+        )}
         <div className="min-w-0">
           <p className="font-display truncate text-sm font-medium text-ink">{agent.name}</p>
           <p className="truncate text-xs text-muted">

@@ -2,7 +2,9 @@ import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Button, EmptyState, ErrorState, Field, Input, LoadingRows, Modal, Mono, PageHeader, Panel, Select, StatusPill, Tag, Textarea, cx, toneFor } from "../components/ui";
 import { BarList, HeroStat, SegmentedBar, TaskGraph, type BarPart } from "../components/charts";
+import { ToolIcon } from "../components/ToolIcon";
 import { buildLanes } from "../lib/commanders";
+import { toolKeyOf, type ToolKey } from "../lib/tools";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { relativeTime, useNow } from "../hooks/useNow";
 import { useResource, type Resource } from "../hooks/useResource";
@@ -285,7 +287,7 @@ const DONE_TASK = new Set(["completed", "cancelled"]);
 /** "blocked" is deliberately absent: tasks waiting on a dependency are blocked by design. */
 const TROUBLED_TASK = new Set(["failed", "rejected", "timed_out"]);
 
-function TaskRow({ t, numberOf, assignee, branch }: { t: Task; numberOf: Map<string, number>; assignee: string; branch?: string }) {
+function TaskRow({ t, numberOf, assignee, branch, tool }: { t: Task; numberOf: Map<string, number>; assignee: string; branch?: string; tool?: ToolKey | null }) {
   const waits = t.dependencies.map((d) => numberOf.get(d)).filter((n): n is number => n !== undefined).sort((x, y) => x - y);
   return (
     <li className="px-4 py-3">
@@ -296,7 +298,8 @@ function TaskRow({ t, numberOf, assignee, branch }: { t: Task; numberOf: Map<str
         </p>
         <StatusPill status={t.status} />
       </div>
-      <p className="mt-0.5 text-xs text-muted">
+      <p className="mt-0.5 flex flex-wrap items-center gap-x-1 text-xs text-muted">
+        {tool && <ToolIcon tool={tool} size={14} className="mr-1" />}
         {assignee}
         {waits.length > 0 && <> · waits for {waits.map((n) => `T${n}`).join(", ")}</>}
         {branch && <> · <span className="font-mono text-accent" title="Branch being worked on right now">⎇ {branch}</span></>}
@@ -347,6 +350,7 @@ function TasksTab({ tasks }: { tasks: Resource<Page<Task>> }) {
   const numberOf = new Map(ordered.map((t, i) => [t.id, i + 1]));
   const who = (t: Task) => (nameOf(t.assigned_agent_id) === "—" ? "Unassigned" : nameOf(t.assigned_agent_id));
   const { lanes, graphTasks } = buildLanes(ordered, agentList ?? []);
+  const toolFor = (t: Task) => toolKeyOf((agentList ?? []).find((a) => a.id === t.assigned_agent_id));
   return (
     <div className="space-y-4">
     {ordered.some((t) => t.dependencies.length > 0) && (
@@ -358,10 +362,10 @@ function TasksTab({ tasks }: { tasks: Resource<Page<Task>> }) {
       ) : (
         <>
           {open.length === 0 ? <p className="px-4 py-3 text-sm text-muted">Everything is done.</p> : (
-            <ul className="divide-y divide-line">{open.map((t) => <TaskRow key={t.id} t={t} numberOf={numberOf} assignee={who(t)} branch={branchByTask.get(t.id)} />)}</ul>
+            <ul className="divide-y divide-line">{open.map((t) => <TaskRow key={t.id} t={t} numberOf={numberOf} assignee={who(t)} branch={branchByTask.get(t.id)} tool={toolFor(t)} />)}</ul>
           )}
           <FoldedGroup label="Completed" count={done.length}>
-            <ul className="divide-y divide-line">{done.map((t) => <TaskRow key={t.id} t={t} numberOf={numberOf} assignee={who(t)} branch={branchByTask.get(t.id)} />)}</ul>
+            <ul className="divide-y divide-line">{done.map((t) => <TaskRow key={t.id} t={t} numberOf={numberOf} assignee={who(t)} branch={branchByTask.get(t.id)} tool={toolFor(t)} />)}</ul>
           </FoldedGroup>
         </>
       )}

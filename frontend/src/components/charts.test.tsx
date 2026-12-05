@@ -92,3 +92,34 @@ describe("lanes", () => {
     expect(placeNodes([lt("x", "a")]).bands).toEqual([]);
   });
 });
+
+describe("rows inside lanes", () => {
+  const rt = (id: string, row: string, deps: string[] = []) => ({ id, title: id, status: "pending", dependencies: deps, lane: "u", row });
+  const lanes = [{ key: "u", label: "U", rows: [
+    { key: "boss", name: "boss", role: "lead", commander: true, tool: "claude" as const },
+    { key: "scout", name: "scout", role: "research", tool: "codex" as const },
+    { key: "idle", name: "idle", tool: "agy" as const },
+  ] }];
+
+  it("gives each agent its own row, in order, with the label column reserved", () => {
+    const placed = placeNodes([rt("a", "scout"), rt("b", "boss"), rt("c", "scout", ["a"])], lanes);
+    expect(placed.rows.map((r) => r.row.key)).toEqual(["boss", "scout", "idle"]);
+    expect(placed.labelled).toBe(true);
+    expect(placed.pos.get("b")!.y).toBeLessThan(placed.pos.get("a")!.y); // boss row sits above scout row
+    expect(placed.pos.get("a")!.x).toBeGreaterThan(150); // nodes start right of the label column
+    expect(placed.pos.get("c")!.x).toBeGreaterThan(placed.pos.get("a")!.x); // dependency moves right
+  });
+
+  it("keeps a row for an agent with no tasks, and shows a lane even when it is the only one", () => {
+    const placed = placeNodes([rt("a", "boss")], lanes);
+    expect(placed.bands).toHaveLength(1);
+    expect(placed.rows.find((r) => r.row.key === "idle")).toBeTruthy();
+  });
+
+  it("names the agent's role and tool in the rendered chart", () => {
+    render(<TaskGraph tasks={[rt("a", "scout")]} lanes={lanes} />);
+    expect(screen.getByTestId("row-scout")).toHaveTextContent("research");
+    expect(screen.getByTestId("row-boss")).toHaveTextContent("COMMANDER");
+    expect(screen.getByRole("list", { name: "Tools" })).toBeInTheDocument();
+  });
+});

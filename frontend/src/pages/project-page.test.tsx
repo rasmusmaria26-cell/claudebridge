@@ -160,24 +160,34 @@ describe("Project page organisation", () => {
     expect(screen.getByLabelText("T2 Rules, blocked, alpha")).toBeInTheDocument();
   });
 
-  it("draws one lane per commander, with its sub-agents' tasks inside and cross-lane links dashed", async () => {
-    const lead = agent({ id: "a1", name: "boss", runner_health: { executor: "claude" } });
-    const sub = agent({ id: "a2", name: "painter", capabilities: { commander: "boss" }, runner_health: { executor: "agy" } });
-    const other = agent({ id: "a3", name: "rival", runner_health: { executor: "codex" } });
+  it("draws a lane per commander with a row per agent, showing role and tool", async () => {
+    const lead = agent({ id: "a1", name: "boss", role: "orchestrator", runner_health: { executor: "claude" } });
+    const painter = agent({ id: "a2", name: "painter", role: "frontend", capabilities: { commander: "boss" }, runner_health: { executor: "agy" } });
+    const scout = agent({ id: "a4", name: "scout", role: "research", capabilities: { commander: "boss" }, runner_health: { executor: "codex" } });
+    const other = agent({ id: "a3", name: "rival", role: "backend", runner_health: { executor: "claude" } });
     const tasks = { items: [
       task({ id: "t1", title: "Data", assigned_agent_id: "a1", created_at: "2026-12-01T00:00:00Z" }),
       task({ id: "t2", title: "Screen", assigned_agent_id: "a2", dependencies: ["t1"], created_at: "2026-12-02T00:00:00Z" }),
+      task({ id: "t4", title: "Standards", assigned_agent_id: "a4", created_at: "2026-12-02T12:00:00Z" }),
       task({ id: "t3", title: "Review", assigned_agent_id: "a3", dependencies: ["t2"], created_at: "2026-12-03T00:00:00Z" }),
     ], next_cursor: null };
-    await renderApp("/projects/p1", withRoutes({ "GET /agents": () => [lead, sub, other], "GET /tasks": () => tasks }));
+    await renderApp("/projects/p1", withRoutes({ "GET /agents": () => [lead, painter, scout, other], "GET /tasks": () => tasks }));
     await userEvent.click(await screen.findByRole("tab", { name: /Tasks/ }));
-    const boss = await screen.findByTestId("lane-boss");
-    expect(boss).toHaveTextContent("boss · commander");
-    expect(boss).toHaveTextContent("with painter (Antigravity)");
-    expect(screen.getByTestId("lane-rival")).toHaveTextContent("rival · commander");
+    expect(await screen.findByTestId("lane-boss")).toHaveTextContent("boss's unit");
+    expect(screen.getByTestId("lane-rival")).toHaveTextContent("rival's unit");
     expect(screen.queryByTestId("lane-painter")).not.toBeInTheDocument(); // a sub-agent is not its own lane
+    expect(screen.getByTestId("row-boss")).toHaveTextContent(/COMMANDER · orchestrator/);
+    expect(screen.getByTestId("row-painter")).toHaveTextContent("frontend");
+    expect(screen.getByTestId("row-scout")).toHaveTextContent("research");
+    expect(within(screen.getByTestId("row-painter")).getByTestId("tool-agy")).toBeInTheDocument();
+    expect(within(screen.getByTestId("row-scout")).getByTestId("tool-codex")).toBeInTheDocument();
     expect(screen.getByLabelText("T2 Screen, pending, painter")).toBeInTheDocument();
-    const dashed = [...document.querySelectorAll("figure path[stroke-dasharray]")]; expect(dashed).toHaveLength(1); // only t2 -> t3 crosses lanes
+    const dashed = [...document.querySelectorAll("figure path[stroke-dasharray]")];
+    expect(dashed).toHaveLength(1); // only t2 -> t3 crosses between units
+    const legend = screen.getByRole("list", { name: "Tools" });
+    expect(within(legend).getByText("Antigravity")).toBeInTheDocument();
+    expect(within(legend).getByText("Codex")).toBeInTheDocument();
+    expect(within(legend).getByText("Claude")).toBeInTheDocument();
   });
 
   it("summarises decisions in a bar on the Decisions tab", async () => {
