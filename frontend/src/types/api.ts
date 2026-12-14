@@ -28,6 +28,26 @@ export type DecisionStatus = "proposed" | "approved" | "rejected" | "superseded"
 export type MemoryCategory = "project_context" | "architecture" | "discovery" | "task_finding" | "lesson_learned";
 export const MEMORY_CATEGORIES: MemoryCategory[] = ["project_context", "architecture", "discovery", "task_finding", "lesson_learned"];
 
+/** Gate state of a task's pull request, judged by the server against the submitted commit. */
+export type CiStatus = "passing" | "failing" | "pending" | "unknown" | "no_checks" | "stale" | "closed" | "merged";
+export interface PullRequest {
+  number: number;
+  url: string;
+  state: "open" | "closed" | "merged";
+  repo?: string | null;
+  head_sha?: string;
+  /** What reviewers decided on GitHub; informational, never a ClaudeBridge approval. */
+  review_decision?: "approved" | "changes_requested" | "review_required" | null;
+}
+/** One check as reported by `gh pr checks`. This is CI evidence, unlike the agent's own `test_results`. */
+export interface CiCheck {
+  name: string;
+  state: string;
+  bucket: "pass" | "fail" | "pending" | "skipping" | "cancel";
+  link: string | null;
+  workflow: string | null;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -142,6 +162,9 @@ export interface Task {
   updated_at: string;
   started_at: string | null;
   completed_at: string | null;
+  /** From the latest result; absent when the work was not delivered as a pull request. */
+  pull_request?: PullRequest | null;
+  ci_status?: CiStatus | null;
 }
 export interface TaskEvent {
   id: string;
@@ -161,6 +184,11 @@ export interface TaskResult {
   git_commit: string | null;
   test_results: Record<string, unknown>;
   execution_metadata: Record<string, unknown>;
+  pull_request?: PullRequest | null;
+  ci_checks?: CiCheck[];
+  ci_checked_at?: string | null;
+  ci_refresh_requested_at?: string | null;
+  ci_status?: CiStatus | null;
   submitted_at: string;
 }
 export interface TaskDetail extends Task {

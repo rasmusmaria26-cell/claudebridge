@@ -17,11 +17,13 @@ import type {
   ProjectMember,
   Task,
   TaskDetail,
+  TaskResult,
   TokenResponse,
   Workflow,
   WorkflowDetail,
 } from "../types/api";
-import { apiBaseUrl } from "./endpoints";
+import { mockRequest } from "../mock/handler";
+import { apiBaseUrl, isMock } from "./endpoints";
 
 const BASE = apiBaseUrl;
 const REFRESH_KEY = "claudebridge.refresh";
@@ -108,6 +110,7 @@ async function request<T>(
   opts: { query?: Query; body?: unknown; auth?: boolean; retried?: boolean } = {},
 ): Promise<T> {
   const { query, body, auth = true, retried = false } = opts;
+  if (isMock) return (await mockRequest(method, path, query, body)) as T;
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (auth && tokenStore.access) headers.Authorization = `Bearer ${tokenStore.access}`;
@@ -213,8 +216,10 @@ export const api = {
   }) => post<Task>("/tasks", b),
   setTaskStatus: (id: string, status: string, reason?: string) =>
     request<Task>("PATCH", `/tasks/${id}/status`, { body: { status, reason } }),
-  reviewTask: (id: string, action: "request_review" | "approve" | "reject", reason?: string) =>
-    post<Task>(`/tasks/${id}/review`, { action, reason }),
+  reviewTask: (id: string, action: "request_review" | "approve" | "reject", reason?: string, override?: boolean) =>
+    post<Task>(`/tasks/${id}/review`, { action, reason, ...(override ? { override: true } : {}) }),
+  /** Asks the runner to re-read the pull request's CI checks from GitHub. */
+  refreshCi: (id: string) => post<TaskResult>(`/tasks/${id}/ci/refresh`),
   assignTask: (id: string, agent_id: string) => post<Task>(`/tasks/${id}/assign`, { agent_id }),
   retryTask: (id: string) => post<Task>(`/tasks/${id}/retry`),
 

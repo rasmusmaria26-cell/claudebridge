@@ -417,6 +417,8 @@ def _submit_args(r: dict) -> dict:
         "commit_hash": r.get("commit_hash"),
         "tests": r.get("tests"),
         "execution_metadata": r.get("execution_metadata"),
+        "pull_request": r.get("pull_request"),
+        "ci_checks": r.get("ci_checks"),
     }
 
 

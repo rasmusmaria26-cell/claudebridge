@@ -47,6 +47,8 @@ A commander agent can also register its own sub-agents with the MCP tool `regist
    - `approved_roots`: every directory a task may ever use must be inside one of these.
    - `[[projects]]`: maps a **ClaudeBridge project id** to a **local git checkout**. A task cannot
      choose a path; an unmapped project fails the task without running Claude.
+     Optional GitHub delivery: `github = true` (push the branch, open a PR, read CI) and
+     `github_merge_on_approve = true` (merge the approved commit). See "GitHub pull requests" below.
 3. Run: `python -m claude_bridge_runner --config runner.toml` (`--once` polls a single time).
 
 For a local `DOMAIN=localhost` deployment using Caddy's development certificate, export the
@@ -136,7 +138,8 @@ Differences from Claude (verified against codex-cli 0.172.0 and `agy` on 2026-12
   concurrently, and one agent runs at most one job at a time.
 - **Workspace**: `git worktree add -b agent/<agent>/<task12> <worktrees_dir>/<project>/<task12>`
   from the project's `base_branch` (default `HEAD`). Your own checkout, including uncommitted work,
-  is never touched. Nothing is merged or pushed; review the branch and merge it yourself.
+  is never touched. Claude never merges or pushes; unless the project opts in to GitHub delivery
+  (below), review the branch and merge it yourself.
   Rework/retries reuse the same branch and keep earlier commits.
 - **Claude** runs as `claude -p --output-format stream-json --verbose --no-session-persistence
   --permission-mode acceptEdits --permission-prompts none --allowedTools ... --disallowedTools ...
@@ -187,3 +190,35 @@ cd backend && python -m pytest tests/test_runner_integration.py   # runner + rea
 
 The tests use `tests/fake_claude.py`, a stand-in that emits real `stream-json`. A real Claude Code
 end-to-end run is a separate manual step (see the milestone report).
+
+
+## GitHub pull requests and CI (optional)
+
+Requirements: the [GitHub CLI](https://cli.github.com) installed and logged in **as the user running the
+runner** (`gh auth login`; `gh auth status` must pass; run `gh auth setup-git` too, because HTTPS pushes
+cannot prompt for a password), and the project checkout's `origin` remote pointing at the
+same github.com repository as the ClaudeBridge project's `repository_url`.
+
+```toml
+[[projects]]
+id = "..."
+path = "C:/Users/me/work/my-repo"
+github = true                      # push the task branch, open (or reuse) a PR, read CI
+github_merge_on_approve = false    # true: after a human approves in ClaudeBridge, squash-merge that commit
+```
+
+What happens, all after Claude has finished and committed:
+
+1. The runner pushes `agent/<agent>/<task>` (never forced) and opens a pull request, or reuses the open one.
+   The PR number, URL and head commit are attached to the submission.
+2. While idle, every ~30 s, the runner asks the server which pull requests to re-read, runs `gh pr view` and
+   `gh pr checks`, and reports them. The dashboard shows the checks as **CI evidence**, apart from the agent's own test report.
+   The dashboard's **Refresh checks** button asks for an immediate re-read.
+3. **Approve** in ClaudeBridge is blocked until CI for the submitted commit passes. A human can use
+   **Approve anyway** with a reason; it is audited.
+4. **Reject** in ClaudeBridge is mirrored when the runner picks the task up again: a "changes requested" review on the PR
+   (or a comment, as GitHub refuses a review on one's own PR), posted once.
+5. If `github_merge_on_approve` is on, an approved task's PR is merged with `--match-head-commit`.
+
+If `gh` is missing or logged out, the project is not opted in, or the remotes do not match, the task is delivered as before
+(branch and commit only) and the reason is recorded under `execution_metadata.github`.

@@ -3,7 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.tasks import TaskOut, validate_branch, validate_commit
+from app.schemas.tasks import CiCheck, PullRequestInfo, TaskOut, validate_branch, validate_commit
 
 
 class RunnerConfigOut(BaseModel):
@@ -72,6 +72,10 @@ class JobCompleteRequest(BaseModel):
     tests: dict[str, Any] = Field(default_factory=dict)
     execution_metadata: dict[str, Any] = Field(default_factory=dict)
     exit_code: int | None = None
+    # Only the runner's complete call carries these: the agent-facing submit paths do not, so an
+    # agent cannot attach green CI to its own result.
+    pull_request: PullRequestInfo | None = None
+    ci_checks: list[CiCheck] = Field(default_factory=list, max_length=200)
 
     @field_validator("branch")
     @classmethod
@@ -90,6 +94,23 @@ class JobFailRequest(BaseModel):
     retryable: bool = True
     cancelled: bool = Field(default=False, description="True when stopped due to cancellation.")
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class CiWatchItem(BaseModel):
+    """A submitted task whose pull request the runner should (re)read from GitHub."""
+
+    task_id: uuid.UUID
+    project_id: uuid.UUID
+    reason: str  # refresh | pending | sync | merge
+    pr_number: int
+    pr_url: str
+    pr_repo: str | None
+    head_sha: str
+    branch: str | None
+
+
+class CiWatchResponse(BaseModel):
+    items: list[CiWatchItem]
 
 
 class JobOut(BaseModel):

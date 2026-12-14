@@ -1,5 +1,6 @@
 import { motion } from "framer-motion";
 import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { CiChecksList, CiPill, PrBadge, blockReason, isBlocking } from "../components/ci";
 import { Button, Drawer, EmptyState, ErrorState, Field, Input, Json, KeyValue, LoadingRows, Modal, Mono, PageHeader, Panel, Pill, Select, StatusPill, Tag, Textarea, cx } from "../components/ui";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { relativeTime, useNow } from "../hooks/useNow";
@@ -33,6 +34,7 @@ function TaskCard({ task, assignee, project, branch, onOpen }: { task: Task; ass
           {task.priority !== "normal" && <StatusPill status={task.priority} />}
           {task.dependencies.length > 0 && <Tag>{task.dependencies.length} dep{task.dependencies.length > 1 ? "s" : ""}</Tag>}
         </div>
+        {task.pull_request && <div className="mt-2"><PrBadge pr={task.pull_request} status={task.ci_status} inert /></div>}
         <p className="mt-2.5 truncate border-t border-line/60 pt-2 text-xs text-muted">{assignee === "—" ? "Unassigned" : assignee}</p>
         {branch && <p className="mt-1 truncate font-mono text-[11px] text-accent" title="Branch being worked on right now">⎇ {branch}</p>}
       </button>
@@ -70,6 +72,9 @@ function TaskDrawerBody({ taskId, onChanged }: { taskId: string; onChanged: () =
   const terminal = t.status === "completed" || t.status === "cancelled";
   const inReview = t.status === "submitted" || t.status === "reviewing";
   const latest = t.results[0];
+  const pr = latest?.pull_request ?? null;
+  const gated = pr && isBlocking(latest?.ci_status) ? latest.ci_status : null;
+  const refreshing = !!latest?.ci_refresh_requested_at;
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -102,8 +107,37 @@ function TaskDrawerBody({ taskId, onChanged }: { taskId: string; onChanged: () =
               {latest.git_branch && <Tag>{latest.git_branch}</Tag>}
               {latest.git_commit && <Tag>{latest.git_commit.slice(0, 10)}</Tag>}
             </div>
-            {Object.keys(latest.test_results).length > 0 && <Json value={latest.test_results} />}
+            {pr && (
+              <div className="flex flex-wrap items-center gap-2" data-testid="pull-request">
+                <PrBadge pr={pr} status={latest.ci_status} />
+                <StatusPill status={pr.state === "merged" ? "completed" : pr.state === "closed" ? "cancelled" : "running"} label={`PR ${pr.state}`} />
+                {pr.review_decision && <StatusPill status={pr.review_decision === "approved" ? "approved" : pr.review_decision === "changes_requested" ? "rejected" : "waiting"} label={`GitHub review: ${pr.review_decision.replace(/_/g, " ")}`} />}
+              </div>
+            )}
+            {Object.keys(latest.test_results).length > 0 && (
+              <div>
+                <p className="mb-1 text-[11px] text-faint">Agent's own test report (self-reported, not verified)</p>
+                <Json value={latest.test_results} />
+              </div>
+            )}
           </div>
+        </div>
+      )}
+      {pr && latest && (
+        <div>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h3 className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted">CI checks (reported by GitHub)</h3>
+            <div className="flex items-center gap-2">
+              {latest.ci_checked_at && <Mono>read {relativeTime(latest.ci_checked_at, now)}</Mono>}
+              {inReview && (
+                <Button size="sm" disabled={busy || refreshing} onClick={() => void act(() => api.refreshCi(t.id))}>
+                  {refreshing ? "Refresh requested…" : "Refresh checks"}
+                </Button>
+              )}
+            </div>
+          </div>
+          <CiChecksList checks={latest.ci_checks ?? []} />
+          {!latest.ci_checked_at && <p className="mt-2 text-xs text-muted">The runner has not read this pull request's checks yet. They appear here within about a minute.</p>}
         </div>
       )}
       <div>
@@ -124,10 +158,17 @@ function TaskDrawerBody({ taskId, onChanged }: { taskId: string; onChanged: () =
           {error && <p role="alert" className="text-sm text-bad">{error}</p>}
           {inReview && (
             <>
-              <Field label="Reason (required to reject)">{(id) => <Textarea id={id} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="What needs to change?" />}</Field>
+              {gated && (
+                <p role="status" data-testid="ci-gate" className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
+                  Approval is blocked: {blockReason(gated)}. <CiPill status={gated} />
+                  {" "}A human reviewer can still approve by writing a reason and using “Approve anyway”; that override is recorded.
+                </p>
+              )}
+              <Field label={gated ? "Reason (required to reject or to approve anyway)" : "Reason (required to reject)"}>{(id) => <Textarea id={id} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="What needs to change?" />}</Field>
               <div className="flex flex-wrap gap-2">
                 {t.status === "submitted" && <Button disabled={busy} onClick={() => void act(() => api.reviewTask(t.id, "request_review"))}>Request review</Button>}
-                <Button variant="primary" disabled={busy} onClick={() => void act(() => api.reviewTask(t.id, "approve", reason || undefined))}>Approve</Button>
+                <Button variant="primary" disabled={busy || !!gated} title={gated ? `Blocked: ${blockReason(gated)}` : undefined} onClick={() => void act(() => api.reviewTask(t.id, "approve", reason || undefined))}>Approve</Button>
+                {gated && <Button variant="danger" disabled={busy || !reason.trim()} onClick={() => void act(() => api.reviewTask(t.id, "approve", reason, true))}>Approve anyway</Button>}
                 <Button variant="danger" disabled={busy || !reason.trim()} onClick={() => void act(() => api.reviewTask(t.id, "reject", reason))}>Reject</Button>
               </div>
             </>

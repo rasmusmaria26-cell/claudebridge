@@ -26,10 +26,13 @@ permission_mode = "acceptEdits"
 allowed_tools = ["Read", "Glob", "Grep", "Edit", "Write",
                  "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)",
                  "Bash(git add *)", "Bash(git commit *)"]
-denied_tools = ["Bash(git push *)", "Bash(rm *)", "Bash(curl *)", "Bash(wget *)", "WebFetch"]
+denied_tools = ["Bash(git push *)", "Bash(gh *)", "Bash(rm *)", "Bash(curl *)", "Bash(wget *)", "WebFetch"]
 
 [[projects]]
 id = "00000000-0000-0000-0000-000000000000"     # ClaudeBridge project id
 path = "C:/Users/me/work/my-repo"               # must be inside approved_roots
 base_branch = "main"
 extra_allowed_tools = ["Bash(pytest *)", "Bash(npm test *)"]
+# Optional GitHub delivery by the runner (needs `gh auth login`; origin must match the project's repository_url).
+# github = true                      # push the task branch, open a PR, read CI checks
+# github_merge_on_approve = false    # squash-merge the approved commit after a human approves

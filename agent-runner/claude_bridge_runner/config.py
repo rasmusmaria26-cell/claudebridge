@@ -22,6 +22,7 @@ DEFAULT_ALLOWED_TOOLS = (
 )
 DEFAULT_DENIED_TOOLS = (
     "Bash(git push *)",
+    "Bash(gh *)",  # only the runner talks to GitHub, after Claude has finished
     "Bash(rm *)",
     "Bash(curl *)",
     "Bash(wget *)",
@@ -43,6 +44,10 @@ class ProjectConfig:
     path: Path
     base_branch: str | None = None
     extra_allowed_tools: tuple[str, ...] = ()
+    # GitHub delivery (opt-in, local only): push the task branch, open a PR, read CI, mirror reviews.
+    github: bool = False
+    # After a human approves in ClaudeBridge, also merge the PR (the approved commit only).
+    github_merge_on_approve: bool = False
 
 
 @dataclass(frozen=True)
@@ -72,6 +77,7 @@ class RunnerConfig:
     require_git: bool = True
     auto_commit: bool = True
     kill_grace_seconds: float = 5.0
+    gh_command: tuple[str, ...] = ("gh",)  # the GitHub CLI; only the runner ever calls it
 
 
 def _resolve(p: str | os.PathLike) -> Path:
@@ -139,6 +145,8 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
             path=ppath,
             base_branch=p.get("base_branch"),
             extra_allowed_tools=tuple(p.get("extra_allowed_tools", ())),
+            github=bool(p.get("github", False)),
+            github_merge_on_approve=bool(p.get("github_merge_on_approve", False)),
         )
 
     cmd = raw.get("claude_command", ["claude"])
@@ -157,6 +165,9 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
     exec_cmd = raw.get("executor_command", [])
     if isinstance(exec_cmd, str):
         exec_cmd = [exec_cmd]
+    gh_cmd = raw.get("gh_command", ["gh"])
+    if isinstance(gh_cmd, str):
+        gh_cmd = [gh_cmd]
     budget = raw.get("max_budget_usd", 5.0)
     return RunnerConfig(
         server_url=server_url,
@@ -184,4 +195,5 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
         require_git=bool(raw.get("require_git", True)),
         auto_commit=bool(raw.get("auto_commit", True)),
         kill_grace_seconds=float(raw.get("kill_grace_seconds", 5.0)),
+        gh_command=tuple(gh_cmd),
     )

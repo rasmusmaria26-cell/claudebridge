@@ -106,3 +106,11 @@ class ApiClient:
 
     def job_fail(self, job_id: str, body: dict) -> dict:
         return self.request("POST", f"/runner/jobs/{job_id}/fail", json=body).json()
+
+    def ci_watch(self) -> list[dict]:
+        """Pull requests of this agent's submitted tasks that need to be re-read from GitHub."""
+        return self.request("GET", "/runner/ci-watch", attempts=2).json().get("items", [])
+
+    def report_ci(self, task_id: str, pull_request: dict, ci_checks: list[dict]) -> dict:
+        body = {"pull_request": pull_request, "ci_checks": ci_checks}
+        return self.request("POST", f"/tasks/{task_id}/ci", json=body, attempts=2).json()

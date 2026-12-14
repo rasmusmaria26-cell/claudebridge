@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, refreshSession, setAuthLostHandler, tokenStore } from "../services/api";
+import { isMock } from "../services/endpoints";
 import type { Me } from "../types/api";
 
 type Status = "loading" | "authenticated" | "anonymous";
@@ -31,6 +32,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     let cancelled = false;
     (async () => {
+      if (isMock) {
+        const data = await api.me();
+        if (!cancelled) {
+          setMe(data);
+          setStatus("authenticated");
+        }
+        return;
+      }
       if (!tokenStore.refresh || !(await refreshSession())) {
         if (!cancelled) setStatus("anonymous");
         return;

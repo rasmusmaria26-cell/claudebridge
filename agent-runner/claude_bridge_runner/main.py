@@ -5,6 +5,7 @@ import logging
 import signal
 import sys
 import threading
+import time
 
 from . import __version__
 from .api_client import ApiClient, ApiError, NetworkError
@@ -52,6 +53,7 @@ class Runner:
         self.heartbeat: HeartbeatThread | None = None
         self.poll_interval = config.poll_interval_seconds
         self._failures = 0
+        self._last_ci_watch = float("-inf")
 
     def request_shutdown(self, *_: object) -> None:
         """Graceful: stop polling; an executing task is stopped and handed back to the server."""
@@ -102,9 +104,43 @@ class Runner:
         self.state.set(last_error=None)
         if claim is None:
             self.state.set(state="idle")
+            self.sync_pull_requests()
             return False
         self.executor.execute(claim)
         return True
+
+    CI_WATCH_INTERVAL_SECONDS = 30.0
+
+    def sync_pull_requests(self) -> int:
+        """While idle, re-reads pull requests the server wants CI for (and merges approved ones).
+
+        Throttled, and a no-op unless some project opted in to GitHub delivery. Never raises.
+        """
+        if not any(p.github for p in self.config.projects.values()):
+            return 0
+        now = time.monotonic()
+        if now - self._last_ci_watch < self.CI_WATCH_INTERVAL_SECONDS:
+            return 0
+        self._last_ci_watch = now
+        sent = 0
+        try:
+            items = self.api.ci_watch()
+        except (ApiError, NetworkError) as exc:
+            log.debug("CI sync skipped: %s", exc)
+            return 0
+        for (
+            item
+        ) in items:  # one bad item (e.g. a task that just went back to assigned) skips only itself
+            try:
+                snap = self.executor.github.process_watch_item(item)
+                if snap is not None:
+                    self.api.report_ci(str(item["task_id"]), *snap)
+                    sent += 1
+            except (ApiError, NetworkError) as exc:
+                log.debug("CI report for task %s skipped: %s", item.get("task_id"), exc)
+            except Exception:  # GitHub trouble must never stop the runner loop
+                log.exception("CI sync failed for task %s", item.get("task_id"))
+        return sent
 
     def run_forever(self) -> None:
         self.start()

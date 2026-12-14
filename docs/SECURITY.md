@@ -52,9 +52,9 @@ directly. This reduces risk; it cannot eliminate it, because the model itself de
 * The task never supplies a path: a project id maps to a directory in the **local** runner config. Every path is resolved
   (symlinks followed) and must stay inside `approved_roots`.
 * Git projects run in a dedicated `git worktree` on `agent/<agent>/<task>`; the user's checkout and uncommitted work are never touched.
-  Nothing is merged or pushed.
+  Claude Code never merges or pushes (see "GitHub pull requests and CI" below).
 * Claude Code runs via `subprocess` with an argument list (never a shell), the task text on stdin (never in argv), an explicit allowlist
-  (`Read/Glob/Grep/Edit/Write` and specific `Bash(git …)` patterns), a denylist (`git push`, `rm`, `curl`, `wget`, `WebFetch`), no
+  (`Read/Glob/Grep/Edit/Write` and specific `Bash(git …)` patterns), a denylist (`git push`, `gh`, `rm`, `curl`, `wget`, `WebFetch`), no
   interactive permission prompts, and `bypassPermissions` / unrestricted `Bash` are rejected at config load.
 * The agent token is read only from the environment and is removed from the environment of the Claude process.
 * Timeouts, turn limits and a spend cap apply; the whole process tree is killed on timeout, cancellation or shutdown.
@@ -64,6 +64,28 @@ directly. This reduces risk; it cannot eliminate it, because the model itself de
   in the result (`skipped_sensitive_files`).
 * The server validates branch names and commit hashes at submission (rejects `--upload-pack=…`, `..`, spaces, non-hex).
 * Server URLs must be `https://` (plain `http://` only for localhost).
+
+## GitHub pull requests and CI (opt-in)
+ClaudeBridge stays the approval authority; GitHub supplies evidence and is a gate, never a second approver.
+* **Only the trusted runner touches GitHub**, after Claude Code has finished. Claude keeps its "commit, do not push or
+  merge" instructions and has `git push` and `gh` on its denylist. The server never runs `gh` and holds no GitHub credentials.
+* **Off by default, per project, locally.** A project only publishes when its `[[projects]]` entry in `runner.toml` sets
+  `github = true`. Merging after approval needs a second switch, `github_merge_on_approve = true`.
+* **`repository_url` is not trusted on its own.** Any workspace member can edit it. The runner pushes only when it names the same
+  github.com repository as the checkout's own `origin` remote, and it reads or merges only pull requests inside that repository
+  (a watch request naming another repository is ignored). Merging uses `--match-head-commit`, so only the approved commit merges.
+* **Hardened calls.** `gh` and `git push` run as argument lists (no shell) with a timeout, no agent token in the environment, no
+  prompts, an explicit `--repo`, an explicit `branch:branch` refspec and never `--force`. Free text goes through stdin or
+  `--flag=value`, so a hostile title cannot become an option.
+* **Evidence is kept apart from claims.** CI checks are stored in `ci_checks`; the agent's own report stays in `test_results`.
+  The agent-facing submit paths (REST and MCP) cannot set CI fields; only the runner's job-complete call and `POST /tasks/{id}/ci` can.
+* **The approval gate.** For a task with a linked pull request, `approve_task` requires CI for the *submitted commit* to pass.
+  It refuses on failing, pending, never-read, zero-check, stale (head is another commit) and closed states. Only a **human** may
+  override, with a reason; blocks and overrides are recorded as task events and audit rows (`task.approve_blocked`,
+  `task.ci_gate_overridden`). Tasks without a pull request are not gated. A repository with no CI at all therefore needs the override.
+* **Residual risk.** CI evidence is reported by the runner using the assignee agent's token, and GitHub is not queried by the server.
+  A compromised agent token could post false check results. The reviewer sees the PR link and can verify on GitHub, and the final
+  approval is still a human (or authorised reviewer agent) decision; for high-value repositories also require branch protection on GitHub.
 
 ## Secrets
 * Passwords, tokens and keys are never persisted in plaintext and never appear in audit metadata (a scrubber drops secret-named keys).

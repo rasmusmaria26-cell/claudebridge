@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { refreshSession, tokenStore } from "../services/api";
+import { isMock } from "../services/endpoints";
 import { RealtimeClient, type ConnectionState, type RealtimeOptions } from "../services/realtime";
 import type { LiveEvent } from "../types/api";
 import { useWorkspace } from "./WorkspaceContext";
@@ -26,6 +27,10 @@ export function RealtimeProvider({
   const listeners = useRef(new Set<Listener>());
 
   useEffect(() => {
+    if (isMock) {
+      setState("open");
+      return;
+    }
     const client = new RealtimeClient({
       workspaceId: workspace.id,
       getToken: async () => {

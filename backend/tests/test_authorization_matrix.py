@@ -96,6 +96,20 @@ PROBES = [
     P("POST", "/tasks/{task_id}/submit", {"summary": "s"}, write=True),
     P("POST", "/tasks/{task_id}/review", {"action": "approve"}, write=True),
     P("POST", "/tasks/{task_id}/retry", write=True),
+    P("POST", "/tasks/{task_id}/ci/refresh", write=True),
+    P(
+        "POST",
+        "/tasks/{task_id}/ci",
+        {
+            "pull_request": {
+                "number": 1,
+                "url": "https://github.com/o/r/pull/1",
+                "head_sha": "abc1234",
+            }
+        },
+        write=True,
+        agent_only=True,
+    ),
     P("POST", "/tasks/{task_id}/claim", write=True, agent_only=True),
     # memory & decisions
     P(
@@ -146,6 +160,7 @@ PROBES = [
     P("POST", "/runner/jobs/{job_id}/progress", {"message": "m"}, agent_only=True),
     P("POST", "/runner/jobs/{job_id}/complete", {"summary": "s"}, agent_only=True),
     P("POST", "/runner/jobs/{job_id}/fail", {"error": "e"}, agent_only=True),
+    P("GET", "/runner/ci-watch", self_ok=True, agent_only=True),
     # workspace membership
     P("GET", "/workspaces/{workspace_id}/members"),
     P(

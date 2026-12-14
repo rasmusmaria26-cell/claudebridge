@@ -35,6 +35,11 @@ def agent_out(agent: Agent, current_task: Task | None = None) -> AgentOut:
 def task_out(db: Session, task: Task) -> TaskOut:
     out = TaskOut.model_validate(task)
     out.dependencies = task_engine.dependency_ids(db, task.id)
+    result = task_service.latest_result(db, task.id)
+    if result is not None and result.pull_request:
+        pr = result.pull_request
+        out.pull_request = {k: pr.get(k) for k in ("number", "url", "state", "repo")}
+        out.ci_status = task_service.result_ci_status(result)
     return out
 
 

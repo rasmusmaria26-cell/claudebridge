@@ -4,7 +4,9 @@ Security properties:
 - The task never supplies a filesystem path: the project id maps to a path in the *local* config.
 - Every path is resolved (symlinks followed) and must stay inside an approved root.
 - Git projects run in a dedicated worktree on a dedicated branch (`agent/<agent>/<task>`), so the
-  user's own checkout and any uncommitted work in it are never touched. Nothing is merged or pushed.
+  user's own checkout and any uncommitted work in it are never touched. Claude never merges or
+  pushes. Only the runner pushes, via `push_branch` after the task, and only for projects that
+  opted in to GitHub delivery (see github_sync.py).
 """
 
 import fnmatch
@@ -150,6 +152,19 @@ class WorkspaceManager:
             branch=branch,
             base_commit=base_commit,
         )
+
+    # ---- publishing -----------------------------------------------------------------------
+
+    def origin_url(self, project_path: Path) -> str | None:
+        proc = self._git(project_path, "remote", "get-url", "origin", check=False)
+        return proc.stdout.strip() if proc.returncode == 0 else None
+
+    def push_branch(self, ws: Workspace) -> None:
+        """Pushes the task branch to `origin`: explicit refspec, never forced, hooks disabled."""
+        if not ws.is_git or not ws.branch:
+            raise WorkspaceError("nothing to push: not a git workspace")
+        ref = f"refs/heads/{ws.branch}"
+        self._git(ws.path, "push", "--no-verify", "origin", f"{ref}:{ref}")
 
     # ---- finalize -------------------------------------------------------------------------
 

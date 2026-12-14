@@ -10,6 +10,9 @@ function configured(value: string | undefined): string | null {
   return trimmed || null;
 }
 
+/** Demo mode (`npm run dev:mock`): the dashboard runs on built-in sample data with no backend. */
+export const isMock = import.meta.env.VITE_MOCK === "1";
+
 export const apiBaseUrl = configured(import.meta.env.VITE_API_BASE_URL) ?? "/api/v1";
 
 export function defaultWebSocketUrl(): string {

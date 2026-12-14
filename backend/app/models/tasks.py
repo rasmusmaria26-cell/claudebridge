@@ -122,6 +122,12 @@ class TaskResult(Base):
     git_commit: Mapped[str | None] = mapped_column(String(64))
     test_results: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     execution_metadata: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    # GitHub delivery, reported by the trusted runner (never by the agent's own submit call).
+    # `ci_checks` is what CI says; `test_results` stays the agent's own claim.
+    pull_request: Mapped[dict | None] = mapped_column(JSONB)
+    ci_checks: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    ci_checked_at: Mapped[datetime | None] = tstz()
+    ci_refresh_requested_at: Mapped[datetime | None] = tstz()
     submitted_at: Mapped[created_ts]
 
 

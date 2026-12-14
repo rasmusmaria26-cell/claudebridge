@@ -11,6 +11,7 @@ from .api_client import ApiClient
 from .claude_executor import ExecRequest, ExecResult
 from .cli_executor import make_executor
 from .config import RunnerConfig
+from .github_sync import GitHubSync
 from .heartbeat import RunnerState
 from .permission_manager import PLATFORM_RULES, build_policy
 from .result_reporter import ResultReporter
@@ -96,12 +97,14 @@ class TaskExecutor:
         state: RunnerState,
         reporter: ResultReporter,
         workspaces: WorkspaceManager | None = None,
+        github: GitHubSync | None = None,
     ) -> None:
         self._c = config
         self._api = api
         self._state = state
         self._reporter = reporter
         self._ws = workspaces or WorkspaceManager(config)
+        self.github = github or GitHubSync(config, self._ws)
 
     # ------------------------------------------------------------------------------------
 
@@ -165,6 +168,10 @@ class TaskExecutor:
             return self._fail(job_id, f"Unexpected workspace error: {exc}", retryable=True)
 
         self._state.set(branch=workspace.branch)  # shown on the dashboard while the task runs
+        if claim.get("rework_feedback"):  # mirror the reviewer's rejection onto the open PR
+            self.github.post_feedback(
+                project, workspace.branch, task["id"], claim["rework_feedback"]
+            )
 
         # EXECUTE
         def progress(message: str) -> None:
@@ -230,6 +237,17 @@ class TaskExecutor:
         if workspace.is_git and not final.changed:
             metadata["no_changes"] = True
 
+        # DELIVER: push the branch and open the pull request. Claude never does this itself.
+        delivery = None
+        if workspace.is_git and final.commit:
+            delivery = self.github.publish(
+                project,
+                workspace,
+                (claim.get("project") or {}).get("repository_url"),
+                task["title"],
+                self._pr_body(task, result.result_text),
+            )
+
         # SUBMIT RESULT
         body = {
             "summary": _summary(result.result_text),
@@ -240,15 +258,28 @@ class TaskExecutor:
                 **metadata,
                 "committed_by_runner": final.committed_by_runner,
                 "skipped_sensitive_files": list(final.skipped_sensitive),
+                **({"github": delivery.metadata()} if delivery else {}),
             },
             "exit_code": result.exit_code,
             "artifacts": [],
         }
+        if delivery and delivery.pull_request:
+            # CI is read by the watcher once checks have registered; empty means "not read yet".
+            body["pull_request"] = delivery.pull_request
+            body["ci_checks"] = delivery.ci_checks
         if self._state.job_lost:
             return "lost"
         outcome = self._reporter.report("complete", job_id, body)
         log.info("task %s submitted (%s)", task["id"], outcome)
         return "success"
+
+    @staticmethod
+    def _pr_body(task: dict, result_text: str) -> str:
+        return (
+            f"{_summary(result_text)[:3000]}\n\n---\n"
+            f"ClaudeBridge task `{task['id']}`. Opened by the ClaudeBridge runner; "
+            "approval happens in ClaudeBridge, which also gates on these CI checks."
+        )
 
     def _metadata(self, r: ExecResult, ws: Workspace) -> dict:
         meta = {

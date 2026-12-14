@@ -3,9 +3,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Response, status
 
-from app.api.deps import AnyPrincipal, DbSession, resolve_workspace_id
+from app.api.deps import AnyPrincipal, CurrentAgent, DbSession, resolve_workspace_id
 from app.models.enums import TaskStatus
 from app.schemas.tasks import (
+    CiReportRequest,
     TaskAssignRequest,
     TaskCreateRequest,
     TaskDetail,
@@ -17,6 +18,7 @@ from app.schemas.tasks import (
     TaskSubmitRequest,
 )
 from app.services import task_service
+from app.services.actor import Actor
 from app.services.presenters import task_detail, task_out
 from app.utils.errors import AppError
 
@@ -108,7 +110,9 @@ def review(
     if body.action == "request_review":
         task = task_service.request_review(db, principal, task_id)
     elif body.action == "approve":
-        task = task_service.approve_task(db, principal, task_id, body.reason)
+        task = task_service.approve_task(
+            db, principal, task_id, body.reason, override=body.override
+        )
     else:
         if not body.reason:
             raise AppError("A reason is required to reject a task", code="reason_required")
@@ -119,3 +123,24 @@ def review(
 @router.post("/{task_id}/retry", response_model=TaskOut)
 def retry(task_id: uuid.UUID, principal: AnyPrincipal, db: DbSession) -> TaskOut:
     return task_out(db, task_service.retry_task(db, principal, task_id))
+
+
+@router.post("/{task_id}/ci/refresh", response_model=TaskResultOut)
+def refresh_ci(task_id: uuid.UUID, principal: AnyPrincipal, db: DbSession) -> TaskResultOut:
+    """Asks the runner to re-read the pull request's checks from GitHub."""
+    return TaskResultOut.model_validate(task_service.request_ci_refresh(db, principal, task_id))
+
+
+@router.post("/{task_id}/ci", response_model=TaskResultOut)
+def report_ci(
+    task_id: uuid.UUID, body: CiReportRequest, agent: CurrentAgent, db: DbSession
+) -> TaskResultOut:
+    """Runner only: stores the pull request and CI checks it read from GitHub."""
+    result = task_service.record_ci_report(
+        db,
+        Actor(agent=agent),
+        task_id,
+        body.pull_request.model_dump(),
+        [c.model_dump() for c in body.ci_checks],
+    )
+    return TaskResultOut.model_validate(result)
