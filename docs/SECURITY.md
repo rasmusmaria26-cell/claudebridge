@@ -87,6 +87,34 @@ ClaudeBridge stays the approval authority; GitHub supplies evidence and is a gat
   A compromised agent token could post false check results. The reviewer sees the PR link and can verify on GitHub, and the final
   approval is still a human (or authorised reviewer agent) decision; for high-value repositories also require branch protection on GitHub.
 
+## ORCA panel plugin (trusted worker)
+
+`orca-plugin/` and `frontend/src/panel/` add a ClaudeBridge panel to the ORCA desktop app (see `docs/ORCA_PANEL.md`).
+
+* **The worker runs with the user's full privileges.** A `trusted-worker` plugin is a Node process on the user's machine that ORCA
+  starts only after the user approves the plugin and its capability list. Approving a modified copy grants that copy the same
+  access, so load only the build you reviewed (`orca plugin inspect orca-plugin/dist` prints the access list and a content hash).
+* **Kept small and reviewable.** The shipped `worker.mjs` has no runtime dependencies (esbuild, TypeScript and Vitest are
+  build-time only), and the worker uses no `child_process`, `eval` or dynamic `import()`. It talks to exactly one origin:
+  `https://` for a hosted server, `http://` only for `localhost` / `127.0.0.1`; addresses with credentials, query or fragment
+  are refused, and redirects to another origin are not followed.
+* **Typed handlers only.** The panel can call only the fixed `cb.*` handlers; there is no generic proxy. Every input is validated
+  (ids are UUIDs, actions are an enum, free text is length-capped) and unknown fields are rejected.
+* **Tokens.** The refresh token lives in the OS keyring (`secrets:own`; if the keyring is unavailable it is kept in memory only and
+  the panel says so). The access token lives only in worker memory. The panel never receives either, and the panel frame has no
+  network access, so a compromised panel page cannot send data out directly. The password is read once from the form, sent to
+  the worker, and cleared.
+* **Read-only managers.** The worker enforces the role: for a `viewer` (and for a member who switched on manager preview) every
+  write handler (`cb.review`, `cb.createTask`, `cb.retryTask`, `cb.decideApproval`) is refused, and a viewer cannot turn preview
+  off. The server's `VIEWER` rules remain the real access control.
+* **Capabilities requested:** `secrets:own`, `storage:own`, `settings:own`, `notifications:show` (review alerts) and
+  `workspace:read` (only the repo name and branch of the current ORCA workspace are read, and they are not sent to the server).
+* **Untrusted text.** Task titles, summaries, agent names and PR links come from agents and are rendered as text; links are shown
+  only for `http(s)` URLs.
+* **Residual risks.** The ORCA plugin API is Alpha and may change. A user who approves a modified plugin grants it local access.
+  A `viewer` can read whatever the REST API exposes to viewers, including shared project memory. A leaked ClaudeBridge account
+  password or refresh token is as harmful through the panel as through the dashboard.
+
 ## Secrets
 * Passwords, tokens and keys are never persisted in plaintext and never appear in audit metadata (a scrubber drops secret-named keys).
 * **Project memory and approval requests refuse credential-like content** (private keys, `cbat_`/`cbrt_` tokens, JWTs, `sk-…`, AWS/GitHub/Slack

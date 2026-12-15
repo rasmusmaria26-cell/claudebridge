@@ -157,9 +157,9 @@ export default function PanelApp() {
       <div className="min-w-0 space-y-2.5">
         <SubHeader title="Messages to bots" onBack={() => setRoute(null)} />
         <Section title="Inbox" aside={messages.data ? messageList.length : undefined}>
-          {messages.error && messages.error.code !== "unknown_method" ? (
+          {messages.error ? (
             <ErrorBox error={messages.error} onRetry={messages.reload} />
-          ) : messages.data || messages.error?.code === "unknown_method" ? (
+          ) : messages.data ? (
             <BotMessages
               messages={messageList}
               agents={agentList}
@@ -173,7 +173,7 @@ export default function PanelApp() {
       </div>
     );
   } else if (route?.kind === "approvals") {
-    body = approvals.error && approvals.error.code !== "unknown_method" ? (
+    body = approvals.error ? (
       <div className="space-y-2.5">
         <SubHeader title="Risky approvals" onBack={() => setRoute(null)} />
         <ErrorBox error={approvals.error} onRetry={approvals.reload} />

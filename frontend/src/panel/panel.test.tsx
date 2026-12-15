@@ -437,6 +437,8 @@ describe("ClaudeBridge panel", () => {
     await userEvent.click(await screen.findByText(/1 risky action waiting for approval/i));
     expect(await screen.findByText("deploy_prod")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Approve action: deploy_prod/i }));
+    expect(calls("cb.decideApproval")).toHaveLength(0); // one tap only asks for confirmation
+    await userEvent.click(screen.getByRole("button", { name: /Confirm approve: deploy_prod/i }));
     expect(calls("cb.decideApproval")[0][1]).toEqual({ approvalId: "ap-1", decision: "approve" });
 
     await userEvent.click(screen.getByRole("button", { name: /back from risky approvals/i }));

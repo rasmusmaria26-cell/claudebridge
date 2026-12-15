@@ -32,8 +32,19 @@ export const isBlocking = (s: CiStatus | null | undefined): s is CiStatus => !!s
 export const blockReason = (s: CiStatus): string => WHY[s];
 export const ciLabel = (s: CiStatus): string => LABEL[s];
 
-/** Only plain https links are ever rendered as links. */
-export const safeUrl = (url: string | null | undefined): string | undefined => (url && url.startsWith("https://") ? url : undefined);
+/** PR links come from agents, so only https links to a known code host are ever rendered as links. */
+const LINK_HOSTS = new Set(["github.com", "gitlab.com", "bitbucket.org"]);
+export const safeUrl = (url: string | null | undefined): string | undefined => {
+  if (!url) return undefined;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:" || u.username || u.password) return undefined;
+    const host = u.hostname.toLowerCase();
+    return LINK_HOSTS.has(host) || [...LINK_HOSTS].some((h) => host.endsWith(`.${h}`)) ? u.href : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 export function CiPill({ status }: { status: CiStatus }) {
   return <Pill tone={TONE[status]}>{LABEL[status]}</Pill>;

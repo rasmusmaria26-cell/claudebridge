@@ -31,6 +31,7 @@ export default function NewTaskView({
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     const t = title.trim();
     if (!effectiveProjectId) return setError(new Error("Select a project first"));
     if (!t) return setError(new Error("Enter a task title"));

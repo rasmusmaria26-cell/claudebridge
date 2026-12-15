@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState, useRef } from "react";
 import { CiChecksList, PrBadge, blockReason, isBlocking } from "../components/ci";
 import { Json, StatusPill, Tag } from "../components/ui";
 import type { Agent, Project, TaskDetail } from "../types/api";
@@ -32,15 +32,22 @@ export default function TaskDetailView({
   const [reasonError, setReasonError] = useState<string | null>(null);
   const reasonId = useId();
 
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     setError(null);
     try {
       const d = await panelClient.request<TaskDetail>("cb.task", { taskId });
-      setDetail(d);
+      if (mine !== seq.current) return; // a newer load (or another task) owns the screen now
+      setDetail({ ...d, results: Array.isArray(d?.results) ? d.results : [], acceptance_criteria: Array.isArray(d?.acceptance_criteria) ? d.acceptance_criteria : [] });
     } catch (e) {
+      if (mine !== seq.current) return;
+      setDetail(null); // never keep showing actions next to an error for data we could not reload
       setError(toPanelError(e));
     }
   }, [taskId]);
+
+  useEffect(() => () => void seq.current++, []);
 
   useEffect(() => {
     void load();

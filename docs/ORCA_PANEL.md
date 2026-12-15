@@ -1,0 +1,113 @@
+# ClaudeBridge panel for ORCA
+
+A native ORCA plugin that puts ClaudeBridge in ORCA's right sidebar: review and approve tasks, watch live agents, and give a
+manager a read-only team view. Design: `docs/superpowers/specs/2026-12-14-orca-panel-plugin-design.md`.
+
+The plugin has two parts:
+
+* a **panel** (the UI you see; it has no network access), and
+* a **trusted worker** (a small Node process that signs in, holds the tokens, talks to the ClaudeBridge server and pushes live
+  updates to the panel). The worker runs with your user's privileges once you approve it, so read the
+  [security notes](SECURITY.md#orca-panel-plugin-trusted-worker) before you approve it.
+
+Requires ORCA 1.4.291 or newer (plugin API 1, which is Alpha) and Node 20+ to build.
+
+## Build it (and rebuild after every `git pull`)
+
+Build outputs are git-ignored, so a fresh clone or a `git pull` that touched the plugin needs these steps:
+
+```bash
+cd orca-plugin && npm install && npm run build        # bundles worker.mjs
+cd ../frontend && npm install && npm run build:panel   # builds the panel into orca-plugin/panel/
+cd ../orca-plugin && npm run package                   # stages orca-plugin/dist/ (manifest + worker + panel only)
+```
+
+Load **`orca-plugin/dist/`**, not `orca-plugin/`. The source folder contains `node_modules` (about 60 MB), which is over ORCA's
+50 MB plugin limit for `orca plugin inspect` and installs, and you would be approving files that never ship. `dist/` is about
+400 KB and is exactly what ORCA hashes and what you approve.
+
+Check it before loading:
+
+```bash
+orca plugin validate orca-plugin/dist
+orca plugin check orca-plugin/dist
+orca plugin inspect orca-plugin/dist      # lists the access it asks for, and the content hash
+```
+
+Tests: `cd orca-plugin && npm test` (worker) and `cd frontend && npx vitest run src/panel` (panel).
+
+## Install in ORCA
+
+1. ORCA → Settings → Plugins → **Turn on plugins**.
+2. Add `orca-plugin/dist/` under **Development folders** (or run `orca plugin dev load orca-plugin/dist`).
+3. Review the access list and approve. The plugin asks for:
+
+   | Capability | Why |
+   |---|---|
+   | `secrets:own` | keeps the refresh token in the OS keyring |
+   | `storage:own` | remembers the chosen workspace and manager-preview switch |
+   | `settings:own` | the server address(es) |
+   | `notifications:show` | a desktop alert when a task needs review (setting "Notify when a task needs review") |
+   | `workspace:read` | reads only the current repo name and branch, to show which tasks match where you are working |
+
+4. Open the **ClaudeBridge** panel in the right sidebar.
+
+After you rebuild, reload with `orca plugin dev reload` (or `orca plugin dev watch orca-plugin/dist` while developing; re-run
+`npm run package` first). If the content changed, ORCA asks you to approve again.
+
+## Sign in
+
+The sign-in form has a **Local | Hosted** switch:
+
+* **Local** signs in to `http://127.0.0.1:8010` (the dev backend from the README). No address to type.
+* **Hosted** takes your server's `https://` address once and remembers it (also editable under the plugin settings,
+  "Hosted ClaudeBridge server URL"). The form opens on whichever server you used last.
+
+Only `https://` is accepted for a hosted server; `http://` works for `localhost` and `127.0.0.1` only. A server address with
+credentials, a query string or a fragment is refused. Use the email and password you use for the dashboard.
+
+If you belong to several workspaces, pick one; the choice is remembered.
+
+### Managers (read-only)
+
+Invite the manager to your workspace with the **viewer** role. When they sign in they get the team view and the worker refuses
+every write, whatever the panel shows. Members and admins can switch on **manager preview** to see exactly what a viewer sees;
+a viewer cannot switch it off.
+
+## Hosted server notes
+
+A free-tier host can sleep, so the first request after a pause may take up to a minute. The panel shows "reconnecting" and
+recovers by itself. See `docs/DEPLOYMENT.md` for the Render + Supabase setup.
+
+## Troubleshooting
+
+| Symptom | What to try |
+|---|---|
+| Panel is blank or says the plugin is not running | `orca plugin list`, then `orca plugin logs local.claudebridge` |
+| "reconnecting" stays on | The server is unreachable or asleep: open `<server>/api/v1/health` in a browser. The panel retries with backoff. |
+| Signed out unexpectedly | The refresh token expired (14 days) or was revoked; sign in again. |
+| "memory-only" warning | The OS keyring is unavailable. You stay signed in until ORCA restarts, then must sign in again. |
+| `plugin exceeds the 52428800-byte limit` | You pointed ORCA at `orca-plugin/`; load `orca-plugin/dist/` instead. |
+| Old behaviour after a change | Re-run the three build steps, then `orca plugin dev reload`. |
+| Two ClaudeBridge panels | An old throwaway `claudebridge-smoke` dev folder is still loaded; unload it (below). |
+
+### Unloading an old development plugin
+
+```bash
+orca plugin list                                    # find the plugin key
+orca plugin dev unload <folder-or-plugin-key>       # removes the development folder from ORCA
+```
+
+or Settings → Plugins → Development folders → remove the entry. Unloading does not delete the folder on disk.
+
+## Manual test (against the local backend)
+
+Record the date and result here after running it.
+
+1. Sign in as a **member**: queue shows submitted tasks; approve one; it moves to completed in the dashboard.
+2. Sign in as a **viewer**: team view only, no action buttons; calling a write handler is refused
+   (`orca plugin dev request local.claudebridge cb.review ...` returns a permission error).
+3. Stop the backend: the panel shows "reconnecting". Start it again: the panel recovers and refetches.
+4. Switch Local ↔ Hosted, sign out and back in: the address is remembered.
+
+Results: _not yet recorded._

@@ -21,12 +21,15 @@ export default function ApprovalsView({
   onChanged: () => void;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Approving or rejecting a risky action takes a second tap, so a mis-tap in a narrow panel cannot decide it.
+  const [confirm, setConfirm] = useState<{ id: string; decision: "approve" | "reject" } | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const names = new Map(agents.map((a) => [a.id, a.name]));
   const writable = canReview(role, previewManager);
 
   const decide = async (id: string, decision: "approve" | "reject") => {
     if (busyId) return;
+    setConfirm(null);
     setBusyId(id);
     setErrors((prev) => {
       const { [id]: _drop, ...rest } = prev;
@@ -67,22 +70,40 @@ export default function ApprovalsView({
                 {errors[a.id] && <p role="alert" className="text-[11px] text-bad">{errors[a.id]}</p>}
                 {writable && (
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    <SmallButton
-                      variant="primary"
-                      disabled={!!busyId}
-                      aria-label={`Approve action: ${a.action_type}`}
-                      onClick={() => void decide(a.id, "approve")}
-                    >
-                      {busy ? "Working…" : "Approve"}
-                    </SmallButton>
-                    <SmallButton
-                      variant="danger"
-                      disabled={!!busyId}
-                      aria-label={`Reject action: ${a.action_type}`}
-                      onClick={() => void decide(a.id, "reject")}
-                    >
-                      Reject
-                    </SmallButton>
+                    {confirm?.id === a.id ? (
+                      <>
+                        <SmallButton
+                          variant={confirm.decision === "reject" ? "danger" : "primary"}
+                          disabled={!!busyId}
+                          aria-label={`Confirm ${confirm.decision}: ${a.action_type}`}
+                          onClick={() => void decide(a.id, confirm.decision)}
+                        >
+                          {busy ? "Working…" : `Confirm ${confirm.decision}`}
+                        </SmallButton>
+                        <SmallButton disabled={!!busyId} onClick={() => setConfirm(null)}>
+                          Cancel
+                        </SmallButton>
+                      </>
+                    ) : (
+                      <>
+                        <SmallButton
+                          variant="primary"
+                          disabled={!!busyId}
+                          aria-label={`Approve action: ${a.action_type}`}
+                          onClick={() => setConfirm({ id: a.id, decision: "approve" })}
+                        >
+                          Approve
+                        </SmallButton>
+                        <SmallButton
+                          variant="danger"
+                          disabled={!!busyId}
+                          aria-label={`Reject action: ${a.action_type}`}
+                          onClick={() => setConfirm({ id: a.id, decision: "reject" })}
+                        >
+                          Reject
+                        </SmallButton>
+                      </>
+                    )}
                   </div>
                 )}
               </li>

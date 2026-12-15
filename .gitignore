@@ -29,3 +29,4 @@ agent-runner/runner.toml
 orca-plugin/node_modules/
 orca-plugin/worker.mjs
 orca-plugin/panel/
+orca-plugin/dist/
