@@ -18,6 +18,7 @@ import {
   type Snippet,
 } from "./chatTypes";
 import { toPanelError } from "./client";
+import EmojiPicker from "./emoji";
 import { SmallButton } from "./parts";
 
 export interface ReplyTarget {
@@ -89,6 +90,7 @@ export default function Composer({
   onSchedule?: (text: string, snippet: Snippet | undefined, inReplyToId: string | undefined, sendAtIso: string) => Promise<void>;
 }) {
   const [text, setText] = useState(prefill ?? "");
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [snip, setSnip] = useState<SnipDraft>(EMPTY_SNIP);
   const [schedOpen, setSchedOpen] = useState(false);
@@ -145,6 +147,25 @@ export default function Composer({
   }, [directory, meId, query]);
 
   const pickerOpen = writable && !closed && options.length > 0;
+
+  /** Puts an emoji at the cursor (replacing any selection) and keeps typing where it was. */
+  function insertEmoji(emoji: string) {
+    const el = ref.current;
+    const start = el?.selectionStart ?? caret ?? text.length;
+    const end = el?.selectionEnd ?? start;
+    const next = text.slice(0, start) + emoji + text.slice(end);
+    if (next.length > MAX_MESSAGE) return;
+    const pos = start + emoji.length;
+    setText(next);
+    setCaret(pos);
+    notifyTyping();
+    requestAnimationFrame(() => {
+      const t = ref.current;
+      if (!t) return;
+      t.focus();
+      t.setSelectionRange(pos, pos);
+    });
+  }
 
   function insert(o: Option) {
     if (!match) return;
@@ -399,6 +420,7 @@ export default function Composer({
           </SmallButton>
         </div>
       )}
+      {emojiOpen && <EmojiPicker onPick={insertEmoji} />}
       <div className="min-w-0">
         <textarea
           ref={ref}
@@ -455,16 +477,35 @@ export default function Composer({
       </div>
       <div className="flex min-w-0 items-center gap-1">
         <SmallButton
+          aria-label="Emoji"
+          aria-pressed={emojiOpen}
+          title="Emoji"
+          onClick={() => {
+            setEmojiOpen((v) => !v);
+            setAttachOpen(false);
+            setSchedOpen(false);
+          }}
+          className="h-7 w-8 shrink-0 px-0 text-[14px]"
+        >
+          🙂
+        </SmallButton>
+        <SmallButton
           aria-label="Attach code"
           aria-pressed={attachOpen}
           title="Attach code"
-          onClick={() => setAttachOpen((v) => !v)}
+          onClick={() => {
+            setAttachOpen((v) => !v);
+            setEmojiOpen(false);
+          }}
           className="h-7 w-8 shrink-0 px-0 font-mono"
         >
           {"{}"}
         </SmallButton>
         {onSchedule && (
-          <SmallButton aria-label="Schedule send" aria-pressed={schedOpen} title="Schedule send" onClick={() => setSchedOpen((v) => !v)} className="h-7 shrink-0 px-2">
+          <SmallButton aria-label="Schedule send" aria-pressed={schedOpen} title="Schedule send" onClick={() => {
+              setSchedOpen((v) => !v);
+              setEmojiOpen(false);
+            }} className="h-7 shrink-0 px-2">
             Later
           </SmallButton>
         )}

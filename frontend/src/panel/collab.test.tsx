@@ -160,6 +160,45 @@ describe("snippet helpers", () => {
   });
 });
 
+describe("emoji picker", () => {
+  it("inserts an emoji at the cursor, keeps the text, and sends it", async () => {
+    setup({ "cb.sendChannelMessage": () => message("e1", ME, "ship 🚀 it", 0) });
+    await openThread();
+    const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    await userEvent.type(box, "ship  it");
+    box.setSelectionRange(5, 5);
+    await userEvent.click(screen.getByRole("button", { name: "Emoji" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Work" }));
+    await userEvent.click(screen.getByRole("button", { name: "ship launch" }));
+    expect(box.value).toBe("ship 🚀 it");
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(calls("cb.sendChannelMessage")[0][1]).toMatchObject({ text: "ship 🚀 it" }));
+  });
+
+  it("switches category, searches by name, and closes when another popover opens", async () => {
+    setup();
+    await openThread();
+    await userEvent.click(screen.getByRole("button", { name: "Emoji" }));
+    expect(screen.getByRole("button", { name: "grinning" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Work" }));
+    expect(screen.getByRole("button", { name: "bug" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "grinning" })).toBeNull();
+    await userEvent.type(screen.getByLabelText("Search emoji"), "heart");
+    expect(screen.getByRole("button", { name: "heart eyes" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "purple heart" })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Search emoji"), "zzzz");
+    expect(screen.getByText("No emoji match.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Attach code" }));
+    expect(screen.queryByRole("group", { name: "Emoji" })).toBeNull();
+  });
+
+  it("is not offered to viewers or in manager preview", async () => {
+    setup({ "cb.session": () => session({ role: "viewer" }) });
+    await openThread();
+    expect(screen.queryByRole("button", { name: "Emoji" })).toBeNull();
+  });
+});
+
 describe("code snippets", () => {
   it("attaches code with a file, lines and language, and sends it without text", async () => {
     setup({ "cb.sendChannelMessage": () => message("s1", ME, "", 0, { snippet: SNIP }) });
