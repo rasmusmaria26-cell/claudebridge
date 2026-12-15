@@ -6,6 +6,7 @@ export type AllowedGet =
   | `/tasks/${string}`
   | `/projects?${string}`
   | `/agents?${string}`
+  | `/hosts?${string}`
   | `/overview?${string}`
   | `/memory/search?${string}`
   | `/messages?${string}`
@@ -15,11 +16,14 @@ export type AllowedGet =
   | `/channels/${string}/messages?${string}`
   | `/channels/${string}/scheduled?${string}`
   | `/reminders?${string}`;
-export type AllowedDelete = `/scheduled-messages/${string}`;
+export type AllowedDelete = `/hosts/${string}` | `/scheduled-messages/${string}`;
 export type AllowedPost =
   | "/auth/login"
   | "/auth/refresh"
   | "/auth/logout"
+  | "/hosts/register"
+  | "/projects"
+  | `/projects/${string}/provision-agents`
   | "/tasks"
   | `/tasks/${string}/review`
   | `/tasks/${string}/retry`
@@ -175,6 +179,10 @@ export class Upstream {
 
   delete<T>(path: AllowedDelete): Promise<T> {
     return this.authed<T>("DELETE", path);
+  }
+
+  del<T>(path: AllowedDelete): Promise<T> {
+    return this.delete<T>(path);
   }
 
   // ---- internals ----

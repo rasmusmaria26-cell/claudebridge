@@ -117,7 +117,7 @@ class CliExecutor:
         self._clock = clock
 
     def _command(self) -> tuple[str, ...]:
-        return self._c.executor_command or DEFAULT_COMMANDS[self._kind]
+        return self._c.command_for(self._kind) or DEFAULT_COMMANDS[self._kind]
 
     def run(self, req: ExecRequest, cancel: threading.Event) -> ExecResult:
         started = self._clock()
@@ -136,7 +136,7 @@ class CliExecutor:
     def _run(self, req: ExecRequest, cancel: threading.Event, started: float, scratch: Path):
         last_message = scratch / "last_message.txt"
         argv, via_stdin = build_argv(
-            self._kind, self._command(), req, last_message, self._c.executor_allow
+            self._kind, self._command(), req, last_message, self._c.allow_for(self._kind)
         )
         creation = {}
         if sys.platform == "win32":
@@ -238,13 +238,14 @@ def _read_text(path: Path) -> str:
         return ""
 
 
-def make_executor(config: RunnerConfig, on_progress):
-    """Picks the executor for this runner's configured tool."""
+def make_executor(config: RunnerConfig, on_progress, kind: str | None = None):
+    """Picks the executor for this runner's configured (or lane-specific) tool."""
     from .claude_executor import ClaudeExecutor
 
-    if config.executor == "claude":
+    chosen = kind or config.executor
+    if chosen == "claude":
         return ClaudeExecutor(config, on_progress=on_progress)
-    return CliExecutor(config, config.executor, on_progress=on_progress)
+    return CliExecutor(config, chosen, on_progress=on_progress)
 
 
 __all__ = ["CliExecutor", "SUPPORTED_KINDS", "make_executor"]

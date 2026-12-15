@@ -7,10 +7,10 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.core import event_dispatcher
-from app.models import Agent, AgentCredential, ProjectAgent, Task, User
+from app.models import Agent, AgentCredential, AuditLog, Host, ProjectAgent, Task, User
 from app.models.enums import ActorType, AgentStatus, TaskStatus, WorkspaceRole
 from app.services import access, audit_service
-from app.utils.errors import ConflictError, NotFoundError, PermissionDenied
+from app.utils.errors import AppError, ConflictError, NotFoundError, PermissionDenied
 from app.utils.security import generate_opaque_token, hash_token
 
 AGENT_TOKEN_PREFIX = "cbat"
@@ -81,10 +81,18 @@ def create_agent(
     description: str | None,
     capabilities: dict,
     commander_id: uuid.UUID | None = None,
+    executor: str | None = None,
+    host_id: uuid.UUID | None = None,
 ) -> tuple[Agent, str]:
     """Registers an agent for a user and returns the one-time plaintext credential."""
     access.require_workspace_role(db, user, workspace_id, WorkspaceRole.MEMBER)
     _check_commander(db, workspace_id, None, commander_id)
+    if host_id is not None:
+        host = db.get(Host, host_id)
+        if host is None or host.workspace_id != workspace_id or host.revoked_at is not None:
+            raise NotFoundError("Host not found")
+        if host.owner_id != user.id:
+            raise PermissionDenied("You may only bind agents to your own host")
     agent = Agent(
         workspace_id=workspace_id,
         owner_id=user.id,
@@ -93,6 +101,8 @@ def create_agent(
         description=description,
         capabilities=capabilities,
         commander_id=commander_id,
+        executor=executor,
+        host_id=host_id,
     )
     db.add(agent)
     try:
@@ -109,7 +119,11 @@ def create_agent(
         workspace_id=workspace_id,
         resource_type="agent",
         resource_id=agent.id,
-        meta={"name": name},
+        meta={
+            "name": name,
+            **({"executor": executor} if executor else {}),
+            **({"host_id": str(host_id)} if host_id else {}),
+        },
     )
     db.commit()
     return agent, token
@@ -124,11 +138,15 @@ def register_subagent(
     description: str | None,
     capabilities: dict,
     project_id: uuid.UUID | None,
-) -> tuple[Agent, str]:
-    """A unit's commander registers a new agent under itself and gets its one-time credential.
+    executor: str | None = None,
+) -> tuple[Agent, str | None, str, str]:
+    """A unit's commander registers a new agent under itself.
 
-    The new agent belongs to the commander's owner and workspace, is commanded by the caller, and can
-    join only a project the caller already belongs to. Sub-agents cannot register further agents.
+    Returns ``(agent, token_or_none, hosting_status, reason)``.
+    When ``executor`` is specified, selects an owner-matched Host Runner and returns no plaintext
+    token (the host mints its own in-memory lane token). If no matching host is active, the agent
+    is created as ``unhosted`` without returning a token unless fallback is explicitly enabled.
+    Legacy calls without ``executor`` keep returning a one-time token for manual setup.
     """
     settings = get_settings()
     if not settings.agent_self_registration_enabled:
@@ -142,8 +160,45 @@ def register_subagent(
         raise ConflictError(
             f"A commander may have at most {settings.max_subagents_per_commander} sub-agents"
         )
+    hour_ago = _now() - timedelta(hours=1)
+    recent_regs = db.scalar(
+        select(func.count())
+        .select_from(AuditLog)
+        .where(
+            AuditLog.action == "agent.registered",
+            AuditLog.actor_type == ActorType.AGENT,
+            AuditLog.actor_id == commander.id,
+            AuditLog.created_at >= hour_ago,
+        )
+    )
+    if recent_regs >= settings.max_subagent_registrations_per_hour:
+        raise AppError(
+            "Sub-agent registration hourly rate limit exceeded for this commander",
+            status_code=429,
+            code="rate_limit_exceeded",
+        )
     if project_id is not None:
         access.require_agent_project_access(db, commander, project_id)
+
+    host_id: uuid.UUID | None = None
+    hosting = "manual"
+    reason = ""
+    if executor is not None:
+        from app.services import host_service
+
+        host, reason = host_service.select_host_for_agent(
+            db,
+            workspace_id=commander.workspace_id,
+            owner_id=commander.owner_id,
+            executor=executor,
+            project_id=project_id,
+        )
+        if host is not None:
+            host_id = host.id
+            hosting = "hosted"
+        else:
+            hosting = "unhosted"
+
     agent = Agent(
         workspace_id=commander.workspace_id,
         owner_id=commander.owner_id,
@@ -152,6 +207,8 @@ def register_subagent(
         description=description,
         capabilities=capabilities,
         commander_id=commander.id,
+        host_id=host_id,
+        executor=executor,
     )
     db.add(agent)
     try:
@@ -159,7 +216,11 @@ def register_subagent(
     except IntegrityError:
         db.rollback()
         raise ConflictError("An agent with this name already exists in the workspace") from None
-    token = _issue_credential(db, agent)
+
+    token: str | None = None
+    if executor is None or (hosting == "unhosted" and settings.subagent_token_fallback_enabled):
+        token = _issue_credential(db, agent)
+
     if project_id is not None:
         db.add(ProjectAgent(project_id=project_id, agent_id=agent.id, permissions={}))
     audit_service.record(
@@ -174,13 +235,16 @@ def register_subagent(
             "name": name,
             "registered_by_commander": str(commander.id),
             "project_id": str(project_id) if project_id else None,
+            "executor": executor,
+            "hosting": hosting,
+            **({"host_id": str(host_id)} if host_id else {}),
         },
     )
     event_dispatcher.notify(
         db, agent.workspace_id, "agent.registered", "agent", agent.id, {"name": name}
     )
     db.commit()
-    return agent, token
+    return agent, token, hosting, reason
 
 
 def set_commander(

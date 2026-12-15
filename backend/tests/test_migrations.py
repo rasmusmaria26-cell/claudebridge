@@ -41,7 +41,7 @@ def test_team_chat_migration_backfills_general_and_keeps_agent_mail():
     cfg = alembic_config(url)
     engine = create_engine(url)
     try:
-        command.upgrade(cfg, "0006")
+        command.upgrade(cfg, "0008")
         with engine.begin() as conn:
             conn.execute(
                 text(
@@ -71,7 +71,7 @@ def test_team_chat_migration_backfills_general_and_keeps_agent_mail():
                 )
             )
 
-        command.upgrade(cfg, "0007")
+        command.upgrade(cfg, "0009")
         with engine.begin() as conn:
             channels = conn.execute(text("SELECT name, kind FROM channels")).all()
             assert channels == [("general", "channel")]
@@ -97,7 +97,7 @@ def test_team_chat_migration_backfills_general_and_keeps_agent_mail():
                 )
             )
 
-        command.downgrade(cfg, "0006")  # drops teammate-sent and channel messages, keeps agent mail
+        command.downgrade(cfg, "0008")  # drops teammate-sent and channel messages, keeps agent mail
         with engine.begin() as conn:
             assert conn.execute(text("SELECT count(*) FROM messages")).scalar() == 1
     finally:

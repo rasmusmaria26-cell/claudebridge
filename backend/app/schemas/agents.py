@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.models.enums import AgentStatus
+from app.schemas.hosts import ExecutorKind
 
 
 class AgentRegisterRequest(BaseModel):
@@ -16,6 +17,8 @@ class AgentRegisterRequest(BaseModel):
     commander_id: uuid.UUID | None = Field(
         default=None, description="The agent that directs this one; omit for the lead of a unit."
     )
+    executor: ExecutorKind | None = None
+    host_id: uuid.UUID | None = None
 
 
 class CommanderUpdateRequest(BaseModel):
@@ -38,6 +41,8 @@ class AgentOut(BaseModel):
     description: str | None
     capabilities: dict[str, Any]
     commander_id: uuid.UUID | None = None
+    host_id: uuid.UUID | None = None
+    executor: str | None = None
     status: AgentStatus  # effective: 'offline' once heartbeats stop
     last_seen_at: datetime | None
     runner_version: str | None

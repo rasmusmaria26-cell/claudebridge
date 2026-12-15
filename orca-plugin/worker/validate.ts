@@ -329,3 +329,80 @@ export function parseOpenFileInput(input: unknown): { path: string; line?: numbe
   const path = parseRelativePath(o.path);
   return o.line === undefined || o.line === null ? { path } : { path, line: lineNumber("line", o.line) };
 }
+
+const EXECUTORS = new Set(["claude", "codex", "agy"]);
+
+export interface CreateProjectInput {
+  name: string;
+  description?: string;
+  repository_url?: string;
+  orchestrator_agent_id?: string;
+}
+
+export function parseCreateProjectInput(input: unknown): CreateProjectInput {
+  const o = requireObject(input, ["name", "description", "repositoryUrl", "orchestratorAgentId"]);
+  const name = requireString("name", o.name, 160, 1).trim();
+  if (!name) throw invalid("name cannot be blank");
+  const description =
+    o.description === undefined || o.description === null || o.description === ""
+      ? undefined
+      : requireString("description", o.description, 5000, 0).trim() || undefined;
+  const repository_url =
+    o.repositoryUrl === undefined || o.repositoryUrl === null || o.repositoryUrl === ""
+      ? undefined
+      : requireString("repositoryUrl", o.repositoryUrl, 500, 1).trim();
+  const orchestrator_agent_id =
+    o.orchestratorAgentId === undefined || o.orchestratorAgentId === null || o.orchestratorAgentId === ""
+      ? undefined
+      : requireUuid("orchestratorAgentId", o.orchestratorAgentId);
+  return {
+    name,
+    ...(description ? { description } : {}),
+    ...(repository_url ? { repository_url } : {}),
+    ...(orchestrator_agent_id ? { orchestrator_agent_id } : {}),
+  };
+}
+
+export interface SubagentSpecInput {
+  executor: "claude" | "codex" | "agy";
+  count: number;
+  role: string;
+  name_prefix?: string;
+}
+
+export interface ProvisionAgentsInput {
+  projectId: string;
+  orchestrator_agent_id: string;
+  specs: SubagentSpecInput[];
+}
+
+export function parseProvisionAgentsInput(input: unknown): ProvisionAgentsInput {
+  const o = requireObject(input, ["projectId", "orchestratorAgentId", "specs"]);
+  const projectId = requireUuid("projectId", o.projectId);
+  const orchestrator_agent_id = requireUuid("orchestratorAgentId", o.orchestratorAgentId);
+  if (!Array.isArray(o.specs) || o.specs.length > 10) {
+    throw invalid("specs must be a list of at most 10 items");
+  }
+  const specs: SubagentSpecInput[] = o.specs.map((item, idx) => {
+    const s = requireObject(item, ["executor", "count", "role", "name_prefix"]);
+    const executor = requireString(`specs[${idx}].executor`, s.executor, 16, 1);
+    if (!EXECUTORS.has(executor)) throw invalid(`specs[${idx}].executor must be claude, codex, or agy`);
+    const count = s.count === undefined ? 1 : Number(s.count);
+    if (!Number.isInteger(count) || count < 1 || count > 10) {
+      throw invalid(`specs[${idx}].count must be an integer between 1 and 10`);
+    }
+    const role = s.role === undefined || s.role === null || s.role === "" ? "developer" : requireString(`specs[${idx}].role`, s.role, 120, 1).trim();
+    if (!role) throw invalid(`specs[${idx}].role cannot be blank`);
+    const prefix =
+      s.name_prefix === undefined || s.name_prefix === null || s.name_prefix === ""
+        ? undefined
+        : requireString(`specs[${idx}].name_prefix`, s.name_prefix, 80, 1).trim();
+    return {
+      executor: executor as SubagentSpecInput["executor"],
+      count,
+      role,
+      ...(prefix ? { name_prefix: prefix } : {}),
+    };
+  });
+  return { projectId, orchestrator_agent_id, specs };
+}

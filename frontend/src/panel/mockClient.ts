@@ -1,6 +1,6 @@
 import { isBlocking } from "../components/ci";
-import { mockAgents, mockApprovals, mockMessages, mockProjects, mockTaskDetail, mockTasks } from "../mock/data";
-import type { Overview, Task } from "../types/api";
+import { mockAgents, mockApprovals, mockHosts, mockMessages, mockProjects, mockTaskDetail, mockTasks } from "../mock/data";
+import type { Overview, Project, Task } from "../types/api";
 import { toolKeyOf } from "../lib/tools";
 import { handleOfName, newIdempotencyKey, type Channel, type ChannelMessage, type Directory, type Mention, type MessagesPage, type Participant, type Reminder, type Scheduled, type Snippet } from "./chatTypes";
 import { PanelError, type Session } from "./client";
@@ -183,6 +183,53 @@ export const mockClient = {
       }
       case "cb.projects":
         return mockProjects;
+      case "cb.hosts":
+        return mockHosts;
+      case "cb.registerHost": {
+        const b = input as { name: string };
+        const h = {
+          id: `h-${Date.now()}`,
+          workspace_id: WS,
+          owner_id: "u-1",
+          name: b.name,
+          status: "offline" as const,
+          installed_executors: [],
+          configured_project_ids: [],
+          runner_version: null,
+          last_seen_at: null,
+          created_at: new Date().toISOString(),
+        };
+        mockHosts.unshift(h);
+        return { host: h, token: "cbht_demo_host_token_not_real" };
+      }
+      case "cb.revokeHost": {
+        const { hostId } = input as { hostId: string };
+        const h = mockHosts.find((x) => x.id === hostId);
+        if (!h) throw new PanelError("not_found", "Host not found");
+        h.status = "revoked";
+        return h;
+      }
+      case "cb.createProject": {
+        const b = input as { name: string; description?: string; repositoryUrl?: string; orchestratorAgentId?: string };
+        const p: Project = {
+          id: `p-${Date.now()}`,
+          workspace_id: WS,
+          name: b.name,
+          description: b.description ?? null,
+          repository_url: b.repositoryUrl ?? null,
+          orchestrator_agent_id: b.orchestratorAgentId ?? null,
+          status: "active",
+          created_at: new Date().toISOString(),
+        };
+        mockProjects.unshift(p);
+        return p;
+      }
+      case "cb.provisionProjectAgents": {
+        const b = input as { projectId: string; orchestratorAgentId: string };
+        const p = mockProjects.find((x) => x.id === b.projectId) ?? mockProjects[0];
+        if (p) p.orchestrator_agent_id = b.orchestratorAgentId;
+        return { project: p, provisioned: [] };
+      }
       case "cb.context":
         return { repo: "Acme Platform Team", branch: "feat/invoice-endpoints" };
       case "cb.agents":

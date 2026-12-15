@@ -21,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import TOKEN_ENV, RunnerConfig
+from .config import HOST_TOKEN_ENV, TOKEN_ENV, RunnerConfig
 from .permission_manager import PermissionPolicy, cli_permission_args, summarize_denials
 
 STDERR_TAIL_CHARS = 8000
@@ -55,7 +55,7 @@ class ExecResult:
 
 def build_argv(config: RunnerConfig, req: ExecRequest) -> list[str]:
     argv = [
-        *config.claude_command,
+        *(config.command_for("claude") or ("claude",)),
         "-p",
         "--output-format",
         "stream-json",
@@ -71,7 +71,7 @@ def build_argv(config: RunnerConfig, req: ExecRequest) -> list[str]:
 
 
 def child_env() -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k != TOKEN_ENV}
+    env = {k: v for k, v in os.environ.items() if k not in (TOKEN_ENV, HOST_TOKEN_ENV)}
     env["GIT_TERMINAL_PROMPT"] = "0"
     return env
 

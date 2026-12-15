@@ -38,6 +38,8 @@ def register(body: AgentRegisterRequest, user: CurrentUser, db: DbSession) -> Ag
         description=body.description,
         capabilities=body.capabilities,
         commander_id=body.commander_id,
+        executor=body.executor,
+        host_id=body.host_id,
     )
     return AgentRegisterResponse(agent=to_out(agent), token=token)
 

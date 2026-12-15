@@ -5,16 +5,16 @@ Adds `channels` and `channel_members` (read cursors), lets a message be sent by 
 Every workspace gets a `#general` channel. Agents get a `mentions_seen_at` cursor so the hook sync
 shows each mention once.
 
-Revision ID: 0007
-Revises: 0006
+Revision ID: 0009
+Revises: 0008
 """
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0007"
-down_revision = "0006"
+revision = "0009"
+down_revision = "0008"
 branch_labels = None
 depends_on = None
 

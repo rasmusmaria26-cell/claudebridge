@@ -49,6 +49,7 @@ export default function MoreView({
   onOpenProjects,
   onOpenMessages,
   onOpenApprovals,
+  onOpenHosts,
   onTogglePreview,
   onSwitchWorkspace,
   onSignOut,
@@ -64,6 +65,7 @@ export default function MoreView({
   onOpenProjects: () => void;
   onOpenMessages: () => void;
   onOpenApprovals: () => void;
+  onOpenHosts?: () => void;
   onTogglePreview: (on: boolean) => void;
   onSwitchWorkspace: () => void;
   onSignOut: () => void;
@@ -94,6 +96,13 @@ export default function MoreView({
           badge={pendingApprovals}
           onClick={onOpenApprovals}
         />
+        {onOpenHosts && (
+          <MenuRow
+            title="Host runners"
+            subtitle="Manage multi-executor runners (Claude, Codex, agy)"
+            onClick={onOpenHosts}
+          />
+        )}
       </div>
 
       <div className="panel-card min-w-0 space-y-2 rounded-xl p-2.5">

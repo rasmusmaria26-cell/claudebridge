@@ -5,7 +5,7 @@ import { useResource } from "../hooks/useResource";
 import { useAgents, useProjects } from "../hooks/useWorkspaceData";
 import { api, ApiError } from "../services/api";
 import { serverOrigin } from "../services/endpoints";
-import type { Agent } from "../types/api";
+import type { Agent, Host } from "../types/api";
 
 function TokenReveal({ agent, token, onClose }: { agent: string; token: string; onClose: () => void }) {
   const server = serverOrigin();
@@ -379,10 +379,117 @@ function Permissions() {
   );
 }
 
+function HostTokenReveal({ host, token, onClose }: { host: string; token: string; onClose: () => void }) {
+  const server = serverOrigin();
+  return (
+    <Modal open title={`Host credential for ${host}`} onClose={onClose} footer={<Button variant="primary" onClick={onClose}>I've saved it</Button>}>
+      <p className="text-sm text-muted">This host token is shown only once. Export it in your shell before starting the multi-executor Host Runner.</p>
+      <CopyBox value={token} label="Host token" />
+      <CodeSnippet
+        label="Host Runner environment (PowerShell)"
+        code={`$env:CLAUDEBRIDGE_HOST_TOKEN = "${token}"`}
+      />
+      <CodeSnippet
+        label="Host Runner config snippet (runner.toml)"
+        code={`server_url = "${server}"
+host_name = "${host}"
+allowed_executors = ["claude", "codex", "agy"]
+host_new_agents = "ask"`}
+      />
+    </Modal>
+  );
+}
+
+function HostRunners({ onHostToken }: { onHostToken: (host: string, token: string) => void }) {
+  const { workspace } = useWorkspace();
+  const hosts = useResource(
+    useCallback(
+      async () => {
+        try {
+          return await api.hosts(workspace.id);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) return [] as Host[];
+          throw err;
+        }
+      },
+      [workspace.id],
+    ),
+    [workspace.id],
+    ["host.", "agent."],
+  );
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function register(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await api.registerHost({ workspace_id: workspace.id, name: name.trim() });
+      setName("");
+      onHostToken(res.host.name, res.token);
+      await hosts.refetch();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not register host");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke(id: string) {
+    setError(null);
+    try {
+      await api.revokeHost(id);
+      await hosts.refetch();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not revoke host");
+    }
+  }
+
+  const list = hosts.data ?? [];
+  return (
+    <div className="space-y-4">
+      <form onSubmit={register} className="flex flex-wrap items-end gap-2" aria-label="Register host runner">
+        <div className="min-w-44 flex-1">
+          <Field label="Host name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} placeholder="my-laptop" required maxLength={120} />}</Field>
+        </div>
+        <Button type="submit" variant="primary" disabled={busy || !name.trim()}>Register host</Button>
+      </form>
+      {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+      {hosts.loading ? (
+        <LoadingRows rows={2} />
+      ) : list.length === 0 ? (
+        <p className="text-sm text-muted">No host runners registered yet. Register one to auto-host Codex &amp; Antigravity sub-agents.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {list.map((h) => (
+            <li key={h.id} className="flex items-center justify-between gap-3 py-2.5">
+              <div className="min-w-0">
+                <p className="font-display truncate text-sm font-medium text-ink">{h.name}</p>
+                <p className="text-xs text-muted">
+                  Tools: {h.installed_executors.length > 0 ? h.installed_executors.join(", ") : "none reported"}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <StatusPill status={h.status} />
+                {h.status !== "revoked" && (
+                  <Button size="sm" variant="danger" onClick={() => void revoke(h.id)}>Revoke</Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const { workspace } = useWorkspace();
   const agents = useAgents();
   const [reveal, setReveal] = useState<{ agent: string; token: string } | null>(null);
+  const [hostReveal, setHostReveal] = useState<{ host: string; token: string } | null>(null);
   const origin = serverOrigin();
 
   const onToken = (agent: string, token: string) => { setReveal({ agent, token }); void agents.refetch(); };
@@ -402,6 +509,10 @@ export default function SettingsPage() {
             ) : (
               <Credentials agents={agents.data ?? []} onToken={onToken} onDeleted={() => void agents.refetch()} onChanged={() => void agents.refetch()} />
             )}
+          </Panel>
+
+          <Panel title="Host Runners (multi-executor)">
+            <HostRunners onHostToken={(host, token) => setHostReveal({ host, token })} />
           </Panel>
 
           <Panel title="Runner & MCP setup">
@@ -464,6 +575,7 @@ allowed_roots = ["~/projects"]`}
         </div>
       </div>
       {reveal && <TokenReveal agent={reveal.agent} token={reveal.token} onClose={() => setReveal(null)} />}
+      {hostReveal && <HostTokenReveal host={hostReveal.host} token={hostReveal.token} onClose={() => setHostReveal(null)} />}
     </>
   );
 }

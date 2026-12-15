@@ -1,4 +1,4 @@
-import type { ActivityItem, Agent, Approval, CiCheck, CiStatus, PullRequest, Decision, Me, MemoryEntry, Message, Project, Task, TaskDetail, Workflow, WorkflowDetail } from "../types/api";
+import type { ActivityItem, Agent, Approval, CiCheck, CiStatus, PullRequest, Decision, Host, Me, MemoryEntry, Message, Project, Task, TaskDetail, Workflow, WorkflowDetail } from "../types/api";
 
 /** Demo dataset. Timestamps are relative to load so the dashboard always looks live. */
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -30,10 +30,14 @@ export const mockAgents: Agent[] = [
   agent("a-doc", "docs-writer", "writer", "offline", { executor: "codex" }, ["docs"], "a-orca", null, 380, "Maintains documentation."),
 ];
 
+export const mockHosts: Host[] = [
+  { id: "h-1", workspace_id: WS, owner_id: "u-1", name: "dev-workstation", status: "online", installed_executors: ["claude", "codex", "agy"], configured_project_ids: ["p-1", "p-2"], runner_version: "0.10.0", last_seen_at: ago(0), created_at: ago(60 * 24 * 5) },
+];
+
 export const mockProjects: Project[] = [
-  { id: "p-1", workspace_id: WS, name: "Billing v2", description: "Usage-based billing with invoices and webhooks.", repository_url: "https://github.com/acme/billing", status: "active", created_at: ago(60 * 24 * 12) },
-  { id: "p-2", workspace_id: WS, name: "Customer Portal", description: "Self-service portal for account and invoice management.", repository_url: "https://github.com/acme/portal", status: "active", created_at: ago(60 * 24 * 30) },
-  { id: "p-3", workspace_id: WS, name: "Data Warehouse Migration", description: "Move reporting from Postgres to a columnar warehouse.", repository_url: null, status: "active", created_at: ago(60 * 24 * 6) },
+  { id: "p-1", workspace_id: WS, name: "Billing v2", description: "Usage-based billing with invoices and webhooks.", repository_url: "https://github.com/acme/billing", orchestrator_agent_id: "a-orca", status: "active", created_at: ago(60 * 24 * 12) },
+  { id: "p-2", workspace_id: WS, name: "Customer Portal", description: "Self-service portal for account and invoice management.", repository_url: "https://github.com/acme/portal", orchestrator_agent_id: null, status: "active", created_at: ago(60 * 24 * 30) },
+  { id: "p-3", workspace_id: WS, name: "Data Warehouse Migration", description: "Move reporting from Postgres to a columnar warehouse.", repository_url: null, orchestrator_agent_id: null, status: "active", created_at: ago(60 * 24 * 6) },
 ];
 
 const task = (id: string, project: string, title: string, status: Task["status"], agentId: string | null, priority: Task["priority"], deps: string[] = [], startedAgo: number | null = null, doneAgo: number | null = null): Task => ({

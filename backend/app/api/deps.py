@@ -7,8 +7,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.database.session import SessionLocal
-from app.models import Agent, User
-from app.services import access, agent_service, auth_service
+from app.models import Agent, Host, User
+from app.services import access, agent_service, auth_service, host_service
 from app.services.actor import Actor
 from app.utils.errors import AuthenticationError, PermissionDenied
 from app.utils.security import decode_access_token
@@ -64,6 +64,33 @@ def get_current_agent(principal: AnyPrincipal) -> Agent:
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 CurrentAgent = Annotated[Agent, Depends(get_current_agent)]
+
+
+def get_current_host(
+    db: DbSession,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Host:
+    if creds is None:
+        raise AuthenticationError("Missing bearer token")
+    token = creds.credentials
+    if token.startswith(f"{host_service.HOST_TOKEN_PREFIX}_"):
+        host = host_service.authenticate_host_token(db, token)
+        if host is None:
+            raise AuthenticationError("Invalid or revoked host token")
+        return host
+    if token.startswith(f"{agent_service.AGENT_TOKEN_PREFIX}_"):
+        agent = agent_service.authenticate_token(db, token)
+        if agent is None:
+            raise AuthenticationError("Invalid, expired or revoked agent token")
+        raise PermissionDenied("This endpoint requires a host credential")
+    user_id = decode_access_token(token)
+    user = auth_service.get_user(db, user_id) if user_id else None
+    if user is None:
+        raise AuthenticationError("Invalid or expired token")
+    raise PermissionDenied("This endpoint requires a host credential")
+
+
+CurrentHost = Annotated[Host, Depends(get_current_host)]
 
 
 def resolve_workspace_id(

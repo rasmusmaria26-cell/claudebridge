@@ -58,12 +58,14 @@ describe("handlers", () => {
       "cb.channels",
       "cb.context",
       "cb.createChannel",
+      "cb.createProject",
       "cb.createReminder",
       "cb.createTask",
       "cb.decideApproval",
       "cb.decisions",
       "cb.directory",
       "cb.dismissReminder",
+      "cb.hosts",
       "cb.login",
       "cb.logout",
       "cb.markChannelRead",
@@ -72,11 +74,14 @@ describe("handlers", () => {
       "cb.openFile",
       "cb.ping",
       "cb.projects",
+      "cb.provisionProjectAgents",
       "cb.pulse",
       "cb.queue",
+      "cb.registerHost",
       "cb.reminders",
       "cb.retryTask",
       "cb.review",
+      "cb.revokeHost",
       "cb.scheduleMessage",
       "cb.scheduledMessages",
       "cb.sendChannelMessage",
@@ -427,5 +432,37 @@ describe("handlers", () => {
     expect(s.workspaceId).toBe(WS_ID);
     await call("cb.queue");
     expect(reqs().every((r) => !r.includes("evil") && !r.includes("x&status"))).toBe(true);
+  });
+
+  it("supports host runner & orchestrator project RPCs with write gating", async () => {
+    const { call, login, reqs } = setup();
+    await login();
+    await call("cb.hosts");
+    await call("cb.registerHost", { name: "laptop-1" });
+    await call("cb.revokeHost", { hostId: UUID });
+    await call("cb.createProject", { name: "Orch App", orchestratorAgentId: UUID });
+    await call("cb.provisionProjectAgents", {
+      projectId: UUID,
+      orchestratorAgentId: UUID2,
+      specs: [{ executor: "codex", count: 1, role: "backend" }],
+    });
+    expect(reqs()).toContain(`GET /api/v1/hosts?workspace_id=${WS_ID}`);
+    expect(reqs()).toContain("POST /api/v1/hosts/register");
+    expect(reqs()).toContain(`DELETE /api/v1/hosts/${UUID}`);
+    expect(reqs()).toContain("POST /api/v1/projects");
+    expect(reqs()).toContain(`POST /api/v1/projects/${UUID}/provision-agents`);
+    expect(await code(call("cb.provisionProjectAgents", {
+      projectId: UUID,
+      orchestratorAgentId: UUID2,
+      specs: [{ executor: "nope", count: 1, role: "backend" }],
+    }))).toBe("invalid_params");
+
+    const viewer = setup({ role: "viewer" });
+    await viewer.login();
+    await viewer.call("cb.hosts");
+    expect(await code(viewer.call("cb.registerHost", { name: "laptop-1" }))).toBe("forbidden");
+    expect(await code(viewer.call("cb.revokeHost", { hostId: UUID }))).toBe("forbidden");
+    expect(await code(viewer.call("cb.createProject", { name: "x" }))).toBe("forbidden");
+    expect(await code(viewer.call("cb.provisionProjectAgents", { projectId: UUID, orchestratorAgentId: UUID2, specs: [] }))).toBe("forbidden");
   });
 });

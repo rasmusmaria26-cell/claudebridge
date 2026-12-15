@@ -4,8 +4,24 @@
 server_url = "https://bridge.example.com"      # no trailing slash; https required except localhost
 agent_name = "beta"                            # used in branch names: agent/<name>/<task>
 claude_command = ["claude"]                    # the Claude Code CLI (already logged in locally)
-# Which coding tool this runner drives: "claude" (default), "codex" or "agy" (Antigravity).
-# Run one runner per tool, each with its own agent token, so each shows as its own agent.
+
+# --- Option A: Multi-Executor Host Runner (recommended for Orchestrator mode) ---
+# Register a Host Runner in Settings -> Host Runners and export CLAUDEBRIDGE_HOST_TOKEN="cbht_...".
+# When CLAUDEBRIDGE_HOST_TOKEN is set, this single process hosts Claude, Codex, and Antigravity lanes:
+# host_name = "my-laptop"
+# allowed_executors = ["claude", "codex", "agy"]
+# max_hosted_agents = 6
+# max_parallel_jobs = 1
+# host_new_agents = "ask"                        # "auto" | "ask" | "never"
+#
+# [executors.codex]
+# command = ["codex"]
+#
+# [executors.agy]
+# command = ["agy"]
+# allow = ["command(git status*)"]               # agy only: narrow command rules (no catch-all rules)
+
+# --- Option B: Single-agent runner (with CLAUDEBRIDGE_AGENT_TOKEN) ---
 # executor = "codex"
 # executor_command = ["codex"]                 # optional: override the binary
 # executor_allow = ["command(git status*)"]   # agy only: commands it may run (no catch-all rules)

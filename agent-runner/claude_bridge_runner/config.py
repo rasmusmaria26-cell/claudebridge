@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TOKEN_ENV = "CLAUDEBRIDGE_AGENT_TOKEN"
+HOST_TOKEN_ENV = "CLAUDEBRIDGE_HOST_TOKEN"
 
 DEFAULT_ALLOWED_TOOLS = (
     "Read",
@@ -31,7 +32,14 @@ DEFAULT_DENIED_TOOLS = (
 # Modes that would let Claude act without any permission checks are never accepted.
 FORBIDDEN_PERMISSION_MODES = frozenset({"bypassPermissions"})
 EXECUTORS = frozenset({"claude", "codex", "agy"})
+HOST_AGENT_POLICIES = frozenset({"auto", "ask", "never"})
 ALLOWED_PERMISSION_MODES = frozenset({"acceptEdits", "dontAsk", "plan", "manual", "auto"})
+
+
+@dataclass(frozen=True)
+class ExecutorConfig:
+    command: tuple[str, ...] = ()
+    allow: tuple[str, ...] = ()
 
 
 class ConfigError(Exception):
@@ -78,6 +86,37 @@ class RunnerConfig:
     auto_commit: bool = True
     kill_grace_seconds: float = 5.0
     gh_command: tuple[str, ...] = ("gh",)  # the GitHub CLI; only the runner ever calls it
+    # Multi-executor Host Runner options (optional; legacy single-agent mode works unchanged).
+    host_token: str | None = field(default=None, repr=False)
+    host_name: str | None = None
+    allowed_executors: tuple[str, ...] | None = None
+    executors: dict[str, ExecutorConfig] = field(default_factory=dict)
+    max_hosted_agents: int = 10
+    max_parallel_jobs: int = 1
+    host_new_agents: str = "ask"
+
+    def effective_allowed_executors(self) -> tuple[str, ...]:
+        if self.allowed_executors is not None:
+            return self.allowed_executors
+        return (self.executor,)
+
+    def command_for(self, kind: str) -> tuple[str, ...]:
+        ec = self.executors.get(kind)
+        if ec and ec.command:
+            return ec.command
+        if kind == "claude":
+            return self.claude_command
+        if kind == self.executor and self.executor_command:
+            return self.executor_command
+        return ()
+
+    def allow_for(self, kind: str) -> tuple[str, ...]:
+        ec = self.executors.get(kind)
+        if ec and ec.allow:
+            return ec.allow
+        if kind == self.executor:
+            return self.executor_allow
+        return ()
 
 
 def _resolve(p: str | os.PathLike) -> Path:
@@ -99,15 +138,28 @@ def load_config(path: str | os.PathLike, env: dict[str, str] | None = None) -> R
     return build_config(raw, env)
 
 
+def _parse_allow_rules(raw_rules: object, label: str) -> tuple[str, ...]:
+    rules = tuple(str(r).strip() for r in (raw_rules or ()))
+    if any(r in ("*", "command(*)") or r.endswith("(*)") for r in rules):
+        raise ConfigError(f"{label} must not contain a catch-all rule; list specific commands")
+    return rules
+
+
 def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
     token = env.get(TOKEN_ENV, "").strip()
-    if not token:
+    host_token = env.get(HOST_TOKEN_ENV, "").strip() or None
+    if not token and not host_token:
         raise ConfigError(
-            f"Set {TOKEN_ENV} in the environment (the agent token is never read from a file)"
+            f"Set {TOKEN_ENV} (or {HOST_TOKEN_ENV} for host mode) in the environment "
+            "(tokens are never read from a file)"
         )
-    for key in ("server_url", "agent_name", "approved_roots", "worktrees_dir", "state_dir"):
+    required = ("server_url", "approved_roots", "worktrees_dir", "state_dir")
+    for key in required:
         if key not in raw:
             raise ConfigError(f"Missing required setting: {key}")
+    if "agent_name" not in raw and not host_token:
+        raise ConfigError("Missing required setting: agent_name")
+    agent_name = str(raw.get("agent_name") or raw.get("host_name") or "host-runner")
 
     server_url = str(raw["server_url"]).rstrip("/")
     host = server_url.split("://", 1)[-1].split("/", 1)[0].split(":")[0]
@@ -157,14 +209,56 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
         raise ConfigError(
             f"executor '{executor}' is not supported (use one of {sorted(EXECUTORS)})"
         )
-    allow_rules = tuple(str(r).strip() for r in raw.get("executor_allow", ()))
-    if any(r in ("*", "command(*)") or r.endswith("(*)") for r in allow_rules):
-        raise ConfigError(
-            "executor_allow must not contain a catch-all rule; list specific commands"
-        )
+    allow_rules = _parse_allow_rules(raw.get("executor_allow", ()), "executor_allow")
     exec_cmd = raw.get("executor_command", [])
     if isinstance(exec_cmd, str):
         exec_cmd = [exec_cmd]
+
+    allowed_executors_raw = raw.get("allowed_executors")
+    allowed_executors: tuple[str, ...] | None = None
+    if allowed_executors_raw is not None:
+        parsed_ae: list[str] = []
+        for item in allowed_executors_raw:
+            kind = str(item).strip()
+            if kind not in EXECUTORS:
+                raise ConfigError(
+                    f"allowed_executors entry '{kind}' is not supported (use {sorted(EXECUTORS)})"
+                )
+            if kind not in parsed_ae:
+                parsed_ae.append(kind)
+        if not parsed_ae:
+            raise ConfigError("allowed_executors must not be empty when set")
+        allowed_executors = tuple(parsed_ae)
+
+    executors: dict[str, ExecutorConfig] = {}
+    raw_executors = raw.get("executors") or {}
+    if not isinstance(raw_executors, dict):
+        raise ConfigError("executors must be a table of [executors.<kind>]")
+    for kind, cfg_table in raw_executors.items():
+        if kind not in EXECUTORS:
+            raise ConfigError(
+                f"executor section '[executors.{kind}]' is not supported (use {sorted(EXECUTORS)})"
+            )
+        if not isinstance(cfg_table, dict):
+            raise ConfigError(f"[executors.{kind}] must be a table")
+        k_cmd = cfg_table.get("command", [])
+        if isinstance(k_cmd, str):
+            k_cmd = [k_cmd]
+        k_allow = _parse_allow_rules(cfg_table.get("allow", ()), f"executors.{kind}.allow")
+        executors[kind] = ExecutorConfig(command=tuple(str(x) for x in k_cmd), allow=k_allow)
+
+    max_hosted_agents = int(raw.get("max_hosted_agents", 10))
+    if max_hosted_agents < 1:
+        raise ConfigError("max_hosted_agents must be at least 1")
+    max_parallel_jobs = int(raw.get("max_parallel_jobs", 1))
+    if max_parallel_jobs < 1:
+        raise ConfigError("max_parallel_jobs must be at least 1")
+    host_new_agents = str(raw.get("host_new_agents", "ask")).strip().lower()
+    if host_new_agents not in HOST_AGENT_POLICIES:
+        raise ConfigError(
+            f"host_new_agents '{host_new_agents}' must be one of {sorted(HOST_AGENT_POLICIES)}"
+        )
+
     gh_cmd = raw.get("gh_command", ["gh"])
     if isinstance(gh_cmd, str):
         gh_cmd = [gh_cmd]
@@ -172,7 +266,7 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
     return RunnerConfig(
         server_url=server_url,
         agent_token=token,
-        agent_name=str(raw["agent_name"]),
+        agent_name=agent_name,
         approved_roots=roots,
         worktrees_dir=worktrees,
         state_dir=_resolve(raw["state_dir"]),
@@ -196,4 +290,11 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
         auto_commit=bool(raw.get("auto_commit", True)),
         kill_grace_seconds=float(raw.get("kill_grace_seconds", 5.0)),
         gh_command=tuple(gh_cmd),
+        host_token=host_token,
+        host_name=str(raw["host_name"]) if raw.get("host_name") else None,
+        allowed_executors=allowed_executors,
+        executors=executors,
+        max_hosted_agents=max_hosted_agents,
+        max_parallel_jobs=max_parallel_jobs,
+        host_new_agents=host_new_agents,
     )

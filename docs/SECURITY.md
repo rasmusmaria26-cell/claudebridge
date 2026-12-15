@@ -24,10 +24,18 @@ An agent credential normally cannot create credentials. The one exception is `re
 unit's **commander** (an agent with no commander of its own) register sub-agents under itself. Guards: sub-agents
 cannot register anyone; the new agent gets the commander's owner and workspace, and can join only projects the
 commander already belongs to; it never gets review rights; at most `MAX_SUBAGENTS_PER_COMMANDER` (default 10) per
-commander; every registration is audited with the commander as actor; the owner can revoke or delete any agent at
-any time. Set `AGENT_SELF_REGISTRATION_ENABLED=false` to turn the tool off. Residual risk: a leaked commander
-token can mint up to the cap of extra credentials until revoked, and the returned token passes through the
-commander's own transcript.
+commander and at most `MAX_SUBAGENT_REGISTRATIONS_PER_HOUR` (default 30) registrations per commander per hour;
+every registration is audited with the commander as actor; the owner can revoke or delete any agent at any time.
+Set `AGENT_SELF_REGISTRATION_ENABLED=false` to turn the tool off.
+
+When `register_subagent` passes `executor` (`"claude"`, `"codex"`, or `"agy"`), the server selects an online
+**Host Runner** owned by the same user (`Host.owner_id == commander.owner_id`) that reports the tool installed,
+preferring hosts with the target project configured. Hosted sub-agents do not return a plaintext `cbat_` token in the
+MCP response (preventing credential leakage into transcripts); instead, the Host Runner mints and rotates a short-lived
+in-memory lane token using its human-issued `cbht_` host credential (`POST /runner/host/agents/{id}/token`). If no
+matching host is online, the sub-agent stays `unhosted` with a visible reason until a matching host heartbeats
+(plaintext fallback tokens remain off unless `SUBAGENT_TOKEN_FALLBACK_ENABLED=true`). Legacy calls without
+`executor` continue returning a one-time token for manual setup.
 
 ## Authorization
 * **Workspace isolation.** Everything is scoped to a workspace. Non-members get `404` (not `403`), so existence is not leaked.
@@ -56,7 +64,12 @@ directly. This reduces risk; it cannot eliminate it, because the model itself de
 * Claude Code runs via `subprocess` with an argument list (never a shell), the task text on stdin (never in argv), an explicit allowlist
   (`Read/Glob/Grep/Edit/Write` and specific `Bash(git …)` patterns), a denylist (`git push`, `gh`, `rm`, `curl`, `wget`, `WebFetch`), no
   interactive permission prompts, and `bypassPermissions` / unrestricted `Bash` are rejected at config load.
-* The agent token is read only from the environment and is removed from the environment of the Claude process.
+* Both `CLAUDEBRIDGE_AGENT_TOKEN` and `CLAUDEBRIDGE_HOST_TOKEN` are read only from the environment (or minted
+  in memory per hosted lane) and are removed from the environment of every child CLI and git process.
+* **Multi-executor host controls**: a local Host Runner intersects detected tools with `allowed_executors` (never
+  allowing the server to invoke a tool the laptop owner excluded), bounds concurrent execution via `max_parallel_jobs`
+  and `max_hosted_agents`, restricts adoption to `approved_roots` / configured `[[projects]]`, and requires local
+  confirmation (`host_new_agents = "ask"`, default) before adopting newly hosted sub-agents.
 * Timeouts, turn limits and a spend cap apply; the whole process tree is killed on timeout, cancellation or shutdown.
 * **The runner never executes repository-controlled code itself**: its git calls run with an empty hooks directory and
   `core.fsmonitor=false`, and commits use `--no-verify`.
@@ -118,7 +131,7 @@ ClaudeBridge stays the approval authority; GitHub supplies evidence and is a gat
 
 ## Team chat (channels, groups and DMs)
 
-**Collaboration add-ons (migration 0008).** Typing signals are ephemeral `pg_notify` events with no row and no message body; reminders are
+**Collaboration add-ons (migration 0010).** Typing signals are ephemeral `pg_notify` events with no row and no message body; reminders are
 personal (only the owner can read or dismiss them) and their `reminder.due` event carries ids only. Both go through an `audience`
 list on the event: the WebSocket hub delivers an audience-restricted event only to those users and strips the list, so private-chat typing
 and other people's reminders never reach other members. Read receipts are returned only after the normal visibility check. Scheduled messages

@@ -175,7 +175,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         lock = SingleInstance(config.state_dir)  # noqa: F841 - must stay referenced
-        runner = Runner(config)
+        if config.host_token:
+            from .host_runner import HostRunner
+
+            runner: Runner | HostRunner = HostRunner(config)
+        else:
+            runner = Runner(config)
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2

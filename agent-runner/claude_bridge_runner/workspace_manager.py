@@ -13,6 +13,7 @@ import fnmatch
 import os
 import re
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,14 +58,29 @@ def _slug(value: str) -> str:
 
 
 class WorkspaceManager:
-    def __init__(self, config: RunnerConfig) -> None:
+    _repo_locks_guard = threading.Lock()
+    _repo_locks: dict[Path, threading.RLock] = {}
+
+    def __init__(self, config: RunnerConfig, *, agent_name: str | None = None) -> None:
         self._c = config
+        self._agent_name = agent_name or config.agent_name
+
+    @classmethod
+    def _lock_for(cls, project_path: Path) -> threading.RLock:
+        resolved = project_path.resolve()
+        with cls._repo_locks_guard:
+            lock = cls._repo_locks.get(resolved)
+            if lock is None:
+                lock = threading.RLock()
+                cls._repo_locks[resolved] = lock
+            return lock
 
     # ---- git helper -----------------------------------------------------------------------
 
     def _git(self, cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
         env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
         env.pop("CLAUDEBRIDGE_AGENT_TOKEN", None)
+        env.pop("CLAUDEBRIDGE_HOST_TOKEN", None)
         # The runner's own git calls must never execute code that lives in the repository:
         # hooks (pre-commit, post-checkout, ...) and core.fsmonitor are both attacker-controllable.
         hooks = self._c.state_dir / "no-hooks"
@@ -125,24 +141,27 @@ class WorkspaceManager:
         base = self._git(project_path, "rev-parse", "--verify", f"{base_ref}^{{commit}}")
         base_commit = base.stdout.strip()
 
-        branch = f"agent/{_slug(self._c.agent_name)}/{_slug(task_id)[:12]}"
+        branch = f"agent/{_slug(self._agent_name)}/{_slug(task_id)[:12]}"
         worktree = self._confined(
             self._c.worktrees_dir / _slug(project_id)[:8] / _slug(task_id)[:12], "Worktree path"
         )
-        if worktree.exists():
-            current = self._git(worktree, "rev-parse", "--abbrev-ref", "HEAD", check=False)
-            if current.returncode != 0 or current.stdout.strip() != branch:
-                raise WorkspaceError(f"{worktree} exists but is not the worktree for {branch}")
-            # Rework or retry: continue on the same branch, keeping earlier commits.
-        else:
-            worktree.parent.mkdir(parents=True, exist_ok=True)
-            exists = self._git(
-                project_path, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False
-            )
-            if exists.returncode == 0:
-                self._git(project_path, "worktree", "add", str(worktree), branch)
+        with self._lock_for(project_path):
+            if worktree.exists():
+                current = self._git(worktree, "rev-parse", "--abbrev-ref", "HEAD", check=False)
+                if current.returncode != 0 or current.stdout.strip() != branch:
+                    raise WorkspaceError(
+                        f"{worktree} exists but is not the worktree for {branch}"
+                    )
+                # Rework or retry: continue on the same branch, keeping earlier commits.
             else:
-                self._git(project_path, "worktree", "add", "-b", branch, str(worktree), base_commit)
+                worktree.parent.mkdir(parents=True, exist_ok=True)
+                exists = self._git(
+                    project_path, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False
+                )
+                if exists.returncode == 0:
+                    self._git(project_path, "worktree", "add", str(worktree), branch)
+                else:
+                    self._git(project_path, "worktree", "add", "-b", branch, str(worktree), base_commit)
         # Re-check after creation: guards against a symlink swapped in underneath us.
         self._confined(worktree, "Worktree path")
         return Workspace(

@@ -23,10 +23,10 @@ export function toolIconUrl(tool: ToolKey): string | undefined {
   return urls[`../assets/tools/${FILES[tool]}.svg`];
 }
 
-/** Which tool backs this agent, from its self-reported health. Null when unknown. */
+/** Which tool backs this agent, from its self-reported health or declared executor. Null when unknown. */
 export function toolKeyOf(agent: Agent | undefined | null): ToolKey | null {
   if (!agent) return null;
   if (agent.runner_health?.mode === "interactive_hook") return "claude";
-  const exec = agent.runner_health?.executor;
+  const exec = agent.runner_health?.executor ?? agent.executor;
   return isToolKey(exec) ? exec : null;
 }
