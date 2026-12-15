@@ -10,7 +10,7 @@ Apply with `cd backend && alembic upgrade head`. Tests build a separate `<db>_te
 
 ## Tables (18)
 `users`, `workspaces`, `workspace_members`, `agents`, `agent_credentials`, `refresh_tokens`, `projects`,
-`project_agents`, `messages`, `channels`, `channel_members`, `tasks`, `task_dependencies`, `task_events`, `task_results`, `runner_jobs`,
+`project_agents`, `messages`, `reminders`, `scheduled_messages`, `channels`, `channel_members`, `tasks`, `task_dependencies`, `task_events`, `task_results`, `runner_jobs`,
 `memory`, `decisions`, `approvals`, `audit_logs`.
 
 ## Additions beyond the original spec (and why)

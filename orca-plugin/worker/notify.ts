@@ -16,6 +16,8 @@ export interface NotifyState {
   role: string | null;
   previewManager: boolean;
   workspaceId: string | null;
+  /** The signed-in user's id, so their own messages never raise an alert. */
+  userId?: string | null;
 }
 
 interface Deps {
@@ -121,6 +123,8 @@ interface ChannelSummary {
   lastId: string | null;
   peer: string | null;
   preview: string;
+  /** Who wrote the latest message (user id), so a message you sent yourself is not announced. */
+  lastSenderUserId: string | null;
 }
 
 interface MessageNotifierDeps {
@@ -145,6 +149,8 @@ function summarize(raw: unknown): ChannelSummary | null {
     lastId: last && typeof last.id === "string" ? last.id : null,
     peer: c.dm_peer && typeof c.dm_peer === "object" && typeof c.dm_peer.name === "string" ? c.dm_peer.name : null,
     preview: last && typeof last.preview === "string" ? last.preview : "",
+    lastSenderUserId:
+      last && last.sender && typeof last.sender === "object" && last.sender.kind === "user" && typeof last.sender.id === "string" ? last.sender.id.toLowerCase() : null,
   };
 }
 
@@ -255,6 +261,7 @@ export function createMessageNotifier(deps: MessageNotifierDeps) {
       return;
     }
     const t = now();
+    const uid = deps.state().userId;
     const candidates: { s: ChannelSummary }[] = [];
     const merged = new Map<string, ChannelSummary>();
     for (const [id, cur] of next) {
@@ -263,8 +270,9 @@ export function createMessageNotifier(deps: MessageNotifierDeps) {
       const mentionUp = cur.unread_mentions > (prev?.unread_mentions ?? 0);
       const isViewing = viewing !== null && viewing.id === id && t < viewing.until;
       const fresh = cur.lastId !== null && notified.get(id) !== cur.lastId;
+      const mine = !!uid && cur.lastSenderUserId === uid.toLowerCase();
       merged.set(id, cur);
-      if ((dmUp || mentionUp) && !isViewing && fresh) {
+      if ((dmUp || mentionUp) && !isViewing && fresh && !mine) {
         candidates.push({ s: cur });
         // Keep the old numbers until it is actually shown, so a rate-limited alert can still fire later.
         if (prev) merged.set(id, { ...cur, unread_count: prev.unread_count, unread_mentions: prev.unread_mentions });
@@ -324,4 +332,137 @@ export function createMessageNotifier(deps: MessageNotifierDeps) {
   }
 
   return { handle, reset, markViewing, sizes: () => ({ channels: snapshot?.size ?? 0, notified: notified.size }) };
+}
+
+// ---- approvals ----
+
+const APPROVAL_TITLE = "Approval needed";
+const APPROVAL_FALLBACK = "An agent is waiting for a decision";
+
+/**
+ * Announces a newly requested approval. The `approval.requested` event carries only an id, so the pending list is
+ * fetched and the approval found in it; only owners, admins and members hear about it, never a viewer or the
+ * manager preview. Never throws.
+ */
+export function createApprovalNotifier(deps: Deps) {
+  const { orca, upstream } = deps;
+  const now = deps.now ?? Date.now;
+  const seen = new Map<string, number>();
+  const fetched = new Map<string, number>();
+  let lastShown = -Infinity;
+  let inFlight = 0;
+
+  async function enabled(): Promise<boolean> {
+    try {
+      return (await orca.host.call("settings.get", {}))?.settings?.notifyOnApprovals !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  const allowed = (st: NotifyState, ws: string) => !!st.role && NOTIFY_ROLES.includes(st.role) && !st.previewManager && st.workspaceId === ws;
+
+  async function handle(event: unknown): Promise<void> {
+    let counted = false;
+    try {
+      const e = event as any;
+      if (!e || typeof e !== "object" || e.kind !== "approval.requested" || e.resource_type !== "approval" || !isUuid(e.resource_id)) return;
+      const id = (e.resource_id as string).toLowerCase();
+      const ws = deps.state().workspaceId;
+      if (!ws || !allowed(deps.state(), ws)) return;
+      if (typeof orca.host.has !== "function" || !orca.host.has("notifications.show")) return;
+      const t = now();
+      prune(seen, t, DEDUPE_MS);
+      prune(fetched, t, FETCH_THROTTLE_MS);
+      if (seen.has(id) || fetched.has(id) || t - lastShown < RATE_MS || inFlight >= MAX_IN_FLIGHT) return;
+      fetched.set(id, t);
+      inFlight++;
+      counted = true;
+      if (!(await enabled())) return;
+      let rows: unknown;
+      try {
+        rows = await upstream.get<unknown>(`/approvals?workspace_id=${ws}&status=pending&limit=50`);
+      } catch {
+        return;
+      }
+      const list = Array.isArray(rows) ? rows : Array.isArray((rows as any)?.items) ? (rows as any).items : [];
+      const a = list.find((x: any) => x && typeof x.id === "string" && x.id.toLowerCase() === id && x.status === "pending");
+      if (!a) return; // already decided, or not visible
+      const t2 = now();
+      if (!allowed(deps.state(), ws) || seen.has(id) || t2 - lastShown < RATE_MS) return;
+      seen.set(id, t2);
+      lastShown = t2;
+      const risk = typeof a.risk_level === "string" ? cleanText(a.risk_level, 12) : "";
+      const what = cleanText(a.action_type, BODY_MAX);
+      await orca.host.call("notifications.show", {
+        title: APPROVAL_TITLE,
+        body: what ? (risk ? `${risk} risk: ${what}` : what).slice(0, BODY_MAX) : APPROVAL_FALLBACK,
+      });
+    } catch {
+      orca.log("approval notification skipped");
+    } finally {
+      if (counted) inFlight--;
+    }
+  }
+
+  return { handle, sizes: () => ({ seen: seen.size, fetched: fetched.size }) };
+}
+
+// ---- reminders ----
+
+const REMINDER_FALLBACK = "A reminder is due";
+
+/**
+ * Announces a personal reminder that just became due. The `reminder.due` event (delivered only to its owner) carries
+ * an id; the fired list is fetched and the matching reminder announced once. Works for every role and in manager
+ * preview, because a reminder is the user's own. Never throws.
+ */
+export function createReminderNotifier(deps: Deps) {
+  const { orca, upstream } = deps;
+  const now = deps.now ?? Date.now;
+  const seen = new Map<string, number>();
+  let inFlight = 0;
+
+  async function enabled(): Promise<boolean> {
+    try {
+      return (await orca.host.call("settings.get", {}))?.settings?.notifyOnReminders !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  async function handle(event: unknown): Promise<void> {
+    let counted = false;
+    try {
+      const e = event as any;
+      if (!e || typeof e !== "object" || e.kind !== "reminder.due" || e.resource_type !== "reminder" || !isUuid(e.resource_id)) return;
+      const id = (e.resource_id as string).toLowerCase();
+      const ws = deps.state().workspaceId;
+      if (!ws) return;
+      if (typeof orca.host.has !== "function" || !orca.host.has("notifications.show")) return;
+      prune(seen, now(), DEDUPE_MS);
+      if (seen.has(id) || inFlight >= MAX_IN_FLIGHT) return;
+      seen.set(id, now()); // claimed: a duplicate event during the lookup cannot announce it twice
+      inFlight++;
+      counted = true;
+      if (!(await enabled())) return;
+      let rows: unknown;
+      try {
+        rows = await upstream.get<unknown>(`/reminders?workspace_id=${ws}&status=fired`);
+      } catch {
+        seen.delete(id);
+        return;
+      }
+      const list = Array.isArray(rows) ? rows : [];
+      const r = list.find((x: any) => x && typeof x.id === "string" && x.id.toLowerCase() === id && x.status === "fired");
+      if (!r || deps.state().workspaceId !== ws) return;
+      await orca.host.call("notifications.show", { title: "Reminder", body: cleanText((r as any).note, BODY_MAX) || REMINDER_FALLBACK });
+    } catch {
+      orca.log("reminder notification skipped");
+    } finally {
+      if (counted) inFlight--;
+    }
+  }
+
+  return { handle, sizes: () => ({ seen: seen.size }) };
 }

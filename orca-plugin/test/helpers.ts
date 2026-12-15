@@ -13,6 +13,8 @@ export interface FakeOrca extends WorkerHost {
   available: Set<string>;
   notifications: { title: string; body?: string }[];
   context: unknown;
+  workspaces: { id: string }[];
+  opened: { workspaceId: string; path: string }[];
 }
 
 export function makeOrca(opts: { protection?: "os-keyring" | "unavailable"; settings?: Record<string, unknown> } = {}): FakeOrca {
@@ -29,6 +31,8 @@ export function makeOrca(opts: { protection?: "os-keyring" | "unavailable"; sett
     available: new Set(["notifications.show", "workspace.readContext"]),
     notifications: [],
     context: null,
+    workspaces: [],
+    opened: [],
     log(m: string) {
       o.logs.push(m);
     },
@@ -64,6 +68,11 @@ export function makeOrca(opts: { protection?: "os-keyring" | "unavailable"; sett
             return { delivered: true };
           case "workspace.readContext":
             return o.context;
+          case "workspace.list":
+            return { workspaces: o.workspaces, truncated: false };
+          case "editor.open":
+            o.opened.push({ workspaceId: params.workspaceId, path: params.path });
+            return { opened: true };
           default:
             throw new Error("unexpected host call " + name);
         }

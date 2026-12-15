@@ -235,7 +235,7 @@ describe("ClaudeBridge panel", () => {
     const row = (await screen.findByText("Row task")).closest("li") as HTMLElement;
     expect(within(row).getByText("alpha")).toBeInTheDocument();
     expect(within(row).getByText("reviewing")).toBeInTheDocument();
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Approve", "Reject"]); // member: review actions (see review.test.tsx)
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Remind me", "Approve", "Reject"]); // member: a personal reminder plus review actions (see review.test.tsx)
   });
 
   it("signs in, clears the password field and never keeps the password", async () => {

@@ -125,3 +125,9 @@ Record the date and result here after running it.
 4. Switch Local ↔ Hosted, sign out and back in: the address is remembered.
 
 Results: _not yet recorded._
+
+## Collaboration add-ons
+
+Code snippets (`{}` in the composer; click the file to open it in ORCA's editor), typing/"processing" indicators, "Seen by" receipts,
+**Remind me** (30m / 2h / tomorrow 9:00) and **Schedule send**, plus desktop alerts for approvals and due reminders
+(`notifyOnApprovals`, `notifyOnReminders`). Contract: `docs/superpowers/specs/2026-12-16-orca-collab-contract.md`.

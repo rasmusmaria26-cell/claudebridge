@@ -33,3 +33,4 @@ export interface Session {
   /** Where to sign in: the fixed local backend, the remembered hosted one, and the one in use now. */
   servers: { local: string; hosted: string | null; current: string | null };
 }
+

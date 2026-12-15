@@ -2,7 +2,7 @@ import { isBlocking } from "../components/ci";
 import { mockAgents, mockApprovals, mockMessages, mockProjects, mockTaskDetail, mockTasks } from "../mock/data";
 import type { Overview, Task } from "../types/api";
 import { toolKeyOf } from "../lib/tools";
-import { handleOfName, newIdempotencyKey, type Channel, type ChannelMessage, type Directory, type Mention, type MessagesPage, type Participant } from "./chatTypes";
+import { handleOfName, newIdempotencyKey, type Channel, type ChannelMessage, type Directory, type Mention, type MessagesPage, type Participant, type Reminder, type Scheduled, type Snippet } from "./chatTypes";
 import { PanelError, type Session } from "./client";
 
 /** Canned answers for every worker handler, so the panel can be developed in a plain browser (`VITE_MOCK=1`). */
@@ -37,6 +37,8 @@ const chans: Channel[] = [];
 const chatMessages = new Map<string, ChannelMessage[]>();
 const readAt = new Map<string, number>();
 const sentKeys = new Map<string, ChannelMessage>();
+const reminderStore: Reminder[] = [];
+const scheduledStore: Scheduled[] = [];
 
 function seedChannel(c: Partial<Channel> & Pick<Channel, "id" | "kind">, msgs: [Participant, string, number, Mention[]?][], read: number): void {
   const list: ChannelMessage[] = msgs.map(([sender, text, minAgo, mentions], i) => ({
@@ -265,12 +267,17 @@ export const mockClient = {
         const start = cursor ? Number(cursor) || 0 : 0;
         const items = all.slice(start, start + 30);
         const next = start + 30 < all.length ? String(start + 30) : null;
-        const page: MessagesPage = { items, next_cursor: next, directory: directory() };
+        const page: MessagesPage = {
+          items,
+          next_cursor: next,
+          directory: directory(),
+          readers: [{ kind: "user", id: PRIYA.id, name: PRIYA.name, last_read_at: ago(1) }],
+        };
         return page;
       }
       case "cb.sendChannelMessage": {
         needWrite("send messages");
-        const b = input as { channelId: string; text: string; inReplyToId?: string; idempotencyKey: string };
+        const b = input as { channelId: string; text: string; inReplyToId?: string; idempotencyKey: string; snippet?: Snippet };
         const c = findChannel(b.channelId);
         const dup = sentKeys.get(`${b.channelId}:${b.idempotencyKey}`);
         if (dup) return dup;
@@ -285,11 +292,78 @@ export const mockClient = {
           in_reply_to_id: parent?.id ?? null,
           reply_to: parent ? { id: parent.id, sender_name: parent.sender.name, preview: parent.text.slice(0, 80) } : null,
           created_at: new Date().toISOString(),
+          snippet: b.snippet ?? null,
         };
         list.push(msg);
         chatMessages.set(c.id, list);
         sentKeys.set(`${b.channelId}:${b.idempotencyKey}`, msg);
         return msg;
+      }
+      case "cb.setTyping":
+        needWrite("show typing");
+        return { ok: true };
+      case "cb.openFile":
+        return { opened: false, reason: "unavailable" };
+      case "cb.createReminder": {
+        if (session.previewManager) throw new PanelError("preview_active", "Turn off Preview as Manager to set reminders");
+        const b = input as { resourceType: Reminder["resource_type"]; resourceId: string; channelId?: string; note?: string; remindAt: string };
+        const r: Reminder = {
+          id: `rem-${Date.now()}-${reminderStore.length}`,
+          resource_type: b.resourceType,
+          resource_id: b.resourceId,
+          channel_id: b.channelId ?? null,
+          note: b.note ?? null,
+          remind_at: b.remindAt,
+          status: "pending",
+          fired_at: null,
+          created_at: new Date().toISOString(),
+        };
+        reminderStore.push(r);
+        return r;
+      }
+      case "cb.reminders": {
+        const { status } = (input ?? {}) as { status?: string };
+        const want = status ?? "active";
+        return reminderStore
+          .filter((r) => (want === "active" ? r.status !== "dismissed" : r.status === want))
+          .sort((a, b) => Date.parse(a.remind_at) - Date.parse(b.remind_at));
+      }
+      case "cb.dismissReminder": {
+        if (session.previewManager) throw new PanelError("preview_active", "Turn off Preview as Manager to dismiss reminders");
+        const r = reminderStore.find((x) => x.id === (input as { id: string }).id);
+        if (!r) throw new PanelError("not_found", "Reminder not found");
+        r.status = "dismissed";
+        return r;
+      }
+      case "cb.scheduleMessage": {
+        needWrite("schedule messages");
+        const b = input as { channelId: string; text: string; snippet?: Snippet; inReplyToId?: string; sendAt: string };
+        findChannel(b.channelId);
+        const x: Scheduled = {
+          id: `sch-${Date.now()}-${scheduledStore.length}`,
+          channel_id: b.channelId,
+          text: b.text,
+          snippet: b.snippet ?? null,
+          in_reply_to_id: b.inReplyToId ?? null,
+          send_at: b.sendAt,
+          status: "pending",
+          error: null,
+          created_at: new Date().toISOString(),
+          sent_at: null,
+        };
+        scheduledStore.push(x);
+        return x;
+      }
+      case "cb.scheduledMessages": {
+        const { channelId } = input as { channelId: string };
+        return scheduledStore.filter((x) => x.channel_id === channelId && (x.status === "pending" || x.status === "failed"));
+      }
+      case "cb.cancelScheduledMessage": {
+        needWrite("cancel scheduled messages");
+        const x = scheduledStore.find((y) => y.id === (input as { id: string }).id);
+        if (!x || x.status !== "pending") throw new PanelError("not_found", "Scheduled message not found");
+        x.status = "cancelled";
+        return x;
       }
       case "cb.markChannelRead": {
         const { channelId } = input as { channelId: string };

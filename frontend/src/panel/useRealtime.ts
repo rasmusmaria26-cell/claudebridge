@@ -13,6 +13,10 @@ interface Options {
   onEvents: () => void;
   /** A chat channel changed (new message, new channel): refresh chat only. */
   onChannelEvents?: () => void;
+  /** A `channel.typing` event (ephemeral; never refetches anything). */
+  onTyping?: (event: { channelId: string; actor: { kind: "user" | "agent"; id: string; name: string }; state: "typing" | "processing" | "stopped" }) => void;
+  /** A `reminder.due` event: refresh reminders only. */
+  onReminderDue?: () => void;
   /** The worker answered again after not answering. */
   onRecovered: () => void;
   /** cb.ping says the signed-in state differs from what the panel shows. */
@@ -35,7 +39,24 @@ export function useRealtime(opts: Options): { connected: boolean } {
     let chatDebounce: ReturnType<typeof setTimeout> | undefined;
     const offResync = panelClient.onResync(() => ref.current.onResync());
     const offEvent = panelClient.onEvent((event) => {
-      const rt = (event as { resource_type?: unknown } | null)?.resource_type;
+      const ev = (event ?? {}) as { kind?: unknown; resource_type?: unknown; resource_id?: unknown; data?: { actor?: any; state?: unknown } };
+      if (ev.kind === "channel.typing") {
+        const a = ev.data?.actor;
+        const st = ev.data?.state;
+        if (
+          typeof ev.resource_id === "string" &&
+          a && typeof a.id === "string" && typeof a.name === "string" && (a.kind === "user" || a.kind === "agent") &&
+          (st === "typing" || st === "processing" || st === "stopped")
+        ) {
+          ref.current.onTyping?.({ channelId: ev.resource_id, actor: { kind: a.kind, id: a.id, name: a.name }, state: st });
+        }
+        return; // ephemeral: no refetch
+      }
+      if (ev.kind === "reminder.due") {
+        ref.current.onReminderDue?.();
+        return;
+      }
+      const rt = ev.resource_type;
       if (rt === "channel" && ref.current.onChannelEvents) {
         clearTimeout(chatDebounce);
         chatDebounce = setTimeout(() => ref.current.onChannelEvents?.(), CHANNEL_DEBOUNCE_MS);

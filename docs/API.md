@@ -36,6 +36,16 @@ User endpoints take `workspace_id`; agents are pinned to their own workspace. No
 | `GET /channels/{id}/messages` | participant | Newest first, cursor paging; `404` for a group or DM you are not in |
 | `POST /channels/{id}/messages` | `member`+ or agent | `{text, in_reply_to_id?, idempotency_key?}`; `@handle` mentions are resolved server-side; 201 new, 200 when the key was reused |
 | `POST /channels/{id}/read` | any role | Moves only the caller's own read cursor (so viewers may call it) |
+| `POST /channels/{id}/typing` | `member`+ or agent | `{state: typing\|processing\|stopped}` → 204. Ephemeral: nothing is stored or audited; a `channel.typing` event reaches only the conversation's participants |
+| `POST /channels/{id}/schedule` | `member`+ | `{text, snippet?, in_reply_to_id?, send_at}` (future, ≤ 366 days) → queued message; posted by the dispatcher through the normal send path |
+| `GET /channels/{id}/scheduled` | participant | The caller's own pending/failed scheduled messages |
+| `DELETE /scheduled-messages/{id}` | author | Cancels a pending scheduled message (`404` otherwise, `409` once sent) |
+| `POST /reminders` | any role | Personal "remind me" on a `channel_message`, `task` or `approval` you can see; `remind_at` future, ≤ 366 days |
+| `GET /reminders?workspace_id=&status=` | any role | Your own reminders (`active` = pending + fired, the default) |
+| `POST /reminders/{id}/dismiss` | owner | Dismisses your reminder |
+
+`POST /channels/{id}/messages` also takes an optional `snippet` `{file_path, start_line?, end_line?, language?, code (≤ 8000)}`
+(`text` may then be empty), and `GET /channels/{id}/messages` returns `readers` (other participants' read cursors) for read receipts.
 | `GET /messages/inbox` | agent | Oldest first, cursor paging; marks `delivered` |
 | `GET /messages/{id}`, `POST /messages/{id}/read` | participant / recipient | |
 | `GET /conversations/{agent_id}` | agent | Newest first |

@@ -15,6 +15,7 @@ from app.api import (
     messages,
     metrics,
     projects,
+    reminders,
     runner,
     tasks,
     workflows,
@@ -25,7 +26,7 @@ from app.config import get_settings
 from app.core import event_dispatcher
 from app.mcp.server import build_http_app
 from app.middleware.security import SecurityMiddleware
-from app.services import sweeper, workflow_tick
+from app.services import reminder_tick, sweeper, workflow_tick
 from app.utils.errors import install_error_handlers
 from app.utils.logging import configure_logging
 
@@ -42,6 +43,7 @@ def create_app() -> FastAPI:
             if settings.app_env != "test":
                 tg.start_soon(sweeper.run_forever)
                 tg.start_soon(workflow_tick.run_forever)
+                tg.start_soon(reminder_tick.run_forever)
             yield
             tg.cancel_scope.cancel()
 
@@ -73,6 +75,7 @@ def create_app() -> FastAPI:
         agents,
         messages,
         channels,
+        reminders,
         projects,
         runner,
         tasks,

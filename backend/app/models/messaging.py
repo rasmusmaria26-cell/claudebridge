@@ -180,3 +180,76 @@ class Message(Base):
 
 
 __all__ = ["CHANNEL_KINDS", "Channel", "ChannelMember", "Message"]
+
+
+class Reminder(Base):
+    """A personal "remind me" on a message, task or approval. Only its owner ever sees it."""
+
+    __tablename__ = "reminders"
+    __table_args__ = (
+        CheckConstraint(
+            "resource_type IN ('channel_message', 'task', 'approval')", name="resource_type"
+        ),
+        CheckConstraint("status IN ('pending', 'fired', 'dismissed')", name="status"),
+        # The dispatcher scans only pending rows, in due order.
+        Index(
+            "ix_reminders_remind_at_pending",
+            "remind_at",
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index("ix_reminders_user_id_workspace_id", "user_id", "workspace_id"),
+    )
+
+    id: Mapped[uuid_pk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE")
+    )
+    resource_type: Mapped[str] = mapped_column(String(24))
+    resource_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    channel_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("channels.id", ondelete="CASCADE")
+    )
+    note: Mapped[str | None] = mapped_column(String(200))
+    remind_at: Mapped[datetime] = tstz(nullable=False)
+    status: Mapped[str] = mapped_column(String(12), server_default="pending")
+    fired_at: Mapped[datetime | None] = tstz()
+    created_at: Mapped[created_ts]
+
+
+class ScheduledMessage(Base):
+    """A channel message queued to be posted later, by its author, through the normal send path."""
+
+    __tablename__ = "scheduled_messages"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'sent', 'cancelled', 'failed')", name="status"),
+        Index(
+            "ix_scheduled_messages_send_at_pending",
+            "send_at",
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index("ix_scheduled_messages_channel_id_sender_user_id", "channel_id", "sender_user_id"),
+    )
+
+    id: Mapped[uuid_pk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("channels.id", ondelete="CASCADE")
+    )
+    sender_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE")
+    )
+    text: Mapped[str] = mapped_column(Text)
+    snippet: Mapped[dict | None] = mapped_column(JSONB)
+    in_reply_to_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="SET NULL")
+    )
+    send_at: Mapped[datetime] = tstz(nullable=False)
+    status: Mapped[str] = mapped_column(String(12), server_default="pending")
+    error: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[created_ts]
+    sent_at: Mapped[datetime | None] = tstz()

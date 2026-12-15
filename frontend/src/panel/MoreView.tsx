@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { SmallButton } from "./parts";
 
 const ChevronRight = (
@@ -44,6 +45,7 @@ export default function MoreView({
   role,
   previewManager,
   multiWorkspace,
+  reminders,
   onOpenProjects,
   onOpenMessages,
   onOpenApprovals,
@@ -57,6 +59,8 @@ export default function MoreView({
   role?: "owner" | "admin" | "member" | "viewer" | null;
   previewManager?: boolean;
   multiWorkspace: boolean;
+  /** The reminders section, when there are reminders. */
+  reminders?: ReactNode;
   onOpenProjects: () => void;
   onOpenMessages: () => void;
   onOpenApprovals: () => void;
@@ -67,6 +71,7 @@ export default function MoreView({
   const canPreview = role && role !== "viewer";
   return (
     <div className="min-w-0 space-y-2.5">
+      {reminders}
       <div className="panel-card min-w-0 space-y-1.5 rounded-xl p-2.5">
         <p className="px-0.5 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
           Activity & Controls

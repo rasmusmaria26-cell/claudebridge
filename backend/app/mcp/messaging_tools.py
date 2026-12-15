@@ -1,6 +1,6 @@
 import time
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import anyio
 from mcp.server.mcpserver import MCPServer
@@ -8,7 +8,7 @@ from pydantic import Field
 
 from app.mcp.context import with_agent
 from app.models.enums import Priority
-from app.schemas.channels import MentionItem
+from app.schemas.channels import MentionItem, Snippet
 from app.schemas.messages import MessageOut, SendResponse
 from app.services import channel_service, message_service
 from app.services.actor import Actor
@@ -185,11 +185,14 @@ def register(mcp: MCPServer) -> None:
     @mcp.tool()
     async def post_to_channel(
         channel_id: uuid.UUID,
-        text: Annotated[str, Field(min_length=1, max_length=16000)],
+        text: Annotated[str, Field(max_length=16000)] = "",
         in_reply_to_id: uuid.UUID | None = None,
         idempotency_key: Annotated[str | None, Field(max_length=128)] = None,
+        snippet: Snippet | None = None,
     ) -> dict:
         """Post to a channel, group or DM. `@name` mentions a teammate or agent, `@channel` everyone.
+        Optionally attach a code `snippet` ({file_path, start_line, end_line, language, code}) so
+        readers get the exact file and lines. Text may be empty only when a snippet is attached.
         Re-sending with the same idempotency_key returns the original instead of posting twice."""
         return await with_agent(
             lambda db, agent: channel_service.post_message(
@@ -199,8 +202,22 @@ def register(mcp: MCPServer) -> None:
                 text=text,
                 in_reply_to_id=in_reply_to_id,
                 idempotency_key=idempotency_key,
+                snippet=snippet,
             ).message.model_dump(mode="json")
         )
+
+    @mcp.tool()
+    async def set_channel_typing(
+        channel_id: uuid.UUID, state: Literal["typing", "processing", "stopped"]
+    ) -> dict:
+        """Show teammates that you are working on a reply ("processing") in a channel or DM, then send
+        "stopped" (or just post). Ephemeral: nothing is stored."""
+
+        def run(db, agent):
+            channel_service.set_typing(db, Actor(agent=agent), channel_id, state)
+            return {"ok": True}
+
+        return await with_agent(run)
 
     @mcp.tool()
     async def get_mentions(

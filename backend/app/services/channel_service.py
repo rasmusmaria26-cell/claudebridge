@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import event_dispatcher
 from app.models import (
     Agent,
     Channel,
@@ -42,7 +43,9 @@ from app.schemas.channels import (
     LastMessage,
     Mention,
     Participant,
+    Reader,
     ReplyPreview,
+    Snippet,
 )
 from app.services import access, agent_service, audit_service
 from app.services.actor import Actor
@@ -194,6 +197,25 @@ def _sender(m: Message, users: dict, agents: dict) -> Participant:
 def _text(m: Message) -> str:
     t = (m.content or {}).get("text")
     return t if isinstance(t, str) else ""
+
+
+def _snippet(m: Message) -> Snippet | None:
+    raw = (m.content or {}).get("snippet")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return Snippet(**raw)
+    except ValueError:
+        return None
+
+
+def _summary(m: Message) -> str:
+    """One-line text for previews: the message text, or the attached file for a code-only message."""
+    text = _text(m)
+    if text.strip():
+        return text
+    snip = _snippet(m)
+    return f"[code] {snip.file_path}" if snip else ""
 
 
 def _preview(text: str, limit: int) -> str:
@@ -406,7 +428,7 @@ def list_channels(db: Session, actor: Actor, workspace_id: uuid.UUID) -> list[Ch
                         id=lm.id,
                         created_at=lm.created_at,
                         sender=_sender(lm, users, agents),
-                        preview=_preview(_text(lm), PREVIEW_CHARS),
+                        preview=_preview(_summary(lm), PREVIEW_CHARS),
                     )
                     if lm
                     else None
@@ -674,11 +696,12 @@ def _message_outs(db: Session, rows: list[Message]) -> list[ChannelMessageOut]:
                     ReplyPreview(
                         id=reply.id,
                         sender_name=_sender(reply, users, agents).name,
-                        preview=_preview(_text(reply), REPLY_PREVIEW_CHARS),
+                        preview=_preview(_summary(reply), REPLY_PREVIEW_CHARS),
                     )
                     if reply
                     else None
                 ),
+                snippet=_snippet(m),
                 created_at=m.created_at,
             )
         )
@@ -730,10 +753,11 @@ def post_message(
     text: str,
     in_reply_to_id: uuid.UUID | None = None,
     idempotency_key: str | None = None,
+    snippet: Snippet | None = None,
 ) -> PostResult:
     channel, role = _load_visible(db, actor, channel_id)
     _require_writer(role)
-    if not text.strip():
+    if not text.strip() and snippet is None:
         raise AppError("Message cannot be empty", code="empty_message")
     if idempotency_key:
         prior = _find_by_key(db, actor, idempotency_key)
@@ -762,7 +786,7 @@ def post_message(
         sender_agent_id=agent_id,
         receiver_user_id=receiver_user_id,
         in_reply_to_id=in_reply_to_id,
-        content={"text": text},
+        content={"text": text, **({"snippet": snippet.model_dump()} if snippet else {})},
         mentions=resolve_mentions(db, channel, text),
         idempotency_key=idempotency_key,
     )
@@ -801,6 +825,60 @@ def channel_messages(
     limit: int = 50,
     cursor: str | None = None,
 ) -> tuple[list[ChannelMessageOut], str | None]:
+    items, next_cursor, _ = channel_messages_with_readers(
+        db, actor, channel_id, limit=limit, cursor=cursor, with_readers=False
+    )
+    return items, next_cursor
+
+
+def readers_of(db: Session, actor: Actor, channel: Channel) -> list[Reader]:
+    """Other participants' read cursors. Only reachable after `_load_visible`, so only participants
+    of a private conversation (or workspace members for a public channel) ever see them."""
+    user_id, agent_id = _me(actor)
+    q = select(ChannelMember).where(
+        ChannelMember.channel_id == channel.id, ChannelMember.last_read_at.is_not(None)
+    )
+    rows = [
+        r
+        for r in db.scalars(q)
+        if (r.user_id is None or r.user_id != user_id)
+        and (r.agent_id is None or r.agent_id != agent_id)
+    ]
+    users, agents = _names(
+        db, {r.user_id for r in rows if r.user_id}, {r.agent_id for r in rows if r.agent_id}
+    )
+    out = []
+    for r in rows:
+        if r.user_id:
+            out.append(
+                Reader(
+                    kind="user",
+                    id=r.user_id,
+                    name=users.get(r.user_id, "Teammate"),
+                    last_read_at=r.last_read_at,
+                )
+            )
+        else:
+            out.append(
+                Reader(
+                    kind="agent",
+                    id=r.agent_id,
+                    name=agents.get(r.agent_id, "agent"),
+                    last_read_at=r.last_read_at,
+                )
+            )
+    return sorted(out, key=lambda x: x.last_read_at, reverse=True)
+
+
+def channel_messages_with_readers(
+    db: Session,
+    actor: Actor,
+    channel_id: uuid.UUID,
+    *,
+    limit: int = 50,
+    cursor: str | None = None,
+    with_readers: bool = True,
+) -> tuple[list[ChannelMessageOut], str | None, list[Reader]]:
     channel, _ = _load_visible(db, actor, channel_id)
     limit = max(1, min(limit, MAX_PAGE))
     q = select(Message).where(Message.channel_id == channel.id)
@@ -812,9 +890,50 @@ def channel_messages(
     )
     more = len(rows) > limit
     rows = rows[:limit]
-    return _message_outs(db, rows), (
-        encode_cursor(rows[-1].created_at, rows[-1].id) if more else None
+    readers = readers_of(db, actor, channel) if with_readers else []
+    return (
+        _message_outs(db, rows),
+        encode_cursor(rows[-1].created_at, rows[-1].id) if more else None,
+        readers,
     )
+
+
+def set_typing(db: Session, actor: Actor, channel_id: uuid.UUID, state: str) -> None:
+    """Ephemeral "is typing / processing" signal: no audit row and nothing stored, only a live event
+    for the people who may see the conversation. Writers only, like posting."""
+    channel, role = _load_visible(db, actor, channel_id)
+    _require_writer(role)
+    user_id, agent_id = _me(actor)
+    if user_id:
+        name = db.scalar(select(User.display_name).where(User.id == user_id)) or "Teammate"
+    else:
+        name = actor.agent.name
+    audience = None
+    if channel.kind != "channel":
+        audience = list(
+            db.scalars(
+                select(ChannelMember.user_id).where(
+                    ChannelMember.channel_id == channel.id, ChannelMember.user_id.is_not(None)
+                )
+            )
+        )
+    event_dispatcher.notify(
+        db,
+        channel.workspace_id,
+        "channel.typing",
+        "channel",
+        channel.id,
+        {
+            "actor": {
+                "kind": "user" if user_id else "agent",
+                "id": str(user_id or agent_id),
+                "name": name,
+            },
+            "state": state,
+        },
+        audience=audience,
+    )
+    db.commit()
 
 
 def mark_read(db: Session, actor: Actor, channel_id: uuid.UUID) -> tuple[uuid.UUID, datetime]:

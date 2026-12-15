@@ -1,5 +1,22 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { COUNTER_FROM, MAX_MESSAGE, newIdempotencyKey, type Directory } from "./chatTypes";
+import {
+  COUNTER_FROM,
+  MAX_MESSAGE,
+  MAX_SNIPPET_CODE,
+  MAX_SNIPPET_PATH,
+  TYPING_THROTTLE_MS,
+  inMinutes,
+  languageOf,
+  localInputToIso,
+  looksLikeCode,
+  newIdempotencyKey,
+  parseFileRef,
+  snippetRef,
+  tomorrowNine,
+  whenLabel,
+  type Directory,
+  type Snippet,
+} from "./chatTypes";
 import { toPanelError } from "./client";
 import { SmallButton } from "./parts";
 
@@ -18,23 +35,69 @@ interface Option {
 const MENTION_RE = /(^|\s)@([A-Za-z0-9._-]*)$/;
 const MAX_OPTIONS = 6;
 
+interface SnipDraft {
+  path: string;
+  start: string;
+  end: string;
+  code: string;
+}
+const EMPTY_SNIP: SnipDraft = { path: "", start: "", end: "", code: "" };
+
+/** The draft as the API's snippet, or why it is not valid yet. */
+function buildSnippet(d: SnipDraft): { snippet?: Snippet; error?: string } {
+  // "src/auth.ts:10-28" typed into the path box counts as path + lines.
+  const ref = parseFileRef(d.path);
+  if (ref) d = { ...d, path: ref.path, start: d.start || (ref.start ? String(ref.start) : ""), end: d.end || (ref.end ? String(ref.end) : "") };
+  const path = d.path.trim();
+  if (!path && !d.code.trim()) return {};
+  if (!path) return { error: "Add the file path" };
+  if (path.length > MAX_SNIPPET_PATH) return { error: `Keep the path under ${MAX_SNIPPET_PATH} characters` };
+  if (!d.code.trim()) return { error: "Paste the code" };
+  if (d.code.length > MAX_SNIPPET_CODE) return { error: `Keep the code under ${MAX_SNIPPET_CODE} characters` };
+  const start = d.start.trim() ? Number(d.start) : undefined;
+  const end = d.end.trim() ? Number(d.end) : undefined;
+  if (start !== undefined && (!Number.isInteger(start) || start < 1)) return { error: "Start line must be 1 or more" };
+  if (end !== undefined && start === undefined) return { error: "Add a start line too" };
+  if (end !== undefined && (!Number.isInteger(end) || end < (start ?? 1))) return { error: "End line must not be before the start" };
+  const language = languageOf(path);
+  return { snippet: { file_path: path, ...(start !== undefined ? { start_line: start } : {}), ...(end !== undefined ? { end_line: end } : {}), ...(language ? { language } : {}), code: d.code } };
+}
+
 export default function Composer({
   writable,
   directory,
   meId,
   replyTo,
+  prefill,
   onClearReply,
   onSend,
+  onTyping,
+  onSchedule,
 }: {
   writable: boolean;
   directory: Directory | null;
   meId: string | null;
   replyTo: ReplyTarget | null;
+  /** Starts the draft with this text (for "Ask in chat"). */
+  prefill?: string;
   onClearReply: () => void;
   /** Resolves when the message is stored; rejects to keep the draft and show a retry. */
-  onSend: (text: string, inReplyToId: string | undefined, idempotencyKey: string) => Promise<void>;
+  onSend: (text: string, inReplyToId: string | undefined, idempotencyKey: string, snippet?: Snippet) => Promise<void>;
+  /** Best-effort typing signal; throttled here. Omit to send none. */
+  onTyping?: (state: "typing" | "stopped") => void;
+  /** Queues the draft for later (ISO UTC). Omit to hide "Later". */
+  onSchedule?: (text: string, snippet: Snippet | undefined, inReplyToId: string | undefined, sendAtIso: string) => Promise<void>;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(prefill ?? "");
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [snip, setSnip] = useState<SnipDraft>(EMPTY_SNIP);
+  const [schedOpen, setSchedOpen] = useState(false);
+  const [customAt, setCustomAt] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const lastTyping = useRef(0);
+  const typingOn = useRef(false);
+  const typingCb = useRef(onTyping);
+  typingCb.current = onTyping;
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
   const [closed, setClosed] = useState(false);
@@ -44,6 +107,23 @@ export default function Composer({
   // One key per compose attempt: a retry of the same text reuses it, so a lost answer cannot double-post.
   const attempt = useRef<{ key: string; text: string } | null>(null);
   const listId = useId();
+
+  function notifyTyping() {
+    if (!typingCb.current || !writable) return;
+    const now = Date.now();
+    if (now - lastTyping.current >= TYPING_THROTTLE_MS) {
+      lastTyping.current = now;
+      typingOn.current = true;
+      typingCb.current("typing");
+    }
+  }
+  function stopTyping() {
+    if (!typingOn.current) return;
+    typingOn.current = false;
+    lastTyping.current = 0;
+    typingCb.current?.("stopped");
+  }
+  useEffect(() => () => stopTyping(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const el = ref.current;
@@ -84,24 +164,91 @@ export default function Composer({
     });
   }
 
+  const built = buildSnippet(snip);
+  const hasSnippet = !!built.snippet;
+
+  function clearDraft() {
+    setText("");
+    setCaret(0);
+    setSnip(EMPTY_SNIP);
+    setAttachOpen(false);
+    setSchedOpen(false);
+    setCustomAt("");
+    attempt.current = null;
+    stopTyping();
+  }
+
   async function submit() {
     const body = text.trim();
-    if (!body || sending || !writable) return;
-    if (!attempt.current || attempt.current.text !== body) attempt.current = { key: newIdempotencyKey(), text: body };
+    if ((!body && !hasSnippet) || sending || !writable) return;
+    if (built.error) {
+      setAttachOpen(true);
+      return setError(built.error);
+    }
+    const sig = `${body}\u0000${built.snippet ? JSON.stringify(built.snippet) : ""}`;
+    if (!attempt.current || attempt.current.text !== sig) attempt.current = { key: newIdempotencyKey(), text: sig };
     const { key } = attempt.current;
     setSending(true);
     setError(null);
+    setNotice(null);
     try {
-      await onSend(body, replyTo?.id, key);
-      setText("");
-      setCaret(0);
-      attempt.current = null;
+      await onSend(body, replyTo?.id, key, built.snippet);
+      clearDraft();
       onClearReply();
     } catch (e) {
       setError(toPanelError(e).message); // the draft stays exactly as typed
     } finally {
       setSending(false);
     }
+  }
+
+  async function schedule(iso: string | null) {
+    const body = text.trim();
+    if (!onSchedule || sending || !writable) return;
+    if (!body && !hasSnippet) return setError("Write a message to schedule");
+    if (built.error) {
+      setAttachOpen(true);
+      return setError(built.error);
+    }
+    if (!iso) return setError("Pick a date and time");
+    if (Date.parse(iso) <= Date.now() + 30_000) return setError("Pick a time in the future");
+    setSending(true);
+    setError(null);
+    try {
+      await onSchedule(body, built.snippet, replyTo?.id, iso);
+      clearDraft();
+      onClearReply();
+      setNotice(`Scheduled for ${whenLabel(iso)}`);
+    } catch (e) {
+      setError(toPanelError(e).message);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const pasted = e.clipboardData.getData("text");
+    if (!pasted) return;
+    const ref = parseFileRef(pasted);
+    if (ref) {
+      e.preventDefault();
+      setSnip((d) => ({ ...d, path: ref.path, start: ref.start ? String(ref.start) : d.start, end: ref.end ? String(ref.end) : d.end }));
+      setAttachOpen(true);
+      return;
+    }
+    if (!hasSnippet && !snip.code && looksLikeCode(pasted)) {
+      e.preventDefault();
+      setSnip((d) => ({ ...d, code: pasted.replace(/\s+$/, "") }));
+      setAttachOpen(true);
+    }
+  }
+
+  /** Splits "src/auth.ts:10-28" into the path and line boxes (on blur, so typing is never interrupted). */
+  function normalizePath() {
+    setSnip((d) => {
+      const ref = parseFileRef(d.path);
+      return ref ? { ...d, path: ref.path, start: ref.start ? String(ref.start) : d.start, end: ref.end ? String(ref.end) : d.end } : d;
+    });
   }
 
   if (!writable) {
@@ -157,7 +304,102 @@ export default function Composer({
           </SmallButton>
         </div>
       )}
-      <div className="flex min-w-0 items-end gap-1.5">
+      {notice && (
+        <p role="status" className="min-w-0 break-words text-[10.5px] text-ok">
+          {notice}
+        </p>
+      )}
+      {attachOpen && (
+        <div role="group" aria-label="Attach code" className="min-w-0 space-y-1 rounded-lg border border-line2 bg-surface/60 p-1.5">
+          <input
+            aria-label="File path"
+            value={snip.path}
+            placeholder="src/auth.ts or src/auth.ts:10-28"
+            maxLength={MAX_SNIPPET_PATH + 20}
+            onChange={(e) => setSnip((d) => ({ ...d, path: e.target.value }))}
+            onBlur={normalizePath}
+            className="w-full min-w-0 rounded-md border border-line2 bg-canvas/70 px-1.5 py-1 font-mono text-[10.5px] text-ink placeholder:text-faint"
+          />
+          <div className="flex min-w-0 items-center gap-1">
+            <input
+              aria-label="Start line"
+              inputMode="numeric"
+              value={snip.start}
+              placeholder="From"
+              onChange={(e) => setSnip((d) => ({ ...d, start: e.target.value.replace(/\D/g, "").slice(0, 7) }))}
+              className="min-w-0 flex-1 rounded-md border border-line2 bg-canvas/70 px-1.5 py-1 text-[10.5px] text-ink placeholder:text-faint"
+            />
+            <span aria-hidden="true" className="shrink-0 text-[10px] text-faint">
+              –
+            </span>
+            <input
+              aria-label="End line"
+              inputMode="numeric"
+              value={snip.end}
+              placeholder="To"
+              onChange={(e) => setSnip((d) => ({ ...d, end: e.target.value.replace(/\D/g, "").slice(0, 7) }))}
+              className="min-w-0 flex-1 rounded-md border border-line2 bg-canvas/70 px-1.5 py-1 text-[10.5px] text-ink placeholder:text-faint"
+            />
+          </div>
+          <textarea
+            aria-label="Code"
+            value={snip.code}
+            rows={4}
+            wrap="off"
+            placeholder="Paste the code"
+            onChange={(e) => setSnip((d) => ({ ...d, code: e.target.value }))}
+            className="max-h-32 w-full min-w-0 resize-y overflow-auto whitespace-pre rounded-md border border-line2 bg-canvas/70 px-1.5 py-1 font-mono text-[10.5px] leading-snug text-ink placeholder:text-faint"
+          />
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className={`min-w-0 flex-1 truncate text-[10px] tabular-nums ${snip.code.length > MAX_SNIPPET_CODE ? "text-bad" : "text-faint"}`}>
+              {hasSnippet && built.snippet ? snippetRef({ file_path: built.snippet.file_path, start_line: built.snippet.start_line, end_line: built.snippet.end_line }) : `${snip.code.length}/${MAX_SNIPPET_CODE}`}
+            </span>
+            <SmallButton
+              variant="ghost"
+              className="h-6 px-1.5 text-[10.5px]"
+              onClick={() => {
+                setSnip(EMPTY_SNIP);
+                setAttachOpen(false);
+              }}
+            >
+              Remove
+            </SmallButton>
+          </div>
+        </div>
+      )}
+      {!attachOpen && hasSnippet && built.snippet && (
+        <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-line2 bg-surface/60 px-2 py-1 text-[10.5px] text-muted">
+          <span className="min-w-0 flex-1 truncate font-mono" title={snippetRef(built.snippet)}>
+            {snippetRef(built.snippet)}
+          </span>
+          <button type="button" aria-label="Edit attached code" onClick={() => setAttachOpen(true)} className="shrink-0 cursor-pointer px-1 text-faint hover:text-ink">
+            Edit
+          </button>
+        </div>
+      )}
+      {schedOpen && onSchedule && (
+        <div role="group" aria-label="Schedule send" className="min-w-0 space-y-1 rounded-lg border border-line2 bg-surface/60 p-1.5">
+          <div className="flex min-w-0 flex-wrap gap-1">
+            <SmallButton disabled={sending} className="h-6 px-2 text-[10.5px]" onClick={() => void schedule(inMinutes(60))}>
+              In 1h
+            </SmallButton>
+            <SmallButton disabled={sending} className="h-6 px-2 text-[10.5px]" onClick={() => void schedule(tomorrowNine())}>
+              Tomorrow 9:00 AM
+            </SmallButton>
+          </div>
+          <input
+            type="datetime-local"
+            aria-label="Send at"
+            value={customAt}
+            onChange={(e) => setCustomAt(e.target.value)}
+            className="w-full min-w-0 rounded-md border border-line2 bg-canvas/70 px-1.5 py-1 text-[10.5px] text-ink"
+          />
+          <SmallButton variant="primary" disabled={sending || !customAt} className="h-6 w-full px-2 text-[10.5px]" onClick={() => void schedule(localInputToIso(customAt))}>
+            Schedule
+          </SmallButton>
+        </div>
+      )}
+      <div className="min-w-0">
         <textarea
           ref={ref}
           value={text}
@@ -169,7 +411,11 @@ export default function Composer({
           aria-activedescendant={pickerOpen ? `${listId}-${active}` : undefined}
           placeholder="Write a message"
           disabled={sending}
+          onBlur={stopTyping}
+          onPaste={onPaste}
           onChange={(e) => {
+            if (e.target.value.trim()) notifyTyping();
+            else stopTyping();
             setText(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);
             setActive(0);
@@ -204,9 +450,26 @@ export default function Composer({
               void submit();
             }
           }}
-          className="max-h-24 min-h-[30px] min-w-0 flex-1 resize-none rounded-lg border border-line2 bg-canvas/70 px-2 py-1.5 text-[11.5px] leading-snug text-ink placeholder:text-faint disabled:opacity-60"
+          className="max-h-24 min-h-[30px] w-full min-w-0 resize-none rounded-lg border border-line2 bg-canvas/70 px-2 py-1.5 text-[11.5px] leading-snug text-ink placeholder:text-faint disabled:opacity-60"
         />
-        <SmallButton variant="primary" aria-label="Send message" disabled={sending || !text.trim()} onClick={() => void submit()} className="h-[30px] shrink-0">
+      </div>
+      <div className="flex min-w-0 items-center gap-1">
+        <SmallButton
+          aria-label="Attach code"
+          aria-pressed={attachOpen}
+          title="Attach code"
+          onClick={() => setAttachOpen((v) => !v)}
+          className="h-7 w-8 shrink-0 px-0 font-mono"
+        >
+          {"{}"}
+        </SmallButton>
+        {onSchedule && (
+          <SmallButton aria-label="Schedule send" aria-pressed={schedOpen} title="Schedule send" onClick={() => setSchedOpen((v) => !v)} className="h-7 shrink-0 px-2">
+            Later
+          </SmallButton>
+        )}
+        <span className="min-w-0 flex-1" />
+        <SmallButton variant="primary" aria-label="Send message" disabled={sending || (!text.trim() && !hasSnippet)} onClick={() => void submit()} className="h-7 shrink-0">
           {sending ? "…" : "Send"}
         </SmallButton>
       </div>

@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import BrandMark from "../components/BrandMark";
 import { Dot, Pill, toneFor } from "../components/ui";
 import type { Agent, Approval, Message, Overview, Project, Task } from "../types/api";
 import ApprovalsView from "./ApprovalsView";
 import BotMessages from "./BotMessages";
 import { agentInfoMap } from "./chatParts";
-import { totalUnread, type Channel, type Directory } from "./chatTypes";
+import { channelTitle, totalUnread, type Channel, type Directory, type Reminder } from "./chatTypes";
+import { RemindersList } from "./collab";
 import ChatView from "./ChatView";
 import ContextBadge from "./ContextBadge";
 import LiveAgents from "./LiveAgents";
@@ -20,7 +21,7 @@ import SignIn from "./SignIn";
 import TaskDetailView from "./TaskDetailView";
 import TasksView from "./TasksView";
 import TeamPulse from "./TeamPulse";
-import ThreadView from "./ThreadView";
+import ThreadView, { type TypingEvent } from "./ThreadView";
 import { useRealtime } from "./useRealtime";
 import { useResource } from "./useResource";
 import { useSession } from "./useSession";
@@ -38,7 +39,8 @@ type Route =
   | { kind: "projects" }
   | { kind: "thread"; channelId: string }
   | { kind: "chat-new" }
-  | { kind: "chat-new-dm" };
+  | { kind: "chat-new-dm" }
+  | { kind: "ask-pick" };
 
 export default function PanelApp() {
   const sess = useSession();
@@ -49,6 +51,12 @@ export default function PanelApp() {
   const [chatTick, setChatTick] = useState(0);
   const bumpChat = useCallback(() => setChatTick((n) => n + 1), []);
   const [threadSeed, setThreadSeed] = useState<Channel | null>(null);
+  // Typing is ephemeral: the latest event is handed to the open thread, nothing is refetched.
+  const [typingEvent, setTypingEvent] = useState<TypingEvent | null>(null);
+  const typingSeq = useRef(0);
+  const [reminderTick, setReminderTick] = useState(0);
+  const bumpReminders = useCallback(() => setReminderTick((n) => n + 1), []);
+  const [askPrefill, setAskPrefill] = useState<string | null>(null);
 
   const [tab, setTab] = useState<Tab>("pulse");
   const [route, setRoute] = useState<Route>(null);
@@ -64,6 +72,8 @@ export default function PanelApp() {
     setProjectFilter("");
     setSelectedBotId("");
     setThreadSeed(null);
+    setTypingEvent(null);
+    setAskPrefill(null);
   }, [workspaceId]);
 
   const active = !!workspaceId && !switching;
@@ -80,6 +90,9 @@ export default function PanelApp() {
   const needMessages = active && (tab === "more" || route?.kind === "messages");
   const needApprovals = active && (tab === "pulse" || tab === "more" || route?.kind === "approvals");
 
+  const needReminders = active && (tab === "pulse" || tab === "more") && route === null;
+  const reminders = useResource<Reminder[]>("cb.reminders", needReminders, key, tick + reminderTick);
+
   const allTasks = useResource<{ items: Task[] } | Task[]>("cb.tasks", needTasks, key, tick);
   const projects = useResource<Project[]>("cb.projects", needProjects, key, tick);
   const messages = useResource<{ items: Message[] } | Message[]>("cb.messages", needMessages, key, tick);
@@ -94,6 +107,8 @@ export default function PanelApp() {
     },
     onEvents: bump,
     onChannelEvents: bumpChat,
+    onTyping: (e) => setTypingEvent({ seq: ++typingSeq.current, ...e }),
+    onReminderDue: bumpReminders,
     onRecovered: () => {
       void refresh();
       bump();
@@ -121,6 +136,15 @@ export default function PanelApp() {
   const current = session?.signedIn ? session.workspaces.find((w) => w.id === session.workspaceId) : undefined;
   const showWorkspaceChrome = !!(session?.signedIn && session.workspaceId && !switching);
   const writable = canReview(session?.role, session?.previewManager);
+  // Reminders are personal: a viewer may set them, Preview as Manager may not.
+  const canRemind = !!session?.role && !session?.previewManager;
+  const reminderList = Array.isArray(reminders.data) ? reminders.data : [];
+  const remindersBlock =
+    reminderList.length > 0 ? (
+      <Section title="Reminders" aside={reminderList.length}>
+        <RemindersList reminders={reminderList} canAct={canRemind} onChanged={reminders.reload} />
+      </Section>
+    ) : null;
 
   const navTabs: { id: Tab; label: string; count?: number }[] = [
     { id: "pulse", label: "Pulse" },
@@ -158,9 +182,13 @@ export default function PanelApp() {
         me={me}
         writable={writable}
         agents={agentList}
+        canRemind={canRemind}
+        typing={typingEvent}
+        prefill={askPrefill ?? undefined}
         chatTick={chatTick}
         onBack={() => {
           setRoute(null);
+          setAskPrefill(null);
           channels.reload();
         }}
         onRead={channels.reload}
@@ -240,7 +268,52 @@ export default function PanelApp() {
         previewManager={session.previewManager}
         onBack={() => setRoute(null)}
         onChanged={bump}
+        onAskInChat={(text) => {
+          setAskPrefill(text);
+          setRoute({ kind: "ask-pick" });
+        }}
       />
+    );
+  } else if (route?.kind === "ask-pick") {
+    body = (
+      <div className="min-w-0 space-y-2.5">
+        <SubHeader
+          title="Ask in chat"
+          onBack={() => {
+            setAskPrefill(null);
+            setRoute(null);
+          }}
+        />
+        <Section title="Where to ask">
+          {channels.data ? (
+            channelList.length > 0 ? (
+              <ul className="min-w-0 space-y-1.5">
+                {channelList.map((c) => (
+                  <li key={c.id} className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setThreadSeed(null);
+                        setRoute({ kind: "thread", channelId: c.id });
+                      }}
+                      className="panel-row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-ink"
+                    >
+                      <span className="min-w-0 flex-1 truncate">{channelTitle(c)}</span>
+                      <span className="shrink-0 text-[10px] text-faint">{c.kind === "channel" ? "channel" : c.kind === "group" ? "group" : "DM"}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[11px] text-muted">No conversations yet.</p>
+            )
+          ) : channels.error ? (
+            <ErrorBox error={channels.error} onRetry={channels.reload} />
+          ) : (
+            <Loading label="Loading conversations" />
+          )}
+        </Section>
+      </div>
     );
   } else if (route?.kind === "new-task") {
     body = (
@@ -339,6 +412,7 @@ export default function PanelApp() {
         role={session.role}
         previewManager={session.previewManager}
         multiWorkspace={session.workspaces.length > 1}
+        reminders={remindersBlock}
         onOpenMessages={() => setRoute({ kind: "messages" })}
         onOpenApprovals={() => setRoute({ kind: "approvals" })}
         onTogglePreview={(on) => void sess.setPreview(on)}
@@ -361,6 +435,7 @@ export default function PanelApp() {
             <span className="shrink-0 font-semibold">Review ›</span>
           </button>
         )}
+        {remindersBlock}
         <Section title="Needs review" aside={queue.data ? queueList.length : undefined}>
           {queue.error ? (
             <ErrorBox error={queue.error} onRetry={queue.reload} />
@@ -370,6 +445,7 @@ export default function PanelApp() {
               agents={agentList}
               role={session.role}
               previewManager={session.previewManager}
+              canRemind={canRemind}
               onReviewed={bump}
             />
           ) : (

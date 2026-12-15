@@ -160,26 +160,172 @@ export function parseOpenDmInput(input: unknown): OpenDmInput {
   return hasUser ? { user_id: requireUuid("userId", o.userId) } : { agent_id: requireUuid("agentId", o.agentId) };
 }
 
+export interface Snippet {
+  file_path: string;
+  start_line?: number;
+  end_line?: number;
+  language?: string;
+  code: string;
+}
+
 export interface SendChannelMessageInput {
   channelId: string;
   text: string;
+  snippet?: Snippet;
   in_reply_to_id?: string;
   idempotency_key: string;
 }
 
+export const MAX_SNIPPET_CODE = 8000;
+export const MAX_FILE_PATH = 500;
+const LANGUAGE_RE = /^[A-Za-z0-9_+#.-]{1,32}$/;
+const MAX_LINE = 10_000_000;
+
+function lineNumber(name: string, v: unknown): number {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > MAX_LINE) throw invalid(`${name} must be a whole number of 1 or more`);
+  return v;
+}
+
+/** A code snippet attached to a message; `null`/`undefined` means none. */
+export function parseSnippet(v: unknown): Snippet | undefined {
+  if (v === undefined || v === null) return undefined;
+  const o = requireObject(v, ["file_path", "start_line", "end_line", "language", "code"]);
+  const file_path = requireString("snippet.file_path", o.file_path, MAX_FILE_PATH, 1);
+  if (/[\u0000-\u001f\u007f]/.test(file_path)) throw invalid("snippet.file_path contains control characters");
+  const code = requireString("snippet.code", o.code, MAX_SNIPPET_CODE, 1);
+  const out: Snippet = { file_path, code };
+  if (o.start_line !== undefined && o.start_line !== null) out.start_line = lineNumber("snippet.start_line", o.start_line);
+  if (o.end_line !== undefined && o.end_line !== null) {
+    out.end_line = lineNumber("snippet.end_line", o.end_line);
+    if (out.start_line === undefined) throw invalid("snippet.end_line needs snippet.start_line");
+    if (out.end_line < out.start_line) throw invalid("snippet.end_line cannot be before snippet.start_line");
+  }
+  if (o.language !== undefined && o.language !== null && o.language !== "") {
+    if (typeof o.language !== "string" || !LANGUAGE_RE.test(o.language)) throw invalid("snippet.language is not valid");
+    out.language = o.language;
+  }
+  return out;
+}
+
 export function parseSendChannelMessageInput(input: unknown): SendChannelMessageInput {
-  const o = requireObject(input, ["channelId", "text", "inReplyToId", "idempotencyKey"]);
+  const o = requireObject(input, ["channelId", "text", "snippet", "inReplyToId", "idempotencyKey"]);
   const channelId = requireUuid("channelId", o.channelId);
-  const text = requireString("text", o.text, MAX_MESSAGE_TEXT, 1);
-  if (!text.trim()) throw invalid("text cannot be blank");
+  const snippet = parseSnippet(o.snippet);
+  const text = snippet && o.text === "" ? "" : requireString("text", o.text, MAX_MESSAGE_TEXT, 1);
+  if (!snippet && !text.trim()) throw invalid("text cannot be blank");
   const in_reply_to_id = o.inReplyToId === undefined || o.inReplyToId === null || o.inReplyToId === "" ? undefined : requireUuid("inReplyToId", o.inReplyToId);
   if (typeof o.idempotencyKey !== "string" || !IDEMPOTENCY_KEY_RE.test(o.idempotencyKey)) {
     throw invalid("idempotencyKey must be 8-128 characters of letters, digits, - or _");
   }
-  return { channelId, text, ...(in_reply_to_id ? { in_reply_to_id } : {}), idempotency_key: o.idempotencyKey };
+  return { channelId, text, ...(snippet ? { snippet } : {}), ...(in_reply_to_id ? { in_reply_to_id } : {}), idempotency_key: o.idempotencyKey };
 }
 
 export function parseMarkChannelReadInput(input: unknown): { channelId: string } {
   const o = requireObject(input, ["channelId"]);
   return { channelId: requireUuid("channelId", o.channelId) };
+}
+
+// ---- typing, reminders, scheduled messages, open file ----
+
+export const TYPING_STATES = ["typing", "processing", "stopped"] as const;
+export const REMINDER_TYPES = ["channel_message", "task", "approval"] as const;
+export const REMINDER_STATUSES = ["pending", "fired", "dismissed", "active"] as const;
+const MAX_NOTE = 200;
+const MAX_AHEAD_MS = 366 * 24 * 3600 * 1000;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** An ISO-8601 timestamp with an explicit offset, in the future (with a small clock allowance) and within a year. */
+export function requireFutureTime(name: string, v: unknown, now: number = Date.now()): string {
+  if (typeof v !== "string" || v.length > 40 || !ISO_RE.test(v)) throw invalid(`${name} must be an ISO date-time with a time zone`);
+  const ms = Date.parse(v);
+  if (!Number.isFinite(ms)) throw invalid(`${name} is not a valid date`);
+  if (ms <= now - 30_000) throw invalid(`${name} must be in the future`);
+  if (ms > now + MAX_AHEAD_MS) throw invalid(`${name} must be within a year`);
+  return new Date(ms).toISOString();
+}
+
+export function parseSetTypingInput(input: unknown): { channelId: string; state: (typeof TYPING_STATES)[number] } {
+  const o = requireObject(input, ["channelId", "state"]);
+  if (typeof o.state !== "string" || !(TYPING_STATES as readonly string[]).includes(o.state)) throw invalid("state must be typing, processing or stopped");
+  return { channelId: requireUuid("channelId", o.channelId), state: o.state as (typeof TYPING_STATES)[number] };
+}
+
+export interface CreateReminderInput {
+  resource_type: (typeof REMINDER_TYPES)[number];
+  resource_id: string;
+  channel_id?: string;
+  note?: string;
+  remind_at: string;
+}
+
+export function parseCreateReminderInput(input: unknown, now?: number): CreateReminderInput {
+  const o = requireObject(input, ["resourceType", "resourceId", "channelId", "note", "remindAt"]);
+  if (typeof o.resourceType !== "string" || !(REMINDER_TYPES as readonly string[]).includes(o.resourceType)) {
+    throw invalid("resourceType must be channel_message, task or approval");
+  }
+  const resource_type = o.resourceType as CreateReminderInput["resource_type"];
+  const hasChannel = o.channelId !== undefined && o.channelId !== null && o.channelId !== "";
+  if (resource_type === "channel_message" && !hasChannel) throw invalid("channelId is required for a message reminder");
+  const note = optionalString("note", o.note, MAX_NOTE)?.trim();
+  return {
+    resource_type,
+    resource_id: requireUuid("resourceId", o.resourceId),
+    ...(hasChannel ? { channel_id: requireUuid("channelId", o.channelId) } : {}),
+    ...(note ? { note } : {}),
+    remind_at: requireFutureTime("remindAt", o.remindAt, now),
+  };
+}
+
+export function parseRemindersInput(input: unknown): { status: (typeof REMINDER_STATUSES)[number] } {
+  const o = requireObject(input, ["status"]);
+  if (o.status === undefined || o.status === null || o.status === "") return { status: "active" };
+  if (typeof o.status !== "string" || !(REMINDER_STATUSES as readonly string[]).includes(o.status)) throw invalid("status is not valid");
+  return { status: o.status as (typeof REMINDER_STATUSES)[number] };
+}
+
+export function parseIdInput(input: unknown): { id: string } {
+  const o = requireObject(input, ["id"]);
+  return { id: requireUuid("id", o.id) };
+}
+
+export interface ScheduleMessageInput {
+  channelId: string;
+  body: { text: string; snippet?: Snippet; in_reply_to_id?: string; send_at: string };
+}
+
+export function parseScheduleMessageInput(input: unknown, now?: number): ScheduleMessageInput {
+  const o = requireObject(input, ["channelId", "text", "snippet", "inReplyToId", "sendAt"]);
+  const channelId = requireUuid("channelId", o.channelId);
+  const snippet = parseSnippet(o.snippet);
+  const text = snippet && o.text === "" ? "" : requireString("text", o.text, MAX_MESSAGE_TEXT, 1);
+  if (!snippet && !text.trim()) throw invalid("text cannot be blank");
+  const in_reply_to_id = o.inReplyToId === undefined || o.inReplyToId === null || o.inReplyToId === "" ? undefined : requireUuid("inReplyToId", o.inReplyToId);
+  return {
+    channelId,
+    body: { text, ...(snippet ? { snippet } : {}), ...(in_reply_to_id ? { in_reply_to_id } : {}), send_at: requireFutureTime("sendAt", o.sendAt, now) },
+  };
+}
+
+export function parseChannelIdInput(input: unknown): { channelId: string } {
+  const o = requireObject(input, ["channelId"]);
+  return { channelId: requireUuid("channelId", o.channelId) };
+}
+
+/** A path relative to a workspace root: no absolute, drive, UNC or `..` forms. Returns it with `/` separators. */
+export function parseRelativePath(v: unknown): string {
+  const raw = requireString("path", v, MAX_FILE_PATH, 1);
+  if (/[\u0000-\u001f\u007f]/.test(raw)) throw invalid("path contains control characters");
+  const p = raw.replace(/\\/g, "/");
+  if (p.startsWith("/") || p.startsWith("~") || /^[A-Za-z]:/.test(p)) throw invalid("path must be relative to the workspace");
+  const segs = p.split("/");
+  if (segs.some((seg) => seg === "..")) throw invalid("path cannot contain ..");
+  const clean = segs.filter((seg) => seg !== "" && seg !== ".");
+  if (clean.length === 0) throw invalid("path is empty");
+  return clean.join("/");
+}
+
+export function parseOpenFileInput(input: unknown): { path: string; line?: number } {
+  const o = requireObject(input, ["path", "line"]);
+  const path = parseRelativePath(o.path);
+  return o.line === undefined || o.line === null ? { path } : { path, line: lineNumber("line", o.line) };
 }

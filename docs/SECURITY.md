@@ -117,6 +117,16 @@ ClaudeBridge stays the approval authority; GitHub supplies evidence and is a gat
   password or refresh token is as harmful through the panel as through the dashboard.
 
 ## Team chat (channels, groups and DMs)
+
+**Collaboration add-ons (migration 0008).** Typing signals are ephemeral `pg_notify` events with no row and no message body; reminders are
+personal (only the owner can read or dismiss them) and their `reminder.due` event carries ids only. Both go through an `audience`
+list on the event: the WebSocket hub delivers an audience-restricted event only to those users and strips the list, so private-chat typing
+and other people's reminders never reach other members. Read receipts are returned only after the normal visibility check. Scheduled messages
+re-check role and visibility when they are sent (a demoted author's message fails instead of posting) and use a per-message idempotency key.
+Snippet code is stored on the message, never copied into audit or event payloads. The ORCA plugin now requests `workspace:write` **only** because
+ORCA gates `editor.open` (click a snippet's file to open it) behind it; the worker calls nothing else with it, validates the path (relative, no `..`),
+and the capability changes the plugin fingerprint, so it needs a fresh approval.
+
 * **Visibility:** a public channel is visible to every workspace member; a group or DM only to its participants. Everyone else gets
   `404` (also for non-members of the workspace), so private conversations are not confirmed to exist. A channel linked to a project
   is visible only to agents that belong to the project. `GET /messages` (the dashboard monitor) never lists chat traffic.

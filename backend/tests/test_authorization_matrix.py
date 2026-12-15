@@ -7,6 +7,7 @@ exists: 403/404 only, and A's identifiers/secrets must never appear in the respo
 """
 
 import re
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -38,8 +39,11 @@ def P(
     write=False,
     agent_only=False,
     agent_self_ok=False,
+    viewer_status=None,
 ):
+    """`viewer_status` overrides what a viewer must get (default: 403 for writes, 200 for reads)."""
     return {
+        "viewer_status": viewer_status,
         "method": method,
         "path": path,
         "body": body,
@@ -91,6 +95,32 @@ PROBES = [
     P("POST", "/channels/{channel_id}/messages", {"text": "classified-channel-text"}, write=True),
     # Moves only the caller's own read cursor, so a viewer may do it (not a write).
     P("POST", "/channels/{channel_id}/read"),
+    # live typing signal and scheduled messages (writers only)
+    P("POST", "/channels/{channel_id}/typing", {"state": "typing"}, write=True),
+    P(
+        "POST",
+        "/channels/{channel_id}/schedule",
+        {"text": "queued note", "send_at": "{future_time}"},
+        write=True,
+    ),
+    P("GET", "/channels/{channel_id}/scheduled"),
+    # A viewer owns none of the probe rows, so they correctly get 404 (own-row behaviour is covered
+    # by tests/test_reminders.py).
+    P("DELETE", "/scheduled-messages/{scheduled_id}", viewer_status=404),
+    # personal reminders: any member may set their own, so a viewer is allowed (201), not a write
+    P(
+        "POST",
+        "/reminders",
+        {
+            "workspace_id": "{workspace_id}",
+            "resource_type": "approval",
+            "resource_id": "{approval_id}",
+            "remind_at": "{future_time}",
+        },
+        viewer_status=201,
+    ),
+    P("GET", "/reminders", query=WS),
+    P("POST", "/reminders/{reminder_id}/dismiss", viewer_status=404),
     # projects
     P("POST", "/projects", {"workspace_id": "{workspace_id}", "name": "stolen"}, write=True),
     P("GET", "/projects", query=WS),
@@ -276,7 +306,26 @@ def worlds(client, db):
         headers=h,
         json={"text": "classified-channel-text"},
     )
+    future = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    sched = client.post(
+        f"{API}/channels/{general['id']}/schedule",
+        headers=a.user_headers,
+        json={"text": "queued note", "send_at": future},
+    ).json()
+    reminder = client.post(
+        f"{API}/reminders",
+        headers=a.user_headers,
+        json={
+            "workspace_id": a.workspace_id,
+            "resource_type": "approval",
+            "resource_id": approval["id"],
+            "remind_at": future,
+        },
+    ).json()
     ids = {
+        "future_time": future,
+        "scheduled_id": sched["id"],
+        "reminder_id": reminder["id"],
         "channel_id": general["id"],
         "workspace_id": a.workspace_id,
         "project_id": a.project_id,
@@ -397,7 +446,10 @@ def test_viewers_can_read_but_never_write(client, worlds):
             continue
         r = call(client, probe, ids, headers)
         label = f"{probe['method']} {probe['path']} as viewer -> {r.status_code}"
-        if probe["write"]:
+        if probe["viewer_status"] is not None:
+            if r.status_code != probe["viewer_status"]:
+                failures.append(label + f" (viewers must get {probe['viewer_status']})")
+        elif probe["write"]:
             if r.status_code != 403:
                 failures.append(label + " (viewers must get 403)")
         elif r.status_code != 200:

@@ -435,9 +435,9 @@ def test_private_conversations_leave_no_ids_in_live_events_or_activity(client, w
     events = []
     real = event_dispatcher.notify
 
-    def spy(db, workspace_id, kind, resource_type=None, resource_id=None, data=None):
+    def spy(db, workspace_id, kind, resource_type=None, resource_id=None, data=None, **kw):
         events.append((kind, resource_type, resource_id))
-        return real(db, workspace_id, kind, resource_type, resource_id, data)
+        return real(db, workspace_id, kind, resource_type, resource_id, data, **kw)
 
     monkeypatch.setattr(event_dispatcher, "notify", spy)
     group = make_group(client, world, "hush")

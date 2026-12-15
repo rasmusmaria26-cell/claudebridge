@@ -3,6 +3,7 @@ import { CiPill, blockReason, isBlocking } from "../components/ci";
 import { StatusPill } from "../components/ui";
 import type { Agent, Task } from "../types/api";
 import { panelClient, toPanelError } from "./client";
+import { RemindMenu } from "./collab";
 import { Empty, SmallButton } from "./parts";
 
 export const MAX_REASON = 2000;
@@ -21,6 +22,8 @@ interface Props {
   agents: Agent[];
   role?: Role;
   previewManager?: boolean;
+  /** Personal reminders: allowed for viewers, hidden in Preview as Manager. */
+  canRemind?: boolean;
   /** Called after a review succeeded, so the queue refetches. */
   onReviewed?: () => void;
 }
@@ -31,7 +34,7 @@ const CheckIcon = (
   </svg>
 );
 
-export default function NeedsReview({ tasks, agents, role, previewManager, onReviewed }: Props) {
+export default function NeedsReview({ tasks, agents, role, previewManager, canRemind, onReviewed }: Props) {
   const [done, setDone] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<{ id: string; mode: Mode } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -118,6 +121,11 @@ export default function NeedsReview({ tasks, agents, role, previewManager, onRev
               <p className="mt-1.5 break-words rounded-md border border-warn/25 bg-warn/10 px-2 py-1 text-[11px] text-warn">
                 Approval is blocked: {blockReason(t.ci_status)}.
               </p>
+            )}
+            {canRemind && (
+              <div className="mt-1.5 min-w-0">
+                <RemindMenu resourceType="task" resourceId={t.id} note={`Review: ${t.title}`} label={`task ${t.title}`} allowed />
+              </div>
             )}
             <div aria-live="polite" className="min-w-0">
               {error && (

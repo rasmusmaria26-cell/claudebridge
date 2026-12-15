@@ -48,6 +48,50 @@ export interface ChannelMessage {
   reply_to: { id: string; sender_name: string; preview: string } | null;
   created_at: string;
   trust?: string;
+  snippet?: Snippet | null;
+}
+
+/** Mirrors docs/superpowers/specs/2026-12-16-orca-collab-contract.md. */
+export interface Snippet {
+  file_path: string;
+  start_line?: number | null;
+  end_line?: number | null;
+  language?: string | null;
+  code: string;
+}
+
+export interface Reader {
+  kind: "user" | "agent";
+  id: string;
+  name: string;
+  last_read_at: string;
+}
+
+export type ReminderResource = "channel_message" | "task" | "approval";
+
+export interface Reminder {
+  id: string;
+  resource_type: ReminderResource;
+  resource_id: string;
+  channel_id: string | null;
+  note: string | null;
+  remind_at: string;
+  status: "pending" | "fired" | "dismissed";
+  fired_at: string | null;
+  created_at: string;
+}
+
+export interface Scheduled {
+  id: string;
+  channel_id: string;
+  text: string;
+  snippet: Snippet | null;
+  in_reply_to_id: string | null;
+  send_at: string;
+  status: "pending" | "sent" | "cancelled" | "failed";
+  error: string | null;
+  created_at: string;
+  sent_at: string | null;
 }
 
 export interface DirectoryUser {
@@ -75,6 +119,7 @@ export interface MessagesPage {
   items: ChannelMessage[];
   next_cursor: string | null;
   directory?: Directory;
+  readers?: Reader[];
 }
 
 export const MAX_MESSAGE = 4000;
@@ -121,3 +166,70 @@ export function channelTitle(c: Channel): string {
 export function sameSender(a: Participant, b: Participant): boolean {
   return a.kind === b.kind && a.id === b.id;
 }
+
+// ---- code snippets ----
+export const MAX_SNIPPET_CODE = 8000;
+export const MAX_SNIPPET_PATH = 500;
+
+const LANGS: Record<string, string> = {
+  ts: "typescript", tsx: "tsx", js: "javascript", jsx: "jsx", mjs: "javascript", py: "python", rs: "rust", go: "go",
+  java: "java", rb: "ruby", sh: "bash", json: "json", md: "markdown", css: "css", html: "html", sql: "sql", yml: "yaml", yaml: "yaml", toml: "toml",
+};
+
+export function languageOf(path: string): string | undefined {
+  const m = /\.([A-Za-z0-9]+)$/.exec(path.trim());
+  return m ? LANGS[m[1].toLowerCase()] : undefined;
+}
+
+/** `src/auth.ts:10-28`, `src/auth.ts:L10-L28` or `src/auth.ts:10` -> path and lines; null when it is not a file reference. */
+export function parseFileRef(raw: string): { path: string; start?: number; end?: number } | null {
+  const m = /^\s*([^\s:][^\s]*?\.[A-Za-z0-9]{1,8}):L?(\d{1,7})(?:\s*[-\u2013]\s*L?(\d{1,7}))?\s*$/.exec(raw);
+  if (!m) return null;
+  const start = Number(m[2]);
+  const end = m[3] ? Number(m[3]) : undefined;
+  return { path: m[1], start, ...(end !== undefined && end >= start ? { end } : {}) };
+}
+
+/** `src/auth.ts:L10-28`, `src/auth.ts:L10` or just the path. */
+export function snippetRef(s: Pick<Snippet, "file_path" | "start_line" | "end_line">): string {
+  if (!s.start_line) return s.file_path;
+  return s.end_line && s.end_line !== s.start_line ? `${s.file_path}:L${s.start_line}-${s.end_line}` : `${s.file_path}:L${s.start_line}`;
+}
+
+/** Paste that is really code: several lines, or one very long line. */
+export function looksLikeCode(text: string): boolean {
+  const lines = text.replace(/\s+$/, "").split(/\r?\n/);
+  return lines.length >= 3 || (lines.length >= 2 && /[{};()=<>]|^\s{2,}\S/m.test(text));
+}
+
+// ---- reminder / schedule times ----
+export function inMinutes(min: number, now = Date.now()): string {
+  return new Date(now + min * 60_000).toISOString();
+}
+
+/** Tomorrow at 09:00 local time, as a UTC ISO string. */
+export function tomorrowNine(now = Date.now()): string {
+  const d = new Date(now);
+  d.setDate(d.getDate() + 1);
+  d.setHours(9, 0, 0, 0);
+  return d.toISOString();
+}
+
+/** A `datetime-local` value ("2026-12-17T09:30", local time) -> UTC ISO; null when empty or invalid. */
+export function localInputToIso(value: string): string | null {
+  if (!value) return null;
+  const t = new Date(value).getTime();
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
+export function whenLabel(iso: string, now = Date.now()): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  const d = new Date(t);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const sameDay = new Date(now).toDateString() === d.toDateString();
+  return sameDay ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
+
+export const TYPING_TTL_MS = 6000;
+export const TYPING_THROTTLE_MS = 3000;

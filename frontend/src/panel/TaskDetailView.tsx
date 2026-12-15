@@ -3,6 +3,7 @@ import { CiChecksList, PrBadge, blockReason, isBlocking } from "../components/ci
 import { Json, StatusPill, Tag } from "../components/ui";
 import type { Agent, Project, TaskDetail } from "../types/api";
 import { panelClient, toPanelError, type PanelError } from "./client";
+import { RemindMenu } from "./collab";
 import { canReview, MAX_REASON } from "./NeedsReview";
 import { ErrorBox, Loading, SmallButton, SubHeader } from "./parts";
 
@@ -14,6 +15,7 @@ export default function TaskDetailView({
   previewManager,
   onBack,
   onChanged,
+  onAskInChat,
 }: {
   taskId: string;
   agents: Agent[];
@@ -22,6 +24,8 @@ export default function TaskDetailView({
   previewManager?: boolean;
   onBack: () => void;
   onChanged: () => void;
+  /** Opens the chat picker with this text as the draft. Only offered to people who can write. */
+  onAskInChat?: (prefill: string) => void;
 }) {
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [error, setError] = useState<PanelError | null>(null);
@@ -91,6 +95,17 @@ export default function TaskDetailView({
   };
 
   const latest = detail?.results[0];
+  const canRemind = !!role && !previewManager;
+  const askText = detail
+    ? [
+        `About task "${detail.title}" (${detail.status})`,
+        latest?.git_branch ? `Branch: ${latest.git_branch}${latest.git_commit ? ` @ ${latest.git_commit.slice(0, 10)}` : ""}` : "",
+        latest?.result_summary ? `Result: ${latest.result_summary.slice(0, 1200)}` : "",
+        "",
+      ]
+        .filter((x, i, a) => x || i === a.length - 1)
+        .join("\n")
+    : "";
   const pr = latest?.pull_request ?? detail?.pull_request ?? null;
   const ciStatus = latest?.ci_status ?? detail?.ci_status ?? null;
   const blocked = isBlocking(ciStatus);
@@ -170,6 +185,17 @@ export default function TaskDetailView({
                   <Json value={latest.test_results} />
                 </div>
               )}
+            </div>
+          )}
+
+          {(canRemind || (writable && onAskInChat)) && (
+            <div className="panel-card flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1.5 rounded-xl p-2.5">
+              {writable && onAskInChat && (
+                <SmallButton aria-label="Ask in chat" onClick={() => onAskInChat(askText)}>
+                  Ask in chat
+                </SmallButton>
+              )}
+              <RemindMenu resourceType="task" resourceId={detail.id} note={`Task: ${detail.title}`} label={`task ${detail.title}`} allowed={canRemind} />
             </div>
           )}
 

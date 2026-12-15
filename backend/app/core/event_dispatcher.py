@@ -35,8 +35,13 @@ def notify(
     resource_type: str | None = None,
     resource_id: uuid.UUID | None = None,
     data: dict[str, Any] | None = None,
+    *,
+    audience: list[uuid.UUID] | None = None,
 ) -> None:
-    """Queues an event on the current transaction. Events without a workspace are dropped."""
+    """Queues an event on the current transaction. Events without a workspace are dropped.
+
+    `audience` restricts delivery to those user ids (private chat, personal reminders); the list
+    is stripped before the event reaches a client."""
     if workspace_id is None:
         return
     payload = {
@@ -47,6 +52,8 @@ def notify(
         "data": data or {},
         "ts": datetime.now(UTC).isoformat(),
     }
+    if audience is not None:
+        payload["audience"] = [str(u) for u in audience]
     raw = json.dumps(payload, default=str)
     if len(raw.encode()) > MAX_PAYLOAD:
         payload["data"] = {}
@@ -55,8 +62,9 @@ def notify(
 
 
 class Subscription:
-    def __init__(self, workspace_id: uuid.UUID) -> None:
+    def __init__(self, workspace_id: uuid.UUID, user_id: uuid.UUID | None = None) -> None:
         self.workspace_id = workspace_id
+        self.user_id = user_id
         self.queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=QUEUE_SIZE)
         self.overflowed = False
 
@@ -67,8 +75,8 @@ class Hub:
     def __init__(self) -> None:
         self._subs: dict[uuid.UUID, set[Subscription]] = {}
 
-    def subscribe(self, workspace_id: uuid.UUID) -> Subscription:
-        sub = Subscription(workspace_id)
+    def subscribe(self, workspace_id: uuid.UUID, user_id: uuid.UUID | None = None) -> Subscription:
+        sub = Subscription(workspace_id, user_id)
         self._subs.setdefault(workspace_id, set()).add(sub)
         return sub
 
@@ -84,7 +92,12 @@ class Hub:
             ws_id = uuid.UUID(event["workspace_id"])
         except (KeyError, ValueError):
             return
+        audience = event.get("audience")
+        if audience is not None:
+            event = {k: v for k, v in event.items() if k != "audience"}
         for sub in list(self._subs.get(ws_id, ())):
+            if audience is not None and (sub.user_id is None or str(sub.user_id) not in audience):
+                continue
             try:
                 sub.queue.put_nowait(event)
             except asyncio.QueueFull:

@@ -12,7 +12,10 @@ export type AllowedGet =
   | `/approvals?${string}`
   | `/channels?${string}`
   | `/channels/directory?${string}`
-  | `/channels/${string}/messages?${string}`;
+  | `/channels/${string}/messages?${string}`
+  | `/channels/${string}/scheduled?${string}`
+  | `/reminders?${string}`;
+export type AllowedDelete = `/scheduled-messages/${string}`;
 export type AllowedPost =
   | "/auth/login"
   | "/auth/refresh"
@@ -26,7 +29,11 @@ export type AllowedPost =
   | "/channels"
   | "/channels/dm"
   | `/channels/${string}/messages`
-  | `/channels/${string}/read`;
+  | `/channels/${string}/read`
+  | `/channels/${string}/typing`
+  | `/channels/${string}/schedule`
+  | "/reminders"
+  | `/reminders/${string}/dismiss`;
 
 export class UpstreamError extends Error {
   constructor(
@@ -164,6 +171,10 @@ export class Upstream {
       return this.raw<T>("POST", path, body);
     }
     return this.authed<T>("POST", path, body);
+  }
+
+  delete<T>(path: AllowedDelete): Promise<T> {
+    return this.authed<T>("DELETE", path);
   }
 
   // ---- internals ----

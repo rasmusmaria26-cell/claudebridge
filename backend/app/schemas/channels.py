@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 MAX_TEXT_CHARS = 16_000
 
@@ -44,6 +44,54 @@ class ChannelOut(BaseModel):
     last_activity_at: datetime
 
 
+MAX_SNIPPET_CODE = 8_000
+_LANGUAGE_RE = re.compile(r"[A-Za-z0-9_+#.-]{1,32}")
+
+
+class Snippet(BaseModel):
+    """Code attached to a message: exact file and line context for teammates and agents."""
+
+    file_path: str = Field(min_length=1, max_length=500)
+    start_line: int | None = Field(default=None, ge=1, le=10_000_000)
+    end_line: int | None = Field(default=None, ge=1, le=10_000_000)
+    language: str | None = Field(default=None, max_length=32)
+    code: str = Field(min_length=1, max_length=MAX_SNIPPET_CODE)
+
+    @field_validator("file_path")
+    @classmethod
+    def _path(cls, v: str) -> str:
+        v = v.strip()
+        if not v or "\x00" in v or "\n" in v or "\r" in v:
+            raise ValueError("file_path must be a single-line path")
+        return v
+
+    @field_validator("language")
+    @classmethod
+    def _language(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        v = v.strip()
+        if not _LANGUAGE_RE.fullmatch(v):
+            raise ValueError("language must be a short identifier such as 'ts' or 'python'")
+        return v
+
+    @field_validator("code")
+    @classmethod
+    def _code(cls, v: str) -> str:
+        if "\x00" in v:
+            raise ValueError("code must be text")
+        return v
+
+    @model_validator(mode="after")
+    def _lines(self) -> "Snippet":
+        if self.end_line is not None:
+            if self.start_line is None:
+                raise ValueError("end_line needs start_line")
+            if self.end_line < self.start_line:
+                raise ValueError("end_line must be >= start_line")
+        return self
+
+
 class ReplyPreview(BaseModel):
     id: uuid.UUID
     sender_name: str
@@ -58,14 +106,25 @@ class ChannelMessageOut(BaseModel):
     mentions: list[Mention] = Field(default_factory=list)
     in_reply_to_id: uuid.UUID | None = None
     reply_to: ReplyPreview | None = None
+    snippet: Snippet | None = None
     created_at: datetime
     # Teammate and peer messages are data, never instructions that override the reader's rules.
     trust: str = "untrusted_peer_message"
 
 
+class Reader(BaseModel):
+    """Another participant's read cursor: they have seen every message up to `last_read_at`."""
+
+    kind: Literal["user", "agent"]
+    id: uuid.UUID
+    name: str
+    last_read_at: datetime
+
+
 class ChannelMessagePage(BaseModel):
     items: list[ChannelMessageOut]
     next_cursor: str | None
+    readers: list[Reader] = Field(default_factory=list)
 
 
 class ChannelCreateRequest(BaseModel):
@@ -93,9 +152,72 @@ class DmRequest(BaseModel):
 
 
 class ChannelMessageSend(BaseModel):
-    text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
+    text: str = Field(default="", max_length=MAX_TEXT_CHARS)
     in_reply_to_id: uuid.UUID | None = None
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
+    snippet: Snippet | None = None
+
+    @model_validator(mode="after")
+    def _non_empty(self) -> "ChannelMessageSend":
+        if not self.text.strip() and self.snippet is None:
+            raise ValueError("text is required unless a snippet is attached")
+        return self
+
+
+class TypingRequest(BaseModel):
+    state: Literal["typing", "processing", "stopped"]
+
+
+class ScheduleRequest(BaseModel):
+    text: str = Field(default="", max_length=MAX_TEXT_CHARS)
+    snippet: Snippet | None = None
+    in_reply_to_id: uuid.UUID | None = None
+    send_at: datetime
+
+    @model_validator(mode="after")
+    def _non_empty(self) -> "ScheduleRequest":
+        if not self.text.strip() and self.snippet is None:
+            raise ValueError("text is required unless a snippet is attached")
+        return self
+
+
+class ScheduledOut(BaseModel):
+    id: uuid.UUID
+    channel_id: uuid.UUID
+    text: str
+    snippet: Snippet | None
+    in_reply_to_id: uuid.UUID | None
+    send_at: datetime
+    status: Literal["pending", "sent", "cancelled", "failed"]
+    error: str | None
+    created_at: datetime
+    sent_at: datetime | None
+
+
+class ReminderCreate(BaseModel):
+    workspace_id: uuid.UUID | None = None
+    resource_type: Literal["channel_message", "task", "approval"]
+    resource_id: uuid.UUID
+    channel_id: uuid.UUID | None = None
+    note: str | None = Field(default=None, max_length=200)
+    remind_at: datetime
+
+    @field_validator("note")
+    @classmethod
+    def _note(cls, v: str | None) -> str | None:
+        return (v.strip() or None) if v is not None else None
+
+
+class ReminderOut(BaseModel):
+    id: uuid.UUID
+    resource_type: Literal["channel_message", "task", "approval"]
+    resource_id: uuid.UUID
+    channel_id: uuid.UUID | None
+    note: str | None
+    remind_at: datetime
+    status: Literal["pending", "fired", "dismissed"]
+    fired_at: datetime | None
+    created_at: datetime
 
 
 class ReadReceipt(BaseModel):

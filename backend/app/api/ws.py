@@ -21,19 +21,20 @@ AUTH_TIMEOUT = 10.0
 PING_INTERVAL = 25.0
 
 
-def _authorize(token: str, workspace_id: uuid.UUID) -> bool:
+def _authorize(token: str, workspace_id: uuid.UUID) -> uuid.UUID | None:
+    """The authenticated user's id, or None when the token or membership is not valid."""
     user_id = decode_access_token(token)
     if user_id is None:
-        return False
+        return None
     with SessionLocal() as db:
         user = auth_service.get_user(db, user_id)
         if user is None:
-            return False
+            return None
         try:
             access.require_workspace_role(db, user, workspace_id, WorkspaceRole.VIEWER)
         except AppError:
-            return False
-        return True
+            return None
+        return user.id
 
 
 @router.websocket("/ws")
@@ -51,11 +52,12 @@ async def dashboard_ws(ws: WebSocket) -> None:
         return
     except WebSocketDisconnect:
         return
-    if not await anyio.to_thread.run_sync(_authorize, token, workspace_id):
+    user_id = await anyio.to_thread.run_sync(_authorize, token, workspace_id)
+    if user_id is None:
         await ws.close(code=4403)
         return
 
-    sub = hub.subscribe(workspace_id)
+    sub = hub.subscribe(workspace_id, user_id)
     await ws.send_json({"type": "ready", "workspace_id": str(workspace_id)})
 
     async def pump() -> None:

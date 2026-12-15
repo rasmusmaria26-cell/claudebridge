@@ -52,6 +52,20 @@
         "description": "Show a desktop notification when you get a direct message or are @mentioned. Not shown for the conversation you are looking at.",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "notifyOnApprovals",
+        "title": "Notify when an action needs approval",
+        "description": "Show a desktop notification when an agent requests approval for a risky action. Not shown in the read-only manager view.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifyOnReminders",
+        "title": "Notify when a reminder is due",
+        "description": "Show a desktop notification when one of your own reminders comes due.",
+        "type": "boolean",
+        "default": true
       }
     ]
   },
@@ -70,6 +84,9 @@
     },
     {
       "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
     }
   ]
 }

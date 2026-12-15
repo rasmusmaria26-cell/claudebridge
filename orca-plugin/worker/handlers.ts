@@ -7,8 +7,15 @@ import {
   HandlerError,
   invalid,
   isUuid,
+  parseChannelIdInput,
   parseChannelMessagesInput,
   parseCreateChannelInput,
+  parseCreateReminderInput,
+  parseIdInput,
+  parseOpenFileInput,
+  parseRemindersInput,
+  parseScheduleMessageInput,
+  parseSetTypingInput,
   parseCreateTaskInput,
   parseMarkChannelReadInput,
   parseOpenDmInput,
@@ -440,9 +447,82 @@ export function createHandlers(deps: Deps) {
       messages?.markViewing(r.channelId); // you are in the conversation: your own message is not an alert
       return upstream.post(`/channels/${r.channelId}/messages`, {
         text: r.text,
+        ...(r.snippet ? { snippet: r.snippet } : {}),
         idempotency_key: r.idempotency_key,
         ...(r.in_reply_to_id ? { in_reply_to_id: r.in_reply_to_id } : {}),
       });
+    },
+
+    // Best effort: a lost typing signal is harmless, so ClaudeBridge errors are swallowed.
+    "cb.setTyping": async (input) => {
+      const r = parseSetTypingInput(input);
+      await assertWritable("send messages");
+      try {
+        await upstream.post(`/channels/${r.channelId}/typing`, { state: r.state });
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+    },
+
+    // Reminders are personal, so a viewer may set them; manager preview is read-only, so it may not.
+    "cb.createReminder": async (input) => {
+      const body = parseCreateReminderInput(input);
+      const ws = await needWorkspace();
+      if (previewManager) throw new HandlerError("preview_active", "Turn off Preview as Manager to set reminders");
+      return upstream.post("/reminders", { ...body, workspace_id: ws });
+    },
+
+    "cb.reminders": async (input) => {
+      const r = parseRemindersInput(input);
+      const ws = await needWorkspace();
+      return upstream.get(`/reminders?workspace_id=${ws}&status=${r.status}`);
+    },
+
+    "cb.dismissReminder": async (input) => {
+      const r = parseIdInput(input);
+      await needWorkspace();
+      if (previewManager) throw new HandlerError("preview_active", "Turn off Preview as Manager to dismiss reminders");
+      return upstream.post(`/reminders/${r.id}/dismiss`, {});
+    },
+
+    "cb.scheduleMessage": async (input) => {
+      const r = parseScheduleMessageInput(input);
+      await assertWritable("schedule messages");
+      return upstream.post(`/channels/${r.channelId}/schedule`, r.body);
+    },
+
+    "cb.scheduledMessages": async (input) => {
+      const r = parseChannelIdInput(input);
+      const ws = await needWorkspace();
+      return upstream.get(`/channels/${r.channelId}/scheduled?workspace_id=${ws}`);
+    },
+
+    "cb.cancelScheduledMessage": async (input) => {
+      const r = parseIdInput(input);
+      await assertWritable("cancel scheduled messages");
+      return upstream.delete(`/scheduled-messages/${r.id}`);
+    },
+
+    // Local only: opens a file of the focused (or only) ORCA workspace; never touches ClaudeBridge.
+    "cb.openFile": async (input) => {
+      const r = parseOpenFileInput(input);
+      if (typeof orca.host.has === "function" && !orca.host.has("editor.open")) return { opened: false, reason: "unavailable" };
+      try {
+        let id: string | null = null;
+        const ctx = await orca.host.call("workspace.readContext", {});
+        if (ctx && typeof ctx.workspaceId === "string" && ctx.workspaceId) id = ctx.workspaceId;
+        if (!id) {
+          const list = await orca.host.call("workspace.list", {});
+          const rows = Array.isArray(list?.workspaces) ? list.workspaces : [];
+          if (rows.length === 1 && typeof rows[0]?.id === "string") id = rows[0].id;
+        }
+        if (!id) return { opened: false, reason: "no_workspace" };
+        await orca.host.call("editor.open", { workspaceId: id, path: r.path });
+        return { opened: true };
+      } catch {
+        return { opened: false, reason: "unavailable" };
+      }
     },
 
     // Moves only the caller's own read cursor, so it is allowed for viewers and in manager preview.
@@ -479,5 +559,5 @@ export function createHandlers(deps: Deps) {
     };
   }
 
-  return { handlers: wrapped, init, notifyState: () => ({ role: currentRole(), previewManager, workspaceId }) };
+  return { handlers: wrapped, init, notifyState: () => ({ role: currentRole(), previewManager, workspaceId, userId: me?.id ?? null }) };
 }

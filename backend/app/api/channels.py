@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Response, status
 
-from app.api.deps import AnyPrincipal, DbSession, resolve_workspace_id
+from app.api.deps import AnyPrincipal, CurrentUser, DbSession, resolve_workspace_id
 from app.schemas.channels import (
     ChannelCreateRequest,
     ChannelMessageOut,
@@ -15,8 +15,11 @@ from app.schemas.channels import (
     Directory,
     DmRequest,
     ReadReceipt,
+    ScheduledOut,
+    ScheduleRequest,
+    TypingRequest,
 )
-from app.services import channel_service
+from app.services import channel_service, scheduled_service
 
 router = APIRouter(prefix="/channels", tags=["channels"])
 
@@ -78,10 +81,10 @@ def get_messages(
     cursor: str | None = None,
 ) -> ChannelMessagePage:
     """Newest first; pass next_cursor for older messages."""
-    items, next_cursor = channel_service.channel_messages(
+    items, next_cursor, readers = channel_service.channel_messages_with_readers(
         db, principal, channel_id, limit=limit, cursor=cursor
     )
-    return ChannelMessagePage(items=items, next_cursor=next_cursor)
+    return ChannelMessagePage(items=items, next_cursor=next_cursor, readers=readers)
 
 
 @router.post(
@@ -101,10 +104,44 @@ def post_message(
         text=body.text,
         in_reply_to_id=body.in_reply_to_id,
         idempotency_key=body.idempotency_key,
+        snippet=body.snippet,
     )
     if result.deduplicated:
         response.status_code = status.HTTP_200_OK  # retried request: same message, no new row
     return result.message
+
+
+@router.post("/{channel_id}/typing", status_code=status.HTTP_204_NO_CONTENT)
+def set_typing(
+    channel_id: uuid.UUID, body: TypingRequest, principal: AnyPrincipal, db: DbSession
+) -> Response:
+    """Live "typing…" / "processing…" signal (ephemeral: nothing is stored or audited)."""
+    channel_service.set_typing(db, principal, channel_id, body.state)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{channel_id}/schedule", response_model=ScheduledOut, status_code=status.HTTP_201_CREATED
+)
+def schedule_message(
+    channel_id: uuid.UUID, body: ScheduleRequest, user: CurrentUser, db: DbSession
+) -> ScheduledOut:
+    return scheduled_service.schedule(
+        db,
+        user,
+        channel_id,
+        text=body.text,
+        snippet=body.snippet,
+        in_reply_to_id=body.in_reply_to_id,
+        send_at=body.send_at,
+    )
+
+
+@router.get("/{channel_id}/scheduled", response_model=list[ScheduledOut])
+def list_scheduled(
+    channel_id: uuid.UUID, principal: AnyPrincipal, db: DbSession
+) -> list[ScheduledOut]:
+    return scheduled_service.list_for_channel(db, principal, channel_id)
 
 
 @router.post("/{channel_id}/read", response_model=ReadReceipt)
