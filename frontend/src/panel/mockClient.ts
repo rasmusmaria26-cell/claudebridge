@@ -1,6 +1,8 @@
 import { isBlocking } from "../components/ci";
 import { mockAgents, mockApprovals, mockMessages, mockProjects, mockTaskDetail, mockTasks } from "../mock/data";
 import type { Overview, Task } from "../types/api";
+import { toolKeyOf } from "../lib/tools";
+import { handleOfName, newIdempotencyKey, type Channel, type ChannelMessage, type Directory, type Mention, type MessagesPage, type Participant } from "./chatTypes";
 import { PanelError, type Session } from "./client";
 
 /** Canned answers for every worker handler, so the panel can be developed in a plain browser (`VITE_MOCK=1`). */
@@ -12,6 +14,118 @@ let session: Session = {
   workspaceId: WS,
   previewManager: false,
   keyring: "os-keyring",
+  me: { id: "u-1", displayName: "Demo Lead" },
+};
+
+// ---- chat demo state (kept in memory for the life of the page) ----
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+const ME: Participant = { kind: "user", id: "u-1", name: "Demo Lead" };
+const PRIYA: Participant = { kind: "user", id: "u-2", name: "Priya Nair" };
+const MARCO: Participant = { kind: "user", id: "u-3", name: "Marco Rossi" };
+const ALPHA: Participant = { kind: "agent", id: "a-alpha", name: "alpha" };
+
+const directory = (): Directory => ({
+  users: [
+    { id: ME.id, display_name: ME.name, handle: handleOfName(ME.name), role: "owner" },
+    { id: PRIYA.id, display_name: PRIYA.name, handle: handleOfName(PRIYA.name), role: "admin" },
+    { id: MARCO.id, display_name: MARCO.name, handle: handleOfName(MARCO.name), role: "member" },
+  ],
+  agents: mockAgents.map((a) => ({ id: a.id, name: a.name, handle: a.name, tool: toolKeyOf(a), status: a.status })),
+});
+
+const chans: Channel[] = [];
+const chatMessages = new Map<string, ChannelMessage[]>();
+const readAt = new Map<string, number>();
+const sentKeys = new Map<string, ChannelMessage>();
+
+function seedChannel(c: Partial<Channel> & Pick<Channel, "id" | "kind">, msgs: [Participant, string, number, Mention[]?][], read: number): void {
+  const list: ChannelMessage[] = msgs.map(([sender, text, minAgo, mentions], i) => ({
+    id: `${c.id}-m${i + 1}`,
+    channel_id: c.id,
+    sender,
+    text,
+    mentions: mentions ?? [],
+    in_reply_to_id: null,
+    reply_to: null,
+    created_at: ago(minAgo),
+  }));
+  chans.push({
+    workspace_id: WS,
+    project_id: null,
+    name: null,
+    description: null,
+    created_at: ago(60 * 24 * 5),
+    member_count: 3,
+    members: [],
+    dm_peer: null,
+    unread_count: 0,
+    unread_mentions: 0,
+    last_message: null,
+    last_activity_at: ago(0),
+    ...c,
+  });
+  chatMessages.set(c.id, list);
+  readAt.set(c.id, Date.now() - read * 60_000);
+}
+
+seedChannel({ id: "ch-general", kind: "channel", name: "general", description: "Everyone, everything", member_count: 3 }, [
+  [PRIYA, "Morning all. Staging deploy is at 3pm.", 190],
+  [MARCO, "I will freeze the billing branch at 2:30.", 184],
+  [ALPHA, "Invoice endpoints are green on CI.", 20],
+  [PRIYA, "@demo-lead can you review the portal PR before the deploy?", 9, [{ kind: "user", id: ME.id, name: ME.name }]],
+  [PRIYA, "Also @channel please update your task status.", 8, [{ kind: "all", id: null, name: "channel" }]],
+], 30);
+seedChannel(
+  { id: "ch-backend", kind: "group", name: "backend-team", description: "API work", member_count: 3, members: [ME, PRIYA, ALPHA] },
+  [
+    [ME, "Plan: schema first, endpoints second.", 300],
+    [ALPHA, "Schema migration is ready for review.", 250],
+  ],
+  200,
+);
+seedChannel({ id: "ch-dm-priya", kind: "dm", member_count: 2, dm_peer: PRIYA, members: [ME, PRIYA] }, [[PRIYA, "Do you have 5 minutes for the roadmap?", 4]], 60);
+seedChannel({ id: "ch-dm-alpha", kind: "dm", member_count: 2, dm_peer: ALPHA, members: [ME, ALPHA] }, [
+  [ME, "Add retries to the webhook sender.", 100],
+  [ALPHA, "Done. Retries use exponential backoff, 5 attempts.", 95],
+], 90);
+
+function resolveMentions(text: string): Mention[] {
+  const dir = directory();
+  const out: Mention[] = [];
+  for (const m of text.matchAll(/(^|\s)@([A-Za-z0-9._-]+)/g)) {
+    const h = m[2].toLowerCase();
+    if (h === "channel" || h === "everyone") out.push({ kind: "all", id: null, name: h });
+    const u = dir.users.find((x) => x.handle === h);
+    if (u) out.push({ kind: "user", id: u.id, name: u.display_name });
+    const a = dir.agents.find((x) => x.handle.toLowerCase() === h);
+    if (a) out.push({ kind: "agent", id: a.id, name: a.name });
+  }
+  return out;
+}
+
+function view(c: Channel): Channel {
+  const msgs = chatMessages.get(c.id) ?? [];
+  const since = readAt.get(c.id) ?? 0;
+  const unread = msgs.filter((m) => !(m.sender.kind === "user" && m.sender.id === ME.id) && Date.parse(m.created_at) > since);
+  const mentions = unread.filter((m) => c.kind === "dm" || m.mentions.some((x) => x.kind === "all" || x.id === ME.id));
+  const last = msgs[msgs.length - 1];
+  return {
+    ...c,
+    unread_count: unread.length,
+    unread_mentions: mentions.length,
+    last_message: last ? { id: last.id, created_at: last.created_at, sender: last.sender, preview: last.text.slice(0, 120) } : null,
+    last_activity_at: last?.created_at ?? c.created_at,
+  };
+}
+
+function needWrite(verb: string): void {
+  if (session.role === "viewer" || session.role === null) throw new PanelError("forbidden", `Your role cannot ${verb}`);
+  if (session.previewManager) throw new PanelError("preview_active", `Turn off Preview as Manager to ${verb}`);
+}
+const findChannel = (id: unknown): Channel => {
+  const c = chans.find((x) => x.id === id);
+  if (!c) throw new PanelError("not_found", "Conversation not found");
+  return c;
 };
 
 const pulse = (): Overview => {
@@ -139,6 +253,114 @@ export const mockClient = {
         }
         t.status = i.action === "approve" ? "completed" : "assigned";
         return t;
+      }
+      case "cb.channels":
+        return chans.map(view).sort((a, b) => Date.parse(b.last_activity_at) - Date.parse(a.last_activity_at));
+      case "cb.directory":
+        return directory();
+      case "cb.channelMessages": {
+        const { channelId, cursor } = input as { channelId: string; cursor?: string };
+        findChannel(channelId);
+        const all = [...(chatMessages.get(channelId) ?? [])].reverse(); // newest first
+        const start = cursor ? Number(cursor) || 0 : 0;
+        const items = all.slice(start, start + 30);
+        const next = start + 30 < all.length ? String(start + 30) : null;
+        const page: MessagesPage = { items, next_cursor: next, directory: directory() };
+        return page;
+      }
+      case "cb.sendChannelMessage": {
+        needWrite("send messages");
+        const b = input as { channelId: string; text: string; inReplyToId?: string; idempotencyKey: string };
+        const c = findChannel(b.channelId);
+        const dup = sentKeys.get(`${b.channelId}:${b.idempotencyKey}`);
+        if (dup) return dup;
+        const list = chatMessages.get(c.id) ?? [];
+        const parent = b.inReplyToId ? list.find((m) => m.id === b.inReplyToId) : undefined;
+        const msg: ChannelMessage = {
+          id: `${c.id}-m${Date.now()}-${list.length}`,
+          channel_id: c.id,
+          sender: ME,
+          text: b.text,
+          mentions: resolveMentions(b.text),
+          in_reply_to_id: parent?.id ?? null,
+          reply_to: parent ? { id: parent.id, sender_name: parent.sender.name, preview: parent.text.slice(0, 80) } : null,
+          created_at: new Date().toISOString(),
+        };
+        list.push(msg);
+        chatMessages.set(c.id, list);
+        sentKeys.set(`${b.channelId}:${b.idempotencyKey}`, msg);
+        return msg;
+      }
+      case "cb.markChannelRead": {
+        const { channelId } = input as { channelId: string };
+        findChannel(channelId);
+        readAt.set(channelId, Date.now());
+        return { channel_id: channelId, last_read_at: new Date().toISOString(), unread_count: 0 };
+      }
+      case "cb.createChannel": {
+        needWrite("create channels");
+        const b = input as { name: string; kind: "channel" | "group"; description?: string; projectId?: string; memberUserIds?: string[]; memberAgentIds?: string[] };
+        if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(b.name)) throw new PanelError("invalid_params", "Use lowercase letters, numbers, - or _");
+        if (chans.some((c) => c.kind !== "dm" && c.name === b.name)) throw new PanelError("conflict", "A channel with that name already exists");
+        const dir = directory();
+        const members: Participant[] = [
+          ME,
+          ...dir.users.filter((u) => b.memberUserIds?.includes(u.id)).map((u) => ({ kind: "user" as const, id: u.id, name: u.display_name })),
+          ...dir.agents.filter((a) => b.memberAgentIds?.includes(a.id)).map((a) => ({ kind: "agent" as const, id: a.id, name: a.name })),
+        ];
+        const id = `ch-${newIdempotencyKey().slice(0, 8)}`;
+        const created: Channel = {
+          id,
+          workspace_id: WS,
+          project_id: b.projectId ?? null,
+          name: b.name,
+          kind: b.kind,
+          description: b.description ?? null,
+          created_at: new Date().toISOString(),
+          member_count: members.length,
+          members: b.kind === "group" ? members : [],
+          dm_peer: null,
+          unread_count: 0,
+          unread_mentions: 0,
+          last_message: null,
+          last_activity_at: new Date().toISOString(),
+        };
+        chans.push(created);
+        chatMessages.set(id, []);
+        readAt.set(id, Date.now());
+        return view(created);
+      }
+      case "cb.openDm": {
+        needWrite("start direct messages");
+        const b = input as { userId?: string; agentId?: string };
+        const dir = directory();
+        const peer: Participant | undefined = b.userId
+          ? dir.users.filter((u) => u.id === b.userId).map((u) => ({ kind: "user" as const, id: u.id, name: u.display_name }))[0]
+          : dir.agents.filter((a) => a.id === b.agentId).map((a) => ({ kind: "agent" as const, id: a.id, name: a.name }))[0];
+        if (!peer || (peer.kind === "user" && peer.id === ME.id)) throw new PanelError("not_found", "Person not found");
+        const existing = chans.find((c) => c.kind === "dm" && c.dm_peer?.id === peer.id && c.dm_peer.kind === peer.kind);
+        if (existing) return view(existing);
+        const id = `ch-dm-${peer.id}`;
+        const created: Channel = {
+          id,
+          workspace_id: WS,
+          project_id: null,
+          name: null,
+          kind: "dm",
+          description: null,
+          created_at: new Date().toISOString(),
+          member_count: 2,
+          members: [ME, peer],
+          dm_peer: peer,
+          unread_count: 0,
+          unread_mentions: 0,
+          last_message: null,
+          last_activity_at: new Date().toISOString(),
+        };
+        chans.push(created);
+        chatMessages.set(id, []);
+        readAt.set(id, Date.now());
+        return view(created);
       }
       case "cb.setPreview":
         return (session = { ...session, previewManager: !!(input as { on: boolean }).on });

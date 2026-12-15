@@ -53,19 +53,26 @@ describe("handlers", () => {
     expect(Object.keys(h.handlers).sort()).toEqual([
       "cb.agents",
       "cb.approvals",
+      "cb.channelMessages",
+      "cb.channels",
       "cb.context",
+      "cb.createChannel",
       "cb.createTask",
       "cb.decideApproval",
       "cb.decisions",
+      "cb.directory",
       "cb.login",
       "cb.logout",
+      "cb.markChannelRead",
       "cb.messages",
+      "cb.openDm",
       "cb.ping",
       "cb.projects",
       "cb.pulse",
       "cb.queue",
       "cb.retryTask",
       "cb.review",
+      "cb.sendChannelMessage",
       "cb.session",
       "cb.setPreview",
       "cb.setWorkspace",
@@ -76,7 +83,7 @@ describe("handlers", () => {
 
   it("cb.session signed out reports signedIn false and keyring state", async () => {
     const { call } = setup();
-    await expect(call("cb.session")).resolves.toEqual({ signedIn: false, role: null, workspaces: [], workspaceId: null, previewManager: false, keyring: "os-keyring", servers: { local: "http://127.0.0.1:8010", hosted: null, current: "http://127.0.0.1:8010" } });
+    await expect(call("cb.session")).resolves.toEqual({ signedIn: false, me: null, role: null, workspaces: [], workspaceId: null, previewManager: false, keyring: "os-keyring", servers: { local: "http://127.0.0.1:8010", hosted: null, current: "http://127.0.0.1:8010" } });
   });
 
   it("cb.session reports memory-only when the keyring is unavailable", async () => {
@@ -90,7 +97,7 @@ describe("handlers", () => {
   it("login persists the validated server URL, returns the session and starts realtime", async () => {
     const { call, login, orca, realtime } = setup({ role: "member" });
     const s = await login();
-    expect(s).toEqual({ signedIn: true, role: "member", workspaces: [{ id: WS_ID, name: "Team", role: "member" }], workspaceId: WS_ID, previewManager: false, keyring: "os-keyring", servers: { local: "http://127.0.0.1:8010", hosted: null, current: "http://127.0.0.1:8010" } });
+    expect(s).toEqual({ signedIn: true, me: { id: UUID, displayName: "A" }, role: "member", workspaces: [{ id: WS_ID, name: "Team", role: "member" }], workspaceId: WS_ID, previewManager: false, keyring: "os-keyring", servers: { local: "http://127.0.0.1:8010", hosted: null, current: "http://127.0.0.1:8010" } });
     expect(orca.settings.server).toBe("http://127.0.0.1:8010");
     expect(realtime.start).toHaveBeenCalledWith(WS_ID);
     expect(JSON.stringify(s)).not.toMatch(/acc|ref/);

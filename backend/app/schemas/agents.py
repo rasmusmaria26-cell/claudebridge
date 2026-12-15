@@ -96,8 +96,11 @@ class SyncResponse(BaseModel):
     unread_count: int | None = None
     new_messages: list["MessageOut"] = Field(default_factory=list)
     tasks: list[TaskBriefOut] = Field(default_factory=list)
+    # Team-chat @mentions and DMs, each shown once (per-agent cursor).
+    new_mentions: list["MentionItem"] = Field(default_factory=list)
 
 
+from app.schemas.channels import MentionItem  # noqa: E402
 from app.schemas.messages import MessageOut  # noqa: E402
 
 SyncResponse.model_rebuild()

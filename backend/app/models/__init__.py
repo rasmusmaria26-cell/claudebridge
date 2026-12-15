@@ -8,7 +8,7 @@ from app.models.identity import (
     WorkspaceMember,
 )
 from app.models.knowledge import Decision, Memory
-from app.models.messaging import Message
+from app.models.messaging import Channel, ChannelMember, Message
 from app.models.projects import Project, ProjectAgent
 from app.models.tasks import RunnerJob, Task, TaskDependency, TaskEvent, TaskResult
 from app.models.workflows import Workflow, WorkflowStep
@@ -18,6 +18,8 @@ __all__ = [
     "AgentCredential",
     "Approval",
     "AuditLog",
+    "Channel",
+    "ChannelMember",
     "Decision",
     "Memory",
     "Message",

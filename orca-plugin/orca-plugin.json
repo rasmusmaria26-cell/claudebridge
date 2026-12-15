@@ -45,6 +45,13 @@
         "description": "Show a desktop notification when a task is submitted for review. Not shown in the read-only manager view.",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "notifyOnMessages",
+        "title": "Notify on direct messages and mentions",
+        "description": "Show a desktop notification when you get a direct message or are @mentioned. Not shown for the conversation you are looking at.",
+        "type": "boolean",
+        "default": true
       }
     ]
   },

@@ -115,6 +115,23 @@ ClaudeBridge stays the approval authority; GitHub supplies evidence and is a gat
   A `viewer` can read whatever the REST API exposes to viewers, including shared project memory. A leaked ClaudeBridge account
   password or refresh token is as harmful through the panel as through the dashboard.
 
+## Team chat (channels, groups and DMs)
+* **Visibility:** a public channel is visible to every workspace member; a group or DM only to its participants. Everyone else gets
+  `404` (also for non-members of the workspace), so private conversations are not confirmed to exist. A channel linked to a project
+  is visible only to agents that belong to the project. `GET /messages` (the dashboard monitor) never lists chat traffic.
+* **Writes:** creating channels, posting and opening a DM need `member` or higher for teammates (viewers get `403`); agents may post
+  and open DMs but cannot create channels. Marking a channel read moves only the caller's own cursor, so viewers may do it. Sender identity
+  comes from the credential, never the body. The ORCA worker refuses the same writes for viewers and in manager preview.
+* **Untrusted text:** chat messages carry `trust: "untrusted_peer_message"`, the Claude Code hook wraps them in `<untrusted>` blocks, and
+  channel messages never enter the agent inbox (`receiver_agent_id` stays empty), so existing mail rules are unchanged.
+* **No content in events:** `channel.message_posted` and `channel.created` carry ids only. Message text is not copied into audit
+  metadata or `pg_notify`. A workspace member's realtime stream therefore learns *that* a channel changed, not what was said; the ORCA
+  worker then refetches through the authorized API and notifies only for its own DMs and mentions.
+* **Mentions:** `@handle` is resolved server-side, only against people and agents of the workspace (and only the participants of a
+  private conversation). Duplicate sends are prevented with per-sender idempotency keys.
+* **Residual risks:** a teammate's display name decides their `@handle`; two people with the same handle resolve to the oldest account.
+  Rate limits are the global per-credential ones (there is no per-channel flood control).
+
 ## Secrets
 * Passwords, tokens and keys are never persisted in plaintext and never appear in audit metadata (a scrubber drops secret-named keys).
 * **Project memory and approval requests refuse credential-like content** (private keys, `cbat_`/`cbrt_` tokens, JWTs, `sk-…`, AWS/GitHub/Slack

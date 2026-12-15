@@ -1,0 +1,850 @@
+"""Team chat: public channels, private groups and direct messages between teammates and agents.
+
+Used by both the REST routes and the MCP tools, so visibility, write rules, @mention parsing and
+unread counting cannot drift between interfaces.
+
+Rules (see docs/superpowers/specs/2026-12-15-orca-messaging-contract.md):
+* A public channel is visible to every workspace member; groups and DMs only to their participants.
+  Everyone else gets 404, so a private conversation's existence is not leaked.
+* Agents see a channel that has a project only when they belong to that project.
+* Creating, posting and opening a DM are writes (member or higher for teammates). Marking a channel
+  read only moves the caller's own cursor, so a viewer may do it.
+* Channel and DM messages never set `receiver_agent_id`, so they stay out of the agent inbox.
+* Events carry ids only; message text never goes into audit metadata or `pg_notify`.
+"""
+
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.models import (
+    Agent,
+    Channel,
+    ChannelMember,
+    Message,
+    User,
+    Workspace,
+    WorkspaceMember,
+)
+from app.models.enums import ActorType, WorkspaceRole
+from app.schemas.channels import (
+    ChannelMessageOut,
+    ChannelOut,
+    Directory,
+    DirectoryAgent,
+    DirectoryUser,
+    LastMessage,
+    Mention,
+    Participant,
+    ReplyPreview,
+)
+from app.services import access, agent_service, audit_service
+from app.services.actor import Actor
+from app.utils.errors import AppError, ConflictError, NotFoundError, PermissionDenied
+from app.utils.pagination import decode_cursor, encode_cursor
+
+MAX_PAGE = 100
+MAX_GROUP_MEMBERS = 50
+MAX_MENTIONS = 20
+PREVIEW_CHARS = 120
+REPLY_PREVIEW_CHARS = 80
+GENERAL = "general"
+ALL_HANDLES = {"channel", "everyone"}
+
+_MENTION_RE = re.compile(r"(?<![\w@])@([A-Za-z0-9][A-Za-z0-9._-]{0,63})")
+_HANDLE_JUNK = re.compile(r"[^a-z0-9._-]+")
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def handle_of(name: str, fallback: str = "") -> str:
+    """The `@handle` for a teammate's display name or an agent's name."""
+    h = _HANDLE_JUNK.sub("-", name.strip().lower()).strip("-")
+    return h or _HANDLE_JUNK.sub("-", fallback.lower()).strip("-")
+
+
+def _user_handle(user: User) -> str:
+    return handle_of(user.display_name, user.email.split("@")[0])
+
+
+def _agent_tool(agent: Agent) -> str | None:
+    health = agent.runner_health or {}
+    if health.get("mode") == "interactive_hook":
+        return "claude"
+    executor = health.get("executor")
+    return executor if executor in ("claude", "codex", "agy") else None
+
+
+# ---------------------------------------------------------------- workspace setup
+
+
+def ensure_general(db: Session, workspace: Workspace) -> Channel:
+    """Creates #general for a new workspace (no event: nobody is listening yet)."""
+    channel = Channel(
+        workspace_id=workspace.id,
+        name=GENERAL,
+        kind="channel",
+        description="Workspace-wide chat for everyone and every agent",
+        created_by_user_id=workspace.owner_id,
+    )
+    db.add(channel)
+    db.flush()
+    return channel
+
+
+# ---------------------------------------------------------------- identity and access
+
+
+def _me(actor: Actor) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """(user_id, agent_id): exactly one is set."""
+    return (actor.user.id if actor.user else None, actor.agent.id if actor.agent else None)
+
+
+def _workspace_id(actor: Actor) -> uuid.UUID | None:
+    return actor.agent.workspace_id if actor.agent else None
+
+
+def _is_participant(db: Session, actor: Actor, channel_id: uuid.UUID) -> bool:
+    user_id, agent_id = _me(actor)
+    q = select(ChannelMember.id).where(ChannelMember.channel_id == channel_id)
+    q = q.where(ChannelMember.user_id == user_id if user_id else ChannelMember.agent_id == agent_id)
+    return db.scalar(q) is not None
+
+
+def _load_visible(
+    db: Session, actor: Actor, channel_id: uuid.UUID
+) -> tuple[Channel, WorkspaceRole | None]:
+    """The channel if the caller may see it, otherwise 404 (never 403: existence stays hidden)."""
+    channel = db.get(Channel, channel_id)
+    if channel is None:
+        raise NotFoundError("Channel not found")
+    role = None
+    if actor.agent is not None:
+        if actor.agent.workspace_id != channel.workspace_id:
+            raise NotFoundError("Channel not found")
+        if channel.project_id and not access.agent_in_project(
+            db, actor.agent.id, channel.project_id
+        ):
+            raise NotFoundError("Channel not found")
+    else:
+        role = access.user_role(db, actor.user, channel.workspace_id)
+        if role is None:
+            raise NotFoundError("Channel not found")
+    if channel.kind != "channel" and not _is_participant(db, actor, channel.id):
+        raise NotFoundError("Channel not found")
+    return channel, role
+
+
+def _require_writer(role: WorkspaceRole | None) -> None:
+    if role is not None and role == WorkspaceRole.VIEWER:
+        raise PermissionDenied("Requires workspace role 'member' or higher")
+
+
+def _principal_since(db: Session, actor: Actor, workspace_id: uuid.UUID) -> datetime:
+    """When the caller joined: the baseline for unread counts in channels they never opened."""
+    if actor.agent is not None:
+        return actor.agent.created_at
+    joined = db.scalar(
+        select(WorkspaceMember.created_at).where(
+            WorkspaceMember.workspace_id == workspace_id, WorkspaceMember.user_id == actor.user.id
+        )
+    )
+    return joined or _now()
+
+
+# ---------------------------------------------------------------- name lookups
+
+
+def _names(
+    db: Session, user_ids: set[uuid.UUID], agent_ids: set[uuid.UUID]
+) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, str]]:
+    users: dict[uuid.UUID, str] = {}
+    agents: dict[uuid.UUID, str] = {}
+    if user_ids:
+        users = {
+            i: n
+            for i, n in db.execute(
+                select(User.id, User.display_name).where(User.id.in_(user_ids))
+            ).all()
+        }
+    if agent_ids:
+        agents = {
+            i: n
+            for i, n in db.execute(
+                select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids))
+            ).all()
+        }
+    return users, agents
+
+
+def _sender(m: Message, users: dict, agents: dict) -> Participant:
+    if m.sender_user_id is not None:
+        return Participant(kind="user", id=m.sender_user_id, name=users.get(m.sender_user_id, "?"))
+    return Participant(kind="agent", id=m.sender_agent_id, name=agents.get(m.sender_agent_id, "?"))
+
+
+def _text(m: Message) -> str:
+    t = (m.content or {}).get("text")
+    return t if isinstance(t, str) else ""
+
+
+def _preview(text: str, limit: int) -> str:
+    one = " ".join(text.split())
+    return one if len(one) <= limit else one[: limit - 1] + "…"
+
+
+# ---------------------------------------------------------------- mentions
+
+
+def resolve_mentions(db: Session, channel: Channel, text: str) -> list[dict]:
+    """`@handle` tokens that name a teammate or agent who can see this channel, or @channel/@everyone."""
+    tokens: list[str] = []
+    for raw in _MENTION_RE.findall(text):
+        token = raw.rstrip("._-").lower()
+        if token and token not in tokens:
+            tokens.append(token)
+        if len(tokens) >= MAX_MENTIONS:
+            break
+    if not tokens:
+        return []
+    private = channel.kind != "channel"
+    allowed_users: set[uuid.UUID] | None = None
+    allowed_agents: set[uuid.UUID] | None = None
+    if private:
+        rows = db.execute(
+            select(ChannelMember.user_id, ChannelMember.agent_id).where(
+                ChannelMember.channel_id == channel.id
+            )
+        ).all()
+        allowed_users = {u for u, _ in rows if u}
+        allowed_agents = {a for _, a in rows if a}
+    users = db.scalars(
+        select(User)
+        .join(WorkspaceMember, WorkspaceMember.user_id == User.id)
+        .where(WorkspaceMember.workspace_id == channel.workspace_id)
+        .order_by(User.created_at, User.id)
+    ).all()
+    agents = db.scalars(
+        select(Agent).where(Agent.workspace_id == channel.workspace_id).order_by(Agent.name)
+    ).all()
+    by_handle: dict[str, tuple[str, uuid.UUID, str]] = {}
+    for u in users:
+        if allowed_users is not None and u.id not in allowed_users:
+            continue
+        by_handle.setdefault(_user_handle(u), ("user", u.id, u.display_name))
+    for a in agents:
+        if allowed_agents is not None and a.id not in allowed_agents:
+            continue
+        by_handle.setdefault(handle_of(a.name), ("agent", a.id, a.name))
+    out: list[dict] = []
+    for token in tokens:
+        if token in ALL_HANDLES and token not in by_handle:
+            out.append({"kind": "all", "id": None, "name": token})
+        elif token in by_handle:
+            kind, ident, name = by_handle[token]
+            out.append({"kind": kind, "id": str(ident), "name": name})
+    return out
+
+
+def _mentions_me(actor: Actor):
+    """SQL condition: the message names the caller or everybody."""
+    user_id, agent_id = _me(actor)
+    kind, ident = ("user", user_id) if user_id else ("agent", agent_id)
+    return or_(
+        Message.mentions.contains([{"kind": kind, "id": str(ident)}]),
+        Message.mentions.contains([{"kind": "all"}]),
+    )
+
+
+# ---------------------------------------------------------------- listing
+
+
+def _visible_query(actor: Actor, workspace_id: uuid.UUID):
+    user_id, agent_id = _me(actor)
+    member = ChannelMember.user_id == user_id if user_id else ChannelMember.agent_id == agent_id
+    mine = select(ChannelMember.channel_id).where(member)
+    cond = or_(Channel.kind == "channel", Channel.id.in_(mine))
+    q = select(Channel).where(Channel.workspace_id == workspace_id, cond)
+    if actor.agent is not None:
+        from app.models import ProjectAgent
+
+        projects = select(ProjectAgent.project_id).where(ProjectAgent.agent_id == agent_id)
+        q = q.where(or_(Channel.project_id.is_(None), Channel.project_id.in_(projects)))
+    return q
+
+
+def _unread_since(channel: Channel, cursor: ChannelMember | None, joined: datetime) -> datetime:
+    if cursor is not None and cursor.last_read_at is not None:
+        return cursor.last_read_at
+    if cursor is not None:
+        return max(cursor.created_at, channel.created_at)
+    return max(joined, channel.created_at)
+
+
+def _not_mine(actor: Actor):
+    user_id, agent_id = _me(actor)
+    if user_id:
+        return Message.sender_user_id.is_distinct_from(user_id)
+    return Message.sender_agent_id.is_distinct_from(agent_id)
+
+
+def _unread_counts(
+    db: Session, actor: Actor, channels: list[Channel], cursors: dict, joined: datetime
+) -> dict[uuid.UUID, tuple[int, int]]:
+    out: dict[uuid.UUID, tuple[int, int]] = {}
+    for ch in channels:
+        since = _unread_since(ch, cursors.get(ch.id), joined)
+        base = and_(Message.channel_id == ch.id, Message.created_at > since, _not_mine(actor))
+        unread = db.scalar(select(func.count()).select_from(Message).where(base)) or 0
+        if unread == 0:
+            out[ch.id] = (0, 0)
+        elif ch.kind == "dm":
+            out[ch.id] = (unread, unread)  # every unread DM is addressed to the caller
+        else:
+            mentions = (
+                db.scalar(
+                    select(func.count()).select_from(Message).where(base, _mentions_me(actor))
+                )
+                or 0
+            )
+            out[ch.id] = (unread, mentions)
+    return out
+
+
+def _last_messages(db: Session, channel_ids: list[uuid.UUID]) -> dict[uuid.UUID, Message]:
+    if not channel_ids:
+        return {}
+    rows = db.scalars(
+        select(Message)
+        .where(Message.channel_id.in_(channel_ids))
+        .distinct(Message.channel_id)
+        .order_by(Message.channel_id, Message.created_at.desc(), Message.id.desc())
+    ).all()
+    return {m.channel_id: m for m in rows}
+
+
+def list_channels(db: Session, actor: Actor, workspace_id: uuid.UUID) -> list[ChannelOut]:
+    channels = list(db.scalars(_visible_query(actor, workspace_id)))
+    if not channels:
+        return []
+    ids = [c.id for c in channels]
+    user_id, agent_id = _me(actor)
+    mine = db.scalars(
+        select(ChannelMember).where(
+            ChannelMember.channel_id.in_(ids),
+            ChannelMember.user_id == user_id if user_id else ChannelMember.agent_id == agent_id,
+        )
+    ).all()
+    cursors = {m.channel_id: m for m in mine}
+    joined = _principal_since(db, actor, workspace_id)
+    counts = _unread_counts(db, actor, channels, cursors, joined)
+    last = _last_messages(db, ids)
+
+    private_ids = [c.id for c in channels if c.kind != "channel"]
+    members: dict[uuid.UUID, list[ChannelMember]] = {i: [] for i in private_ids}
+    if private_ids:
+        for m in db.scalars(
+            select(ChannelMember)
+            .where(ChannelMember.channel_id.in_(private_ids))
+            .order_by(ChannelMember.created_at, ChannelMember.id)
+        ):
+            members[m.channel_id].append(m)
+
+    user_ids = {m.user_id for ms in members.values() for m in ms if m.user_id}
+    agent_ids = {m.agent_id for ms in members.values() for m in ms if m.agent_id}
+    for m in last.values():
+        if m.sender_user_id:
+            user_ids.add(m.sender_user_id)
+        if m.sender_agent_id:
+            agent_ids.add(m.sender_agent_id)
+    users, agents = _names(db, user_ids, agent_ids)
+
+    def participant(m: ChannelMember) -> Participant:
+        if m.user_id:
+            return Participant(kind="user", id=m.user_id, name=users.get(m.user_id, "?"))
+        return Participant(kind="agent", id=m.agent_id, name=agents.get(m.agent_id, "?"))
+
+    me_key = ("user", user_id) if user_id else ("agent", agent_id)
+    result: list[ChannelOut] = []
+    for ch in channels:
+        ms = members.get(ch.id, [])
+        parts = [participant(m) for m in ms[:MAX_GROUP_MEMBERS]]
+        peer = None
+        if ch.kind == "dm":
+            peer = next((p for p in parts if (p.kind, p.id) != me_key), None)
+        lm = last.get(ch.id)
+        unread, unread_mentions = counts[ch.id]
+        result.append(
+            ChannelOut(
+                id=ch.id,
+                workspace_id=ch.workspace_id,
+                project_id=ch.project_id,
+                name=ch.name,
+                kind=ch.kind,
+                description=ch.description,
+                created_at=ch.created_at,
+                member_count=len(ms) if ch.kind != "channel" else _workspace_population(db, ch),
+                members=parts if ch.kind != "channel" else [],
+                dm_peer=peer,
+                unread_count=unread,
+                unread_mentions=unread_mentions,
+                last_message=(
+                    LastMessage(
+                        id=lm.id,
+                        created_at=lm.created_at,
+                        sender=_sender(lm, users, agents),
+                        preview=_preview(_text(lm), PREVIEW_CHARS),
+                    )
+                    if lm
+                    else None
+                ),
+                last_activity_at=lm.created_at if lm else ch.created_at,
+            )
+        )
+    result.sort(key=lambda c: (c.last_activity_at, c.created_at), reverse=True)
+    return result
+
+
+def _workspace_population(db: Session, channel: Channel) -> int:
+    users = db.scalar(
+        select(func.count())
+        .select_from(WorkspaceMember)
+        .where(WorkspaceMember.workspace_id == channel.workspace_id)
+    )
+    agents = db.scalar(
+        select(func.count()).select_from(Agent).where(Agent.workspace_id == channel.workspace_id)
+    )
+    return (users or 0) + (agents or 0)
+
+
+def get_channel(db: Session, actor: Actor, channel_id: uuid.UUID) -> ChannelOut:
+    channel, _ = _load_visible(db, actor, channel_id)
+    return next(c for c in list_channels(db, actor, channel.workspace_id) if c.id == channel.id)
+
+
+# ---------------------------------------------------------------- directory
+
+
+def directory(db: Session, actor: Actor, workspace_id: uuid.UUID) -> Directory:
+    rows = db.execute(
+        select(User, WorkspaceMember.role)
+        .join(WorkspaceMember, WorkspaceMember.user_id == User.id)
+        .where(WorkspaceMember.workspace_id == workspace_id)
+        .order_by(User.display_name, User.id)
+    ).all()
+    agents = db.scalars(
+        select(Agent).where(Agent.workspace_id == workspace_id).order_by(Agent.name)
+    ).all()
+    return Directory(
+        users=[
+            DirectoryUser(
+                id=u.id, display_name=u.display_name, handle=_user_handle(u), role=r.value
+            )
+            for u, r in rows
+        ],
+        agents=[
+            DirectoryAgent(
+                id=a.id,
+                name=a.name,
+                handle=handle_of(a.name),
+                tool=_agent_tool(a),
+                status=agent_service.effective_status(a).value,
+            )
+            for a in agents
+        ],
+    )
+
+
+# ---------------------------------------------------------------- creating channels and DMs
+
+
+def _add_member(db: Session, channel_id: uuid.UUID, *, user_id=None, agent_id=None) -> None:
+    db.add(ChannelMember(channel_id=channel_id, user_id=user_id, agent_id=agent_id))
+
+
+def create_channel(
+    db: Session,
+    actor: Actor,
+    *,
+    workspace_id: uuid.UUID,
+    name: str,
+    kind: str,
+    description: str | None,
+    project_id: uuid.UUID | None,
+    member_user_ids: list[uuid.UUID],
+    member_agent_ids: list[uuid.UUID],
+) -> ChannelOut:
+    if actor.user is None:
+        raise PermissionDenied("Only teammates can create channels")
+    access.require_workspace_role(db, actor.user, workspace_id, WorkspaceRole.MEMBER)
+    if kind not in ("channel", "group"):
+        raise AppError("kind must be 'channel' or 'group'", code="invalid_kind")
+    if project_id is not None:
+        access.get_project_in_workspace(db, project_id, workspace_id)
+    user_ids = list(dict.fromkeys([*member_user_ids, actor.user.id]))
+    agent_ids = list(dict.fromkeys(member_agent_ids))
+    if len(user_ids) + len(agent_ids) > MAX_GROUP_MEMBERS:
+        raise AppError(f"At most {MAX_GROUP_MEMBERS} members", code="too_many_members")
+    if user_ids:
+        found = set(
+            db.scalars(
+                select(WorkspaceMember.user_id).where(
+                    WorkspaceMember.workspace_id == workspace_id,
+                    WorkspaceMember.user_id.in_(user_ids),
+                )
+            )
+        )
+        if found != set(user_ids):
+            raise NotFoundError("User not found")
+    if agent_ids:
+        found = set(
+            db.scalars(
+                select(Agent.id).where(Agent.workspace_id == workspace_id, Agent.id.in_(agent_ids))
+            )
+        )
+        if found != set(agent_ids):
+            raise NotFoundError("Agent not found")
+        if project_id is not None:
+            for aid in agent_ids:
+                if not access.agent_in_project(db, aid, project_id):
+                    raise AppError("Agent is not on this project", code="agent_not_in_project")
+    channel = Channel(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        name=name,
+        kind=kind,
+        description=description,
+        created_by_user_id=actor.user.id,
+    )
+    db.add(channel)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise ConflictError(
+            "A channel with this name already exists", code="channel_exists"
+        ) from None
+    for uid in user_ids:
+        _add_member(db, channel.id, user_id=uid)
+    for aid in agent_ids:
+        _add_member(db, channel.id, agent_id=aid)
+    audit_service.record(
+        db,
+        action="channel.created",
+        actor_type=ActorType.USER,
+        actor_id=actor.user.id,
+        workspace_id=workspace_id,
+        resource_type="channel",
+        resource_id=channel.id,
+        meta={"kind": kind, "members": len(user_ids) + len(agent_ids)},
+    )
+    db.commit()
+    return get_channel(db, actor, channel.id)
+
+
+def _dm_key(a: tuple[str, uuid.UUID], b: tuple[str, uuid.UUID]) -> str:
+    first, second = sorted([f"{a[0]}:{a[1]}", f"{b[0]}:{b[1]}"])
+    return f"{first}|{second}"
+
+
+def open_dm(
+    db: Session,
+    actor: Actor,
+    *,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID | None,
+    agent_id: uuid.UUID | None,
+) -> tuple[ChannelOut, bool]:
+    if (user_id is None) == (agent_id is None):
+        raise AppError("Give exactly one of user_id or agent_id", code="invalid_recipient")
+    if actor.user is not None:
+        access.require_workspace_role(db, actor.user, workspace_id, WorkspaceRole.MEMBER)
+    me = ("u", actor.user.id) if actor.user else ("a", actor.agent.id)
+    if user_id is not None:
+        peer = ("u", user_id)
+        if (
+            db.scalar(
+                select(WorkspaceMember.id).where(
+                    WorkspaceMember.workspace_id == workspace_id,
+                    WorkspaceMember.user_id == user_id,
+                )
+            )
+            is None
+        ):
+            raise NotFoundError("User not found")
+    else:
+        peer = ("a", agent_id)
+        access.get_agent_in_workspace(db, agent_id, workspace_id)
+    if peer == me:
+        raise AppError("Cannot start a conversation with yourself", code="invalid_recipient")
+    key = _dm_key(me, peer)
+
+    def existing() -> Channel | None:
+        return db.scalar(
+            select(Channel).where(
+                Channel.workspace_id == workspace_id, Channel.kind == "dm", Channel.dm_key == key
+            )
+        )
+
+    channel = existing()
+    created = False
+    if channel is None:
+        channel = Channel(
+            workspace_id=workspace_id,
+            kind="dm",
+            dm_key=key,
+            created_by_user_id=actor.user.id if actor.user else None,
+            created_by_agent_id=actor.agent.id if actor.agent else None,
+        )
+        db.add(channel)
+        try:
+            db.flush()
+            created = True
+        except IntegrityError:  # lost a race with the same pair: use theirs
+            db.rollback()
+            channel = existing()
+            if channel is None:
+                raise
+    if created:
+        for who in (me, peer):
+            if who[0] == "u":
+                _add_member(db, channel.id, user_id=who[1])
+            else:
+                _add_member(db, channel.id, agent_id=who[1])
+        audit_service.record(
+            db,
+            action="channel.created",
+            actor_type=actor.actor_type,
+            actor_id=actor.actor_id,
+            workspace_id=workspace_id,
+            resource_type="channel",
+            resource_id=channel.id,
+            meta={"kind": "dm"},
+        )
+    db.commit()
+    return get_channel(db, actor, channel.id), created
+
+
+# ---------------------------------------------------------------- messages
+
+
+@dataclass
+class PostResult:
+    message: ChannelMessageOut
+    deduplicated: bool = False
+
+
+def _message_outs(db: Session, rows: list[Message]) -> list[ChannelMessageOut]:
+    user_ids = {m.sender_user_id for m in rows if m.sender_user_id}
+    agent_ids = {m.sender_agent_id for m in rows if m.sender_agent_id}
+    reply_ids = {m.in_reply_to_id for m in rows if m.in_reply_to_id}
+    replies = {}
+    if reply_ids:
+        replies = {m.id: m for m in db.scalars(select(Message).where(Message.id.in_(reply_ids)))}
+        user_ids |= {m.sender_user_id for m in replies.values() if m.sender_user_id}
+        agent_ids |= {m.sender_agent_id for m in replies.values() if m.sender_agent_id}
+    users, agents = _names(db, user_ids, agent_ids)
+    out = []
+    for m in rows:
+        reply = replies.get(m.in_reply_to_id) if m.in_reply_to_id else None
+        out.append(
+            ChannelMessageOut(
+                id=m.id,
+                channel_id=m.channel_id,
+                sender=_sender(m, users, agents),
+                text=_text(m),
+                mentions=[Mention(**x) for x in (m.mentions or [])],
+                in_reply_to_id=m.in_reply_to_id,
+                reply_to=(
+                    ReplyPreview(
+                        id=reply.id,
+                        sender_name=_sender(reply, users, agents).name,
+                        preview=_preview(_text(reply), REPLY_PREVIEW_CHARS),
+                    )
+                    if reply
+                    else None
+                ),
+                created_at=m.created_at,
+            )
+        )
+    return out
+
+
+def _upsert_cursor(db: Session, actor: Actor, channel_id: uuid.UUID, when: datetime) -> None:
+    user_id, agent_id = _me(actor)
+    if user_id:
+        stmt = pg_insert(ChannelMember).values(
+            channel_id=channel_id, user_id=user_id, last_read_at=when
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[ChannelMember.channel_id, ChannelMember.user_id],
+            index_where=ChannelMember.user_id.is_not(None),
+            set_={
+                "last_read_at": func.greatest(
+                    ChannelMember.last_read_at, stmt.excluded.last_read_at
+                )
+            },
+        )
+    else:
+        stmt = pg_insert(ChannelMember).values(
+            channel_id=channel_id, agent_id=agent_id, last_read_at=when
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[ChannelMember.channel_id, ChannelMember.agent_id],
+            index_where=ChannelMember.agent_id.is_not(None),
+            set_={
+                "last_read_at": func.greatest(
+                    ChannelMember.last_read_at, stmt.excluded.last_read_at
+                )
+            },
+        )
+    db.execute(stmt)
+
+
+def _find_by_key(db: Session, actor: Actor, key: str) -> Message | None:
+    user_id, agent_id = _me(actor)
+    col = Message.sender_user_id == user_id if user_id else Message.sender_agent_id == agent_id
+    return db.scalar(select(Message).where(col, Message.idempotency_key == key))
+
+
+def post_message(
+    db: Session,
+    actor: Actor,
+    channel_id: uuid.UUID,
+    *,
+    text: str,
+    in_reply_to_id: uuid.UUID | None = None,
+    idempotency_key: str | None = None,
+) -> PostResult:
+    channel, role = _load_visible(db, actor, channel_id)
+    _require_writer(role)
+    if not text.strip():
+        raise AppError("Message cannot be empty", code="empty_message")
+    if idempotency_key:
+        prior = _find_by_key(db, actor, idempotency_key)
+        if prior is not None:
+            if prior.channel_id != channel.id:
+                raise ConflictError("idempotency_key was used in another channel", code="conflict")
+            return PostResult(_message_outs(db, [prior])[0], deduplicated=True)
+    if in_reply_to_id is not None:
+        parent = db.get(Message, in_reply_to_id)
+        if parent is None or parent.channel_id != channel.id:
+            raise NotFoundError("Message not found")
+    user_id, agent_id = _me(actor)
+    receiver_user_id = None
+    if channel.kind == "dm":
+        q = select(ChannelMember.user_id).where(
+            ChannelMember.channel_id == channel.id, ChannelMember.user_id.is_not(None)
+        )
+        if user_id is not None:
+            q = q.where(ChannelMember.user_id != user_id)
+        receiver_user_id = db.scalar(q)
+    msg = Message(
+        workspace_id=channel.workspace_id,
+        project_id=channel.project_id,
+        channel_id=channel.id,
+        sender_user_id=user_id,
+        sender_agent_id=agent_id,
+        receiver_user_id=receiver_user_id,
+        in_reply_to_id=in_reply_to_id,
+        content={"text": text},
+        mentions=resolve_mentions(db, channel, text),
+        idempotency_key=idempotency_key,
+    )
+    db.add(msg)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        prior = _find_by_key(db, actor, idempotency_key) if idempotency_key else None
+        if prior is not None and prior.channel_id == channel.id:
+            return PostResult(_message_outs(db, [prior])[0], deduplicated=True)
+        raise
+    _upsert_cursor(db, actor, channel.id, msg.created_at or _now())
+    # Ids only: the text is never copied into audit metadata or the event stream.
+    audit_service.record(
+        db,
+        action="channel.message_posted",
+        actor_type=actor.actor_type,
+        actor_id=actor.actor_id,
+        workspace_id=channel.workspace_id,
+        resource_type="channel",
+        resource_id=channel.id,
+        meta={"message_id": str(msg.id), "kind": channel.kind, "mentions": len(msg.mentions)},
+    )
+    db.commit()
+    db.refresh(msg)
+    return PostResult(_message_outs(db, [msg])[0])
+
+
+def channel_messages(
+    db: Session,
+    actor: Actor,
+    channel_id: uuid.UUID,
+    *,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> tuple[list[ChannelMessageOut], str | None]:
+    channel, _ = _load_visible(db, actor, channel_id)
+    limit = max(1, min(limit, MAX_PAGE))
+    q = select(Message).where(Message.channel_id == channel.id)
+    if cursor:
+        ts, mid = decode_cursor(cursor)
+        q = q.where(or_(Message.created_at < ts, and_(Message.created_at == ts, Message.id < mid)))
+    rows = list(
+        db.scalars(q.order_by(Message.created_at.desc(), Message.id.desc()).limit(limit + 1))
+    )
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return _message_outs(db, rows), (
+        encode_cursor(rows[-1].created_at, rows[-1].id) if more else None
+    )
+
+
+def mark_read(db: Session, actor: Actor, channel_id: uuid.UUID) -> tuple[uuid.UUID, datetime]:
+    """Moves only the caller's own cursor, so any role may do it."""
+    channel, _ = _load_visible(db, actor, channel_id)
+    now = db.scalar(select(func.now()))  # the database clock, like message timestamps
+    _upsert_cursor(db, actor, channel.id, now)
+    db.commit()
+    return channel.id, now
+
+
+# ---------------------------------------------------------------- agent mentions
+
+
+def new_mentions(
+    db: Session, agent: Agent, *, limit: int = 20, mark_seen: bool = True
+) -> list[tuple[Channel, ChannelMessageOut]]:
+    """Messages that name the agent (or everybody) or sit in a DM with it, newer than its cursor."""
+    actor = Actor(agent=agent)
+    since = agent.mentions_seen_at or agent.created_at
+    visible = _visible_query(actor, agent.workspace_id).subquery()
+    q = (
+        select(Message, Channel)
+        .join(Channel, Channel.id == Message.channel_id)
+        .where(
+            Channel.id.in_(select(visible.c.id)),
+            Message.created_at > since,
+            Message.sender_agent_id.is_distinct_from(agent.id),
+            or_(Channel.kind == "dm", _mentions_me(actor)),
+        )
+        .order_by(Message.created_at, Message.id)
+        .limit(max(1, min(limit, MAX_PAGE)))
+    )
+    pairs = db.execute(q).all()
+    if not pairs:
+        return []
+    outs = _message_outs(db, [m for m, _ in pairs])
+    if mark_seen:
+        agent.mentions_seen_at = pairs[-1][0].created_at
+        db.commit()
+    return [(ch, out) for (_, ch), out in zip(pairs, outs, strict=True)]

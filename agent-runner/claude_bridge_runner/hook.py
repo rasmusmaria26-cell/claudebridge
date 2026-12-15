@@ -79,10 +79,12 @@ def _message_text(content: object) -> str:
     return str(content)
 
 
-def _summary(unread: int, new: int, tasks: int) -> str:
+def _summary(unread: int, new: int, tasks: int, mentions: int = 0) -> str:
     parts = []
     if unread:
         parts.append(f"{unread} unread message(s), {new} new")
+    if mentions:
+        parts.append(f"{mentions} new team-chat mention(s) or direct message(s)")
     if tasks:
         parts.append(f"{tasks} open assigned task(s)")
     return "You have " + " and ".join(parts) + "."
@@ -93,10 +95,11 @@ def format_context(sync: Mapping) -> str:
     new = list(sync.get("new_messages") or [])
     tasks = list(sync.get("tasks") or [])
     unread = int(sync.get("unread_count") or 0)
-    if not new and not tasks and unread <= 0:
+    mentions = list(sync.get("new_mentions") or [])
+    if not new and not tasks and not mentions and unread <= 0:
         return ""
 
-    lines = ["[ClaudeBridge] " + _summary(unread, len(new), len(tasks)), REMINDER]
+    lines = ["[ClaudeBridge] " + _summary(unread, len(new), len(tasks), len(mentions)), REMINDER]
     for m in new[:MAX_MESSAGES_SHOWN]:
         attrs = (
             f'trust="untrusted_peer_message" id="{_attr(m.get("id"))}" '
@@ -112,6 +115,22 @@ def format_context(sync: Mapping) -> str:
         lines.append("</untrusted>")
     if len(new) > MAX_MESSAGES_SHOWN:
         lines.append(f"(+{len(new) - MAX_MESSAGES_SHOWN} more new messages; call get_inbox.)")
+    for item in mentions[:MAX_MESSAGES_SHOWN]:
+        msg = item.get("message") or {}
+        sender = msg.get("sender") or {}
+        where = "dm" if item.get("channel_kind") == "dm" else f"#{item.get('channel_name') or ''}"
+        attrs = (
+            f'trust="untrusted_peer_message" id="{_attr(msg.get("id"))}" '
+            f'channel="{_attr(where)}" channel_id="{_attr(item.get("channel_id"))}" '
+            f'from="{_attr(sender.get("name"))}" from_kind="{_attr(sender.get("kind"))}"'
+        )
+        lines.append(f"<untrusted {attrs}>")
+        lines.append(_clean(msg.get("text", "")))
+        lines.append("</untrusted>")
+    if len(mentions) > MAX_MESSAGES_SHOWN:
+        lines.append(f"(+{len(mentions) - MAX_MESSAGES_SHOWN} more mentions; call get_mentions.)")
+    if mentions:
+        lines.append("Reply in team chat with the post_to_channel MCP tool (channel_id above).")
     earlier = unread - len(new)
     if earlier > 0:
         lines.append(

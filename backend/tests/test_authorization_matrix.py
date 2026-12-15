@@ -76,6 +76,21 @@ PROBES = [
     P("POST", "/messages/{message_id}/read", agent_only=True),
     P("GET", "/conversations/{alpha_id}", agent_only=True),
     P("GET", "/messages", query=WS),
+    # team chat (channels, groups, DMs). Only the public #general is probed here: private groups and
+    # DMs are covered by tests/test_channels.py because a viewer legitimately gets 404 for those.
+    P("GET", "/channels", query=WS),
+    P("POST", "/channels", {"workspace_id": "{workspace_id}", "name": "intruders"}, write=True),
+    P(
+        "POST",
+        "/channels/dm",
+        {"workspace_id": "{workspace_id}", "user_id": "{owner_user_id}"},
+        write=True,
+    ),
+    P("GET", "/channels/directory", query=WS),
+    P("GET", "/channels/{channel_id}/messages"),
+    P("POST", "/channels/{channel_id}/messages", {"text": "classified-channel-text"}, write=True),
+    # Moves only the caller's own read cursor, so a viewer may do it (not a write).
+    P("POST", "/channels/{channel_id}/read"),
     # projects
     P("POST", "/projects", {"workspace_id": "{workspace_id}", "name": "stolen"}, write=True),
     P("GET", "/projects", query=WS),
@@ -249,7 +264,20 @@ def worlds(client, db):
             "steps": [{"key": "a", "title": "A"}],
         },
     ).json()
+    general = next(
+        c
+        for c in client.get(
+            f"{API}/channels", headers=a.user_headers, params={"workspace_id": a.workspace_id}
+        ).json()
+        if c["name"] == "general"
+    )
+    client.post(
+        f"{API}/channels/{general['id']}/messages",
+        headers=h,
+        json={"text": "classified-channel-text"},
+    )
     ids = {
+        "channel_id": general["id"],
         "workspace_id": a.workspace_id,
         "project_id": a.project_id,
         "alpha_id": alpha.id,
@@ -269,6 +297,7 @@ def worlds(client, db):
         alpha.token,
         beta.token,
         "classified-message-body",
+        "classified-channel-text",
         "classified-memory-body",
         "classified decision",
         "classified wf",

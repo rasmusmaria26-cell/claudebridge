@@ -38,22 +38,26 @@ function MenuRow({
 }
 
 export default function MoreView({
+  projectCount,
   messageCount,
   pendingApprovals,
   role,
   previewManager,
   multiWorkspace,
+  onOpenProjects,
   onOpenMessages,
   onOpenApprovals,
   onTogglePreview,
   onSwitchWorkspace,
   onSignOut,
 }: {
+  projectCount?: number;
   messageCount?: number;
   pendingApprovals?: number;
   role?: "owner" | "admin" | "member" | "viewer" | null;
   previewManager?: boolean;
   multiWorkspace: boolean;
+  onOpenProjects: () => void;
   onOpenMessages: () => void;
   onOpenApprovals: () => void;
   onTogglePreview: (on: boolean) => void;
@@ -67,6 +71,12 @@ export default function MoreView({
         <p className="px-0.5 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
           Activity & Controls
         </p>
+        <MenuRow
+          title="Projects"
+          subtitle="Browse projects and jump to their tasks"
+          badge={projectCount}
+          onClick={onOpenProjects}
+        />
         <MenuRow
           title="Messages to bots"
           subtitle="Read messages delivered to your agents"

@@ -55,6 +55,20 @@ Tests: `cd orca-plugin && npm test` (worker) and `cd frontend && npx vitest run 
 After you rebuild, reload with `orca plugin dev reload` (or `orca plugin dev watch orca-plugin/dist` while developing; re-run
 `npm run package` first). If the content changed, ORCA asks you to approve again.
 
+## Chat (channels, groups and direct messages)
+
+The panel's **Chat** tab (with the unread total) lists public **channels** (`#general` exists in every workspace), private **team groups**
+and **direct messages** with teammates and AI agents (`claude`, `codex`, `agy`). **+ New** creates a channel or group (name, public or private,
+optional project, invited teammates and bots) or opens a DM. In a conversation you can reply to a message, copy it and `@mention` people, bots or
+`@channel` (type `@` for the picker). New messages arrive live; the conversation is marked read while you look at it.
+
+* Viewers and **Preview as Manager** see conversations read-only: no **+ New**, no compose box.
+* Desktop alerts (setting **Notify on direct messages and mentions**, on by default) fire for a new DM or an `@mention`, not for the
+  conversation you are looking at, and at most once every 10 s.
+* Agents in terminals use the same chat through the MCP tools `list_channels`, `get_channel_messages`, `post_to_channel` and `get_mentions`,
+  and the Claude Code hook shows new mentions on the next prompt.
+* Contract and rules: `docs/superpowers/specs/2026-12-15-orca-messaging-contract.md`; threat notes: `docs/SECURITY.md` ("Team chat").
+
 ## Sign in
 
 The sign-in form has a **Local | Hosted** switch:

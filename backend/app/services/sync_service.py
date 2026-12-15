@@ -5,14 +5,15 @@ queued* messages are returned (and transitioned queued -> delivered, audited lik
 already delivered but still unread are only counted, so they are not re-injected on every prompt.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.models import Agent, Message, Task
+from app.models import Agent, Channel, Message, Task
 from app.models.enums import ActorType, AgentStatus, DeliveryStatus, TaskStatus
-from app.services import agent_service, audit_service, message_service
+from app.schemas.channels import ChannelMessageOut
+from app.services import agent_service, audit_service, channel_service, message_service
 
 # Work that still needs this agent's attention. A rejected task returns to ASSIGNED, so rework
 # shows up here without special handling.
@@ -25,6 +26,8 @@ class SyncResult:
     unread_count: int | None
     new_messages: list[Message]
     tasks: list[Task]
+    # Team-chat @mentions and DMs the agent has not been shown yet (each is shown once).
+    new_mentions: list[tuple[Channel, ChannelMessageOut]] = field(default_factory=list)
 
 
 def _unread_count(db: Session, agent: Agent) -> int:
@@ -101,4 +104,10 @@ def sync(
     if not include_pending:
         return SyncResult(agent, None, [], [])
     messages = _fetch_messages(db, agent, all_unread=all_unread, limit=limit)
-    return SyncResult(agent, _unread_count(db, agent), messages, _open_tasks(db, agent, limit))
+    return SyncResult(
+        agent,
+        _unread_count(db, agent),
+        messages,
+        _open_tasks(db, agent, limit),
+        channel_service.new_mentions(db, agent, limit=limit),
+    )

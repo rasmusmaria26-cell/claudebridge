@@ -78,6 +78,8 @@ class Agent(Base):
     runner_version: Mapped[str | None] = mapped_column(String(64))
     # Last self-reported runner state (e.g. {"runner_state": "executing", "claude_active": true}).
     runner_health: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    # Cursor for team-chat mentions already shown to this agent (see channel_service.new_mentions).
+    mentions_seen_at: Mapped[datetime | None] = tstz()
     created_at: Mapped[created_ts]
     updated_at: Mapped[updated_ts]
 

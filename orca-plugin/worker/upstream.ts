@@ -9,7 +9,10 @@ export type AllowedGet =
   | `/overview?${string}`
   | `/memory/search?${string}`
   | `/messages?${string}`
-  | `/approvals?${string}`;
+  | `/approvals?${string}`
+  | `/channels?${string}`
+  | `/channels/directory?${string}`
+  | `/channels/${string}/messages?${string}`;
 export type AllowedPost =
   | "/auth/login"
   | "/auth/refresh"
@@ -19,7 +22,11 @@ export type AllowedPost =
   | `/tasks/${string}/retry`
   | `/tasks/${string}/assign`
   | `/approvals/${string}/approve`
-  | `/approvals/${string}/reject`;
+  | `/approvals/${string}/reject`
+  | "/channels"
+  | "/channels/dm"
+  | `/channels/${string}/messages`
+  | `/channels/${string}/read`;
 
 export class UpstreamError extends Error {
   constructor(

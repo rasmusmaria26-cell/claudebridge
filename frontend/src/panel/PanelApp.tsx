@@ -4,10 +4,15 @@ import { Dot, Pill, toneFor } from "../components/ui";
 import type { Agent, Approval, Message, Overview, Project, Task } from "../types/api";
 import ApprovalsView from "./ApprovalsView";
 import BotMessages from "./BotMessages";
+import { agentInfoMap } from "./chatParts";
+import { totalUnread, type Channel, type Directory } from "./chatTypes";
+import ChatView from "./ChatView";
 import ContextBadge from "./ContextBadge";
 import LiveAgents from "./LiveAgents";
 import MoreView from "./MoreView";
 import NeedsReview, { canReview } from "./NeedsReview";
+import NewChannelView from "./NewChannelView";
+import NewDmView from "./NewDmView";
 import NewTaskView from "./NewTaskView";
 import { ErrorBox, Loading, Section, SmallButton, SubHeader } from "./parts";
 import ProjectsView from "./ProjectsView";
@@ -15,6 +20,7 @@ import SignIn from "./SignIn";
 import TaskDetailView from "./TaskDetailView";
 import TasksView from "./TasksView";
 import TeamPulse from "./TeamPulse";
+import ThreadView from "./ThreadView";
 import { useRealtime } from "./useRealtime";
 import { useResource } from "./useResource";
 import { useSession } from "./useSession";
@@ -22,19 +28,27 @@ import WorkspacePicker from "./WorkspacePicker";
 
 const DEFAULT_SERVER = "http://127.0.0.1:8010";
 
-type Tab = "pulse" | "tasks" | "projects" | "more";
+type Tab = "pulse" | "tasks" | "chat" | "more";
 type Route =
   | null
   | { kind: "task"; taskId: string }
   | { kind: "new-task" }
   | { kind: "messages" }
-  | { kind: "approvals" };
+  | { kind: "approvals" }
+  | { kind: "projects" }
+  | { kind: "thread"; channelId: string }
+  | { kind: "chat-new" }
+  | { kind: "chat-new-dm" };
 
 export default function PanelApp() {
   const sess = useSession();
   const { session } = sess;
   const [tick, setTick] = useState(0);
   const bump = useCallback(() => setTick((n) => n + 1), []);
+  // Live channel events refresh chat alone, much faster than the general debounce.
+  const [chatTick, setChatTick] = useState(0);
+  const bumpChat = useCallback(() => setChatTick((n) => n + 1), []);
+  const [threadSeed, setThreadSeed] = useState<Channel | null>(null);
 
   const [tab, setTab] = useState<Tab>("pulse");
   const [route, setRoute] = useState<Route>(null);
@@ -49,6 +63,7 @@ export default function PanelApp() {
     setRoute(null);
     setProjectFilter("");
     setSelectedBotId("");
+    setThreadSeed(null);
   }, [workspaceId]);
 
   const active = !!workspaceId && !switching;
@@ -56,8 +71,12 @@ export default function PanelApp() {
   const queue = useResource<{ items: Task[] } | Task[]>("cb.queue", active, key, tick);
   const agents = useResource<Agent[]>("cb.agents", active, key, tick);
   const pulse = useResource<Overview>("cb.pulse", active, key, tick);
-  const needTasks = active && (tab === "tasks" || tab === "projects" || route?.kind === "new-task");
-  const needProjects = active && (tab === "tasks" || tab === "projects" || route?.kind === "new-task" || route?.kind === "task");
+  const channels = useResource<Channel[]>("cb.channels", active, key, tick + chatTick);
+  const needDirectory = active && (route?.kind === "chat-new" || route?.kind === "chat-new-dm");
+  const directory = useResource<Directory>("cb.directory", needDirectory, key, 0);
+  const needTasks = active && (tab === "tasks" || route?.kind === "projects" || route?.kind === "new-task");
+  const needProjects =
+    active && (tab === "tasks" || tab === "more" || route?.kind === "projects" || route?.kind === "chat-new" || route?.kind === "new-task" || route?.kind === "task");
   const needMessages = active && (tab === "more" || route?.kind === "messages");
   const needApprovals = active && (tab === "pulse" || tab === "more" || route?.kind === "approvals");
 
@@ -74,6 +93,7 @@ export default function PanelApp() {
       bump();
     },
     onEvents: bump,
+    onChannelEvents: bumpChat,
     onRecovered: () => {
       void refresh();
       bump();
@@ -93,6 +113,10 @@ export default function PanelApp() {
   const projectList = Array.isArray(projects.data) ? projects.data : [];
   const messageList = Array.isArray(messages.data) ? messages.data : (messages.data?.items ?? []);
   const approvalList = Array.isArray(approvals.data) ? approvals.data : [];
+  const channelList = Array.isArray(channels.data) ? channels.data : [];
+  const unreadTotal = totalUnread(channelList);
+  const agentInfo = agentInfoMap(agentList, directory.data);
+  const me = session?.me ?? null;
 
   const current = session?.signedIn ? session.workspaces.find((w) => w.id === session.workspaceId) : undefined;
   const showWorkspaceChrome = !!(session?.signedIn && session.workspaceId && !switching);
@@ -101,7 +125,7 @@ export default function PanelApp() {
   const navTabs: { id: Tab; label: string; count?: number }[] = [
     { id: "pulse", label: "Pulse" },
     { id: "tasks", label: "Tasks", count: allTasks.data ? allTaskList.length : queue.data && queueList.length > 0 ? queueList.length : undefined },
-    { id: "projects", label: "Projects" },
+    { id: "chat", label: "Chat", count: unreadTotal > 0 ? unreadTotal : undefined },
     { id: "more", label: "More", count: approvalList.length > 0 ? approvalList.length : undefined },
   ];
 
@@ -125,6 +149,86 @@ export default function PanelApp() {
           setSwitching(false);
         }}
       />
+    );
+  } else if (route?.kind === "thread") {
+    const channel = channelList.find((c) => c.id === route.channelId) ?? (threadSeed?.id === route.channelId ? threadSeed : null);
+    body = channel ? (
+      <ThreadView
+        channel={channel}
+        me={me}
+        writable={writable}
+        agents={agentList}
+        chatTick={chatTick}
+        onBack={() => {
+          setRoute(null);
+          channels.reload();
+        }}
+        onRead={channels.reload}
+      />
+    ) : channels.error ? (
+      <div className="space-y-2.5">
+        <SubHeader title="Conversation" onBack={() => setRoute(null)} />
+        <ErrorBox error={channels.error} onRetry={channels.reload} />
+      </div>
+    ) : (
+      <div className="space-y-2.5">
+        <SubHeader title="Conversation" onBack={() => setRoute(null)} />
+        <div className="panel-card rounded-xl p-3">
+          <Loading label="Loading conversation" />
+        </div>
+      </div>
+    );
+  } else if (route?.kind === "chat-new") {
+    body = (
+      <NewChannelView
+        directory={directory.data}
+        directoryError={directory.error}
+        projects={projectList}
+        meId={me?.id ?? null}
+        onBack={() => setRoute(null)}
+        onCreated={(channel) => {
+          setThreadSeed(channel);
+          setRoute({ kind: "thread", channelId: channel.id });
+          channels.reload();
+        }}
+      />
+    );
+  } else if (route?.kind === "chat-new-dm") {
+    body = (
+      <NewDmView
+        directory={directory.data}
+        directoryError={directory.error}
+        meId={me?.id ?? null}
+        onBack={() => setRoute(null)}
+        onOpened={(channel) => {
+          setThreadSeed(channel);
+          setRoute({ kind: "thread", channelId: channel.id });
+          channels.reload();
+        }}
+      />
+    );
+  } else if (route?.kind === "projects") {
+    body = (
+      <div className="min-w-0 space-y-2.5">
+        <SubHeader title="Projects" onBack={() => setRoute(null)} />
+        {projects.error ? (
+          <ErrorBox error={projects.error} onRetry={projects.reload} />
+        ) : projects.data ? (
+          <ProjectsView
+            projects={projectList}
+            tasks={allTaskList}
+            onSelectProject={(projectId) => {
+              setProjectFilter(projectId);
+              setRoute(null);
+              setTab("tasks");
+            }}
+          />
+        ) : (
+          <div className="panel-card rounded-xl p-3">
+            <Loading label="Loading projects" />
+          </div>
+        )}
+      </div>
     );
   } else if (route?.kind === "task") {
     body = (
@@ -208,26 +312,28 @@ export default function PanelApp() {
         <Loading label="Loading tasks" />
       </div>
     );
-  } else if (tab === "projects") {
-    body = projects.error ? (
-      <ErrorBox error={projects.error} onRetry={projects.reload} />
-    ) : projects.data ? (
-      <ProjectsView
-        projects={projectList}
-        tasks={allTaskList}
-        onSelectProject={(projectId) => {
-          setProjectFilter(projectId);
-          setTab("tasks");
+  } else if (tab === "chat") {
+    body = (
+      <ChatView
+        channels={channelList}
+        error={channels.error}
+        loaded={channels.data !== null}
+        agents={agentInfo}
+        writable={writable}
+        onOpen={(channelId) => {
+          setThreadSeed(null);
+          setRoute({ kind: "thread", channelId });
         }}
+        onNewChannel={() => setRoute({ kind: "chat-new" })}
+        onNewDm={() => setRoute({ kind: "chat-new-dm" })}
+        onRetry={channels.reload}
       />
-    ) : (
-      <div className="panel-card rounded-xl p-3">
-        <Loading label="Loading projects" />
-      </div>
     );
   } else if (tab === "more") {
     body = (
       <MoreView
+        projectCount={projects.data ? projectList.length : undefined}
+        onOpenProjects={() => setRoute({ kind: "projects" })}
         messageCount={messages.data ? messageList.length : undefined}
         pendingApprovals={approvalList.length}
         role={session.role}
@@ -371,7 +477,7 @@ export default function PanelApp() {
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => setTab(t.id)}
-                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
+                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-medium transition-colors ${
                     isSelected
                       ? "border border-accent/35 bg-accent/18 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
                       : "border border-transparent text-muted hover:bg-surface2 hover:text-ink"
@@ -379,7 +485,13 @@ export default function PanelApp() {
                 >
                   <span className="truncate">{t.label}</span>
                   {t.count !== undefined && (
-                    <span className="shrink-0 text-[9.5px] tabular-nums text-faint">{t.count}</span>
+                    <span
+                      className={`shrink-0 text-[9.5px] tabular-nums ${
+                        t.id === "chat" ? "font-semibold text-ink" : "hidden text-faint min-[290px]:inline"
+                      }`}
+                    >
+                      {t.count}
+                    </span>
                   )}
                 </button>
               );

@@ -18,6 +18,7 @@ from app.schemas.agents import (
     SyncResponse,
     TaskBriefOut,
 )
+from app.schemas.channels import MentionItem
 from app.schemas.messages import MessageOut
 from app.services import access, agent_service, sync_service
 from app.services.presenters import agent_out as to_out
@@ -79,6 +80,10 @@ def sync(body: SyncRequest, agent: CurrentAgent, db: DbSession) -> SyncResponse:
         heartbeat_at=result.agent.last_seen_at,
         unread_count=result.unread_count,
         new_messages=[MessageOut.model_validate(m) for m in result.new_messages],
+        new_mentions=[
+            MentionItem(channel_id=ch.id, channel_name=ch.name, channel_kind=ch.kind, message=msg)
+            for ch, msg in result.new_mentions
+        ],
         tasks=[
             TaskBriefOut(
                 id=t.id,

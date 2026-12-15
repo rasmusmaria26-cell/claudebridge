@@ -3,7 +3,22 @@ import type { Realtime } from "./realtime";
 import { cleanOrNull, cleanText } from "./text";
 import type { Role, Session, WorkerHost, WorkspaceRef } from "./types";
 import { UpstreamError, type Upstream } from "./upstream";
-import { HandlerError, invalid, isUuid, parseCreateTaskInput, parseReviewInput, requireBool, requireObject, requireString, requireUuid } from "./validate";
+import {
+  HandlerError,
+  invalid,
+  isUuid,
+  parseChannelMessagesInput,
+  parseCreateChannelInput,
+  parseCreateTaskInput,
+  parseMarkChannelReadInput,
+  parseOpenDmInput,
+  parseReviewInput,
+  parseSendChannelMessageInput,
+  requireBool,
+  requireObject,
+  requireString,
+  requireUuid,
+} from "./validate";
 
 type Handler = (input: unknown, ctx: { panel?: string; signal?: AbortSignal }) => Promise<unknown>;
 
@@ -11,6 +26,8 @@ interface Deps {
   orca: WorkerHost;
   upstream: Upstream;
   realtime: Pick<Realtime, "start" | "stop"> & Partial<Pick<Realtime, "isActive">>;
+  /** Message notifier hooks: a workspace was chosen (or null after sign-out), and the panel is showing a channel. */
+  messages?: { reset(workspaceId: string | null): void; markViewing(channelId: string): void };
 }
 
 const ROLES: readonly string[] = ["owner", "admin", "member", "viewer"];
@@ -18,6 +35,8 @@ const WRITE_ROLES: readonly string[] = ["owner", "admin", "member"];
 
 const NAME_MAX = 120;
 const PROJECTS_TTL_MS = 60_000;
+const DIRECTORY_TTL_MS = 60_000;
+const EMPTY_DIRECTORY = { users: [], agents: [] };
 
 /** A repo name from a workspace label that may be a name, a path or a git remote; never userinfo or full paths. */
 function repoName(raw: unknown): string | null {
@@ -45,6 +64,7 @@ function repoName(raw: unknown): string | null {
 
 export function createHandlers(deps: Deps) {
   const { orca, upstream, realtime } = deps;
+  const messages = deps.messages;
 
   let initPromise: Promise<void> | null = null;
   let workspaces: WorkspaceRef[] | null = null; // null until /auth/me has been read in this worker run
@@ -53,6 +73,8 @@ export function createHandlers(deps: Deps) {
   let hostedServer: string | null = null;
   let streamingFor: string | null = null;
   let projectNames: { ws: string; at: number; map: Map<string, string> } | null = null;
+  let me: { id: string; displayName: string } | null = null;
+  let directory: { ws: string; at: number; data: unknown } | null = null;
 
   async function storageGet(key: string): Promise<unknown> {
     try {
@@ -98,7 +120,7 @@ export function createHandlers(deps: Deps) {
   }
 
   function signedOutSession(): Session {
-    return { signedIn: false, role: null, workspaces: [], workspaceId: null, previewManager, keyring: upstream.keyring(), servers: serverChoices() };
+    return { signedIn: false, me: null, role: null, workspaces: [], workspaceId: null, previewManager, keyring: upstream.keyring(), servers: serverChoices() };
   }
 
   function serverChoices(): Session["servers"] {
@@ -110,6 +132,9 @@ export function createHandlers(deps: Deps) {
     workspaceId = null;
     streamingFor = null;
     projectNames = null;
+    me = null;
+    directory = null;
+    messages?.reset(null);
   }
 
   async function projectNameMap(ws: string): Promise<Map<string, string>> {
@@ -130,12 +155,25 @@ export function createHandlers(deps: Deps) {
     return map;
   }
 
+  /** Teammates and bots for pickers. Cached for a minute; a failure is not cached and, unless `strict`, becomes an empty list. */
+  async function loadDirectory(ws: string, strict: boolean): Promise<unknown> {
+    if (directory && directory.ws === ws && Date.now() - directory.at < DIRECTORY_TTL_MS) return directory.data;
+    try {
+      const data = await upstream.get<unknown>(`/channels/directory?workspace_id=${ws}`);
+      directory = { ws, at: Date.now(), data };
+      return data;
+    } catch (e) {
+      if (strict) throw e;
+      return EMPTY_DIRECTORY;
+    }
+  }
+
   /** Reads /auth/me, picks the workspace and keeps the realtime connection on it. */
   async function loadSession(): Promise<Session> {
     if (!upstream.hasSession()) return signedOutSession();
-    let me;
+    let meBody;
     try {
-      me = await upstream.me();
+      meBody = await upstream.me();
     } catch (e) {
       if (e instanceof UpstreamError && e.code === "signed_out") {
         realtime.stop();
@@ -144,7 +182,9 @@ export function createHandlers(deps: Deps) {
       }
       throw e;
     }
-    workspaces = Array.isArray(me.workspaces) ? me.workspaces.filter((w) => w && isUuid(w.id) && typeof w.name === "string" && typeof w.role === "string") : [];
+    const u = (meBody as any)?.user;
+    me = u && isUuid(u.id) ? { id: u.id.toLowerCase(), displayName: cleanText(u.display_name, NAME_MAX) } : null;
+    workspaces = Array.isArray(meBody.workspaces) ? meBody.workspaces.filter((w) => w && isUuid(w.id) && typeof w.name === "string" && typeof w.role === "string") : [];
     const stored = await storageGet("workspaceId");
     const keep = workspaceId ?? (typeof stored === "string" ? stored : null);
     if (keep && workspaces.some((w) => w.id === keep)) workspaceId = keep;
@@ -154,15 +194,17 @@ export function createHandlers(deps: Deps) {
   }
 
   function buildSession(): Session {
-    return { signedIn: true, role: currentRole(), workspaces: workspaces ?? [], workspaceId, previewManager, keyring: upstream.keyring(), servers: serverChoices() };
+    return { signedIn: true, me, role: currentRole(), workspaces: workspaces ?? [], workspaceId, previewManager, keyring: upstream.keyring(), servers: serverChoices() };
   }
 
   function syncRealtime(): void {
     if (workspaceId && (streamingFor !== workspaceId || realtime.isActive?.() === false)) {
+      if (streamingFor !== workspaceId) messages?.reset(workspaceId);
       streamingFor = workspaceId;
       realtime.start(workspaceId);
     } else if (!workspaceId && streamingFor) {
       streamingFor = null;
+      messages?.reset(null);
       realtime.stop();
     }
   }
@@ -357,6 +399,58 @@ export function createHandlers(deps: Deps) {
       const r = parseReviewInput(input);
       await assertWritable("review tasks");
       return upstream.post(`/tasks/${r.taskId}/review`, { action: r.action, reason: r.reason, override: r.override });
+    },
+
+    "cb.channels": async () => {
+      const ws = await needWorkspace();
+      return upstream.get(`/channels?workspace_id=${ws}`);
+    },
+
+    "cb.directory": async () => {
+      const ws = await needWorkspace();
+      return loadDirectory(ws, true);
+    },
+
+    "cb.channelMessages": async (input) => {
+      const r = parseChannelMessagesInput(input);
+      const ws = await needWorkspace();
+      const qs = new URLSearchParams({ workspace_id: ws, limit: "50" });
+      if (r.cursor) qs.set("cursor", r.cursor);
+      const [page, dir] = await Promise.all([upstream.get<any>(`/channels/${r.channelId}/messages?${qs}`), loadDirectory(ws, false)]);
+      const items = page && typeof page === "object" && Array.isArray(page.items) ? page.items : [];
+      const next = page && typeof page === "object" && typeof page.next_cursor === "string" ? page.next_cursor : null;
+      return { items, next_cursor: next, directory: dir };
+    },
+
+    "cb.createChannel": async (input) => {
+      const body = parseCreateChannelInput(input);
+      const ws = await assertWritable("create channels");
+      return upstream.post("/channels", { ...body, workspace_id: ws });
+    },
+
+    "cb.openDm": async (input) => {
+      const body = parseOpenDmInput(input);
+      const ws = await assertWritable("start direct messages");
+      return upstream.post("/channels/dm", { ...body, workspace_id: ws });
+    },
+
+    "cb.sendChannelMessage": async (input) => {
+      const r = parseSendChannelMessageInput(input);
+      await assertWritable("send messages");
+      messages?.markViewing(r.channelId); // you are in the conversation: your own message is not an alert
+      return upstream.post(`/channels/${r.channelId}/messages`, {
+        text: r.text,
+        idempotency_key: r.idempotency_key,
+        ...(r.in_reply_to_id ? { in_reply_to_id: r.in_reply_to_id } : {}),
+      });
+    },
+
+    // Moves only the caller's own read cursor, so it is allowed for viewers and in manager preview.
+    "cb.markChannelRead": async (input) => {
+      const r = parseMarkChannelReadInput(input);
+      await needWorkspace();
+      messages?.markViewing(r.channelId);
+      return upstream.post(`/channels/${r.channelId}/read`, {});
     },
 
     "cb.setPreview": async (input) => {

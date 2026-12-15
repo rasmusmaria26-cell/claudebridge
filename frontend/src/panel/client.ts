@@ -17,6 +17,8 @@ export interface Session {
   workspaceId: string | null;
   previewManager: boolean;
   keyring: "os-keyring" | "memory-only";
+  /** The signed-in user, so chat knows which messages and mentions are theirs. */
+  me?: { id: string; displayName: string } | null;
   /** Where to sign in: the fixed local backend, the remembered hosted one, and the one in use now. */
   servers?: { local: string; hosted: string | null; current: string | null };
 }

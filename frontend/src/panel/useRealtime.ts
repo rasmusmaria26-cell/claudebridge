@@ -3,12 +3,16 @@ import { panelClient } from "./client";
 
 export const PING_MS = 20_000;
 const EVENT_DEBOUNCE_MS = 1500;
+/** Chat should feel instant, so channel events refresh on a much shorter debounce. */
+export const CHANNEL_DEBOUNCE_MS = 300;
 
 interface Options {
   /** The worker asked for a refetch (cb.resync). */
   onResync: () => void;
   /** Live events arrived; lists may be stale (debounced). */
   onEvents: () => void;
+  /** A chat channel changed (new message, new channel): refresh chat only. */
+  onChannelEvents?: () => void;
   /** The worker answered again after not answering. */
   onRecovered: () => void;
   /** cb.ping says the signed-in state differs from what the panel shows. */
@@ -28,8 +32,15 @@ export function useRealtime(opts: Options): { connected: boolean } {
 
   useEffect(() => {
     let debounce: ReturnType<typeof setTimeout> | undefined;
+    let chatDebounce: ReturnType<typeof setTimeout> | undefined;
     const offResync = panelClient.onResync(() => ref.current.onResync());
-    const offEvent = panelClient.onEvent(() => {
+    const offEvent = panelClient.onEvent((event) => {
+      const rt = (event as { resource_type?: unknown } | null)?.resource_type;
+      if (rt === "channel" && ref.current.onChannelEvents) {
+        clearTimeout(chatDebounce);
+        chatDebounce = setTimeout(() => ref.current.onChannelEvents?.(), CHANNEL_DEBOUNCE_MS);
+        return;
+      }
       clearTimeout(debounce);
       debounce = setTimeout(() => ref.current.onEvents(), EVENT_DEBOUNCE_MS);
     });
@@ -60,6 +71,7 @@ export function useRealtime(opts: Options): { connected: boolean } {
     return () => {
       clearInterval(timer);
       clearTimeout(debounce);
+      clearTimeout(chatDebounce);
       document.removeEventListener("visibilitychange", onVisible);
       offResync();
       offEvent();

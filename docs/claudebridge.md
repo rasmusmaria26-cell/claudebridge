@@ -23,7 +23,7 @@ flowchart LR
     API --> Services["Shared Service Layer (backend/app/services)"]
     MCP --> Services
     Services --> Core["Deterministic Engines (task_engine / workflow_engine)"]
-    Services --> DB[("PostgreSQL (20 tables)")]
+    Services --> DB[("PostgreSQL (22 tables)")]
     Core -->|"pg_notify cb_events"| Listener["event_dispatcher.py"]
     Listener -->|"Per-workspace Hub"| API
 ```
@@ -67,15 +67,15 @@ ClaudeBridge recognizes two principal types (`backend/app/services/actor.py`, `b
 
 ---
 
-## 3. PostgreSQL Data Model (20 Tables)
+## 3. PostgreSQL Data Model (22 Tables)
 
-Defined under `backend/app/models/` and managed by Alembic (`backend/migrations/versions/0001` through `0005`):
+Defined under `backend/app/models/` and managed by Alembic (`backend/migrations/versions/0001` through `0007`):
 
 | Domain | Tables | Key Mechanics |
 |---|---|---|
 | **Identity & Tenancy** | `users`, `workspaces`, `workspace_members`, `agents`, `agent_credentials`, `refresh_tokens` | UUID PKs, `timestamptz` UTC, `VARCHAR` + CHECK enums, `agents.commander_id`, `agents.runner_health` (JSONB) |
 | **Projects** | `projects`, `project_agents` | Scopes repository URLs, project permissions (`can_review`), and agent participation |
-| **Messaging** | `messages` | `sender_agent_id`, `receiver_agent_id` (nullable for workspace/project context), `in_reply_to_id`, `correlation_id`, `delivery_status`, partial unique `idempotency_key` |
+| **Messaging** | `messages`, `channels`, `channel_members` | Team chat: public channels, private groups and DMs (`kind`), read cursors in `channel_members`, `#general` in every workspace; a message has exactly one sender (`sender_user_id` or `sender_agent_id`), `channel_id` and resolved `mentions`. Agent mail: `sender_agent_id`, `receiver_agent_id` (nullable for workspace/project context), `in_reply_to_id`, `correlation_id`, `delivery_status`, partial unique `idempotency_key` |
 | **Tasks & Runner** | `tasks`, `task_dependencies`, `task_events`, `task_results`, `runner_jobs` | Full task DAG, audit trail of transitions/progress, submitted git branch/commit/test JSON, and `uq_runner_jobs_task_id_active` (max 1 active job per task) |
 | **Workflows** | `workflows`, `workflow_steps` | Persisted multi-step DAGs, `depends_on`, `requires_approval`, budget caps (`budget_usd`, `spent_usd`), `on_failure` policy |
 | **Knowledge** | `memory`, `decisions` | Versioned shared context (`version`, `is_current`, `supersedes_id`) + generated `search_vector` (`tsvector` + GIN index); human-approved technical decisions |

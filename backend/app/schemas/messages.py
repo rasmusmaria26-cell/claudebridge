@@ -22,8 +22,12 @@ class MessageOut(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
     project_id: uuid.UUID | None
-    sender_agent_id: uuid.UUID
+    # Exactly one sender is set: an agent, or a teammate (messages in team chat).
+    sender_agent_id: uuid.UUID | None
+    sender_user_id: uuid.UUID | None = None
     receiver_agent_id: uuid.UUID | None
+    receiver_user_id: uuid.UUID | None = None
+    channel_id: uuid.UUID | None = None
     in_reply_to_id: uuid.UUID | None
     message_type: str
     subject: str | None

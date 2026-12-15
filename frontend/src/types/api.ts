@@ -124,6 +124,10 @@ export interface Message {
   project_id: string | null;
   sender_agent_id: string;
   receiver_agent_id: string | null;
+  // Team chat (channels, groups, DMs) is read through /channels; the dashboard monitor never lists it.
+  sender_user_id?: string | null;
+  receiver_user_id?: string | null;
+  channel_id?: string | null;
   in_reply_to_id: string | null;
   message_type: string;
   subject: string | null;

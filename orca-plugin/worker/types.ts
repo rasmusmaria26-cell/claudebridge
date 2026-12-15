@@ -23,6 +23,8 @@ export interface Me {
 
 export interface Session {
   signedIn: boolean;
+  /** The signed-in user, so the panel can tell which messages and mentions are theirs. */
+  me: { id: string; displayName: string } | null;
   role: Role | null;
   workspaces: WorkspaceRef[];
   workspaceId: string | null;

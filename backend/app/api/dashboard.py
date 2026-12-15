@@ -180,7 +180,8 @@ def workspace_messages(
 ) -> MessagePage:
     """Message monitoring for humans. (Agents read their own mail through /messages/inbox.)"""
     ws = _user_workspace(db, principal, workspace_id)
-    q = select(Message).where(Message.workspace_id == ws)
+    # Team chat (channels, groups, DMs) has its own visibility rules and is read through /channels.
+    q = select(Message).where(Message.workspace_id == ws, Message.channel_id.is_(None))
     if agent_id:
         q = q.where(or_(Message.sender_agent_id == agent_id, Message.receiver_agent_id == agent_id))
     if project_id:
