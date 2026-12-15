@@ -21,7 +21,7 @@ function setup(opts: { role?: string; directoryFails?: boolean } = {}) {
     if (p === "/channels" && c.method === "GET") return json([]);
     if (p === "/channels" && c.method === "POST") return json({ id: CH, kind: c.body.kind }, 201);
     if (p === "/channels/dm") return json({ id: CH, kind: "dm" });
-    if (p.endsWith("/messages") && c.method === "GET") return json({ items: [{ id: "m1" }], next_cursor: "abc=" });
+    if (p.endsWith("/messages") && c.method === "GET") return json({ items: [{ id: "m1" }], next_cursor: "abc=", readers: [{ kind: "user", id: "u2", name: "Zed", last_read_at: "2026-01-01T00:00:00Z" }] });
     if (p.endsWith("/messages") && c.method === "POST") return json({ id: "m2" }, 201);
     if (p.endsWith("/read")) return json({ channel_id: CH, unread_count: 0 });
     return json({});
@@ -107,7 +107,7 @@ describe("channel handlers", () => {
     await call("cb.channels");
     await call("cb.directory");
     const r = await call("cb.channelMessages", { channelId: CH, cursor: "abc=" });
-    expect(r).toEqual({ items: [{ id: "m1" }], next_cursor: "abc=", directory: { users: [{ id: USER, display_name: "Ada", handle: "ada", role: "member" }], agents: [] } });
+    expect(r).toEqual({ items: [{ id: "m1" }], next_cursor: "abc=", readers: [{ kind: "user", id: "u2", name: "Zed", last_read_at: "2026-01-01T00:00:00Z" }], directory: { users: [{ id: USER, display_name: "Ada", handle: "ada", role: "member" }], agents: [] } });
     const list = reqs().filter((x) => x.includes("/channels"));
     expect(list).toContain(`GET /channels?workspace_id=${WS}`);
     expect(list).toContain(`GET /channels/directory?workspace_id=${WS}`);

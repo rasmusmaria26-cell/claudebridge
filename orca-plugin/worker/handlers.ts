@@ -426,7 +426,8 @@ export function createHandlers(deps: Deps) {
       const [page, dir] = await Promise.all([upstream.get<any>(`/channels/${r.channelId}/messages?${qs}`), loadDirectory(ws, false)]);
       const items = page && typeof page === "object" && Array.isArray(page.items) ? page.items : [];
       const next = page && typeof page === "object" && typeof page.next_cursor === "string" ? page.next_cursor : null;
-      return { items, next_cursor: next, directory: dir };
+      const readers = page && typeof page === "object" && Array.isArray(page.readers) ? page.readers.slice(0, 100) : [];
+      return { items, next_cursor: next, readers, directory: dir };
     },
 
     "cb.createChannel": async (input) => {
