@@ -103,3 +103,22 @@ def test_team_chat_migration_backfills_general_and_keeps_agent_mail():
     finally:
         engine.dispose()
         drop_database(name)
+
+
+def test_startup_migrate_applies_head_idempotently_and_can_be_skipped(monkeypatch):
+    from app.utils import migrate as startup
+
+    name = f"claudebridge_migstart_{os.getpid()}"
+    url = recreate_database(name)
+    try:
+        startup.migrate(url.render_as_string(hide_password=False))
+        startup.migrate(url.render_as_string(hide_password=False))  # nothing left to do
+        engine = create_engine(url)
+        with engine.connect() as conn:
+            tables = set(inspect(conn).get_table_names())
+            assert {"channels", "reminders", "scheduled_messages", "hosts"} <= tables
+        engine.dispose()
+        monkeypatch.setenv("MIGRATE_ON_START", "false")
+        assert startup.main() == 0  # skipped without touching any database
+    finally:
+        drop_database(name)

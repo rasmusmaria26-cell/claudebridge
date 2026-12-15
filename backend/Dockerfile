@@ -26,4 +26,6 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
 
 # WEB_CONCURRENCY sets the worker count. Everything cross-process (events, workflows, claims) goes
 # through PostgreSQL, so workers and replicas are safe.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Migrations run first (idempotent, serialised by an advisory lock; MIGRATE_ON_START=false skips them),
+# so a deploy can never serve code whose tables are missing.
+CMD ["sh", "-c", "python -m app.utils.migrate && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]

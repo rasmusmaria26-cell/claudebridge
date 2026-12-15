@@ -156,3 +156,9 @@ docker cp claudebridge-prod-caddy-1:/data/caddy/pki/authorities/local/root.crt .
 ```
 
 This validates the production topology locally. A public cloud rollout still requires the operator's host, DNS, secrets, and backup destination.
+
+## Migrations on start
+
+The backend image runs `python -m app.utils.migrate` before `uvicorn`: it applies pending Alembic migrations under a PostgreSQL
+advisory lock (safe with several replicas), and a failed migration stops the start so a deploy never serves code its schema can't back.
+Set `MIGRATE_ON_START=false` to skip it when a separate job (such as the `migrate` service in `docker-compose.prod.yml`) owns migrations.
