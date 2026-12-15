@@ -27,7 +27,8 @@ from app.models.enums import (
     WorkflowStatus,
 )
 from app.schemas.messages import MessageOut, MessagePage
-from app.services import access, agent_service
+from app.services import access, agent_service, channel_service
+from app.services.actor import Actor
 from app.services.presenters import agent_out
 from app.utils.errors import NotFoundError, PermissionDenied
 from app.utils.pagination import decode_cursor, encode_cursor
@@ -101,7 +102,11 @@ def overview(
         messages_last_24h=db.scalar(
             select(func.count())
             .select_from(Message)
-            .where(Message.workspace_id == ws, Message.created_at >= since)
+            .where(
+                Message.workspace_id == ws,
+                Message.channel_id.is_(None),  # agent mail; chat has its own counts
+                Message.created_at >= since,
+            )
         ),
     )
 
@@ -135,6 +140,16 @@ def activity(
     """Audit trail (agent activity, task events, messages, workflow transitions, errors)."""
     ws = _user_workspace(db, principal, workspace_id)
     q = select(AuditLog).where(AuditLog.workspace_id == ws)
+    # Private groups and DMs stay private: their audit rows (who, when, which channel) are only
+    # listed to participants, like the conversation itself.
+    q = q.where(
+        or_(
+            AuditLog.resource_type.is_distinct_from("channel"),
+            AuditLog.resource_id.in_(
+                channel_service.visible_channel_ids(Actor(user=principal.user), ws)
+            ),
+        )
+    )
     if resource_type:
         q = q.where(AuditLog.resource_type == resource_type)
     if action_prefix:

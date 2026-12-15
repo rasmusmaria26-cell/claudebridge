@@ -25,8 +25,12 @@ def record(
     resource_type: str | None = None,
     resource_id: uuid.UUID | None = None,
     meta: dict[str, Any] | None = None,
+    live_resource_id: bool = True,
 ) -> AuditLog:
-    """Adds an audit row to the caller's transaction (caller commits)."""
+    """Adds an audit row to the caller's transaction (caller commits).
+
+    `live_resource_id=False` keeps the resource id out of the realtime event (the audit row still
+    has it): used for private conversations, whose ids must not reach every workspace member."""
     entry = AuditLog(
         action=action,
         actor_type=actor_type,
@@ -39,6 +43,11 @@ def record(
     db.add(entry)
     # Ids only; delivered to dashboards when (and only if) the transaction commits.
     event_dispatcher.notify(
-        db, workspace_id, action, resource_type, resource_id, {"actor_type": actor_type.value}
+        db,
+        workspace_id,
+        action,
+        resource_type,
+        resource_id if live_resource_id else None,
+        {"actor_type": actor_type.value},
     )
     return entry

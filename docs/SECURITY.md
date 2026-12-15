@@ -105,7 +105,8 @@ ClaudeBridge stays the approval authority; GitHub supplies evidence and is a gat
   network access, so a compromised panel page cannot send data out directly. The password is read once from the form, sent to
   the worker, and cleared.
 * **Read-only managers.** The worker enforces the role: for a `viewer` (and for a member who switched on manager preview) every
-  write handler (`cb.review`, `cb.createTask`, `cb.retryTask`, `cb.decideApproval`) is refused, and a viewer cannot turn preview
+  write handler (`cb.review`, `cb.createTask`, `cb.retryTask`, `cb.decideApproval`, `cb.createChannel`, `cb.openDm`,
+  `cb.sendChannelMessage`) is refused (`cb.markChannelRead` is allowed: it only moves the caller's own read cursor), and a viewer cannot turn preview
   off. The server's `VIEWER` rules remain the real access control.
 * **Capabilities requested:** `secrets:own`, `storage:own`, `settings:own`, `notifications:show` (review alerts) and
   `workspace:read` (only the repo name and branch of the current ORCA workspace are read, and they are not sent to the server).
@@ -124,9 +125,12 @@ ClaudeBridge stays the approval authority; GitHub supplies evidence and is a gat
   comes from the credential, never the body. The ORCA worker refuses the same writes for viewers and in manager preview.
 * **Untrusted text:** chat messages carry `trust: "untrusted_peer_message"`, the Claude Code hook wraps them in `<untrusted>` blocks, and
   channel messages never enter the agent inbox (`receiver_agent_id` stays empty), so existing mail rules are unchanged.
-* **No content in events:** `channel.message_posted` and `channel.created` carry ids only. Message text is not copied into audit
-  metadata or `pg_notify`. A workspace member's realtime stream therefore learns *that* a channel changed, not what was said; the ORCA
-  worker then refetches through the authorized API and notifies only for its own DMs and mentions.
+* **No content in events, no private ids:** `channel.message_posted` and `channel.created` never carry message text (not in audit
+  metadata, not in `pg_notify`). For a **group or DM** the live event carries no channel id at all, and the audit rows are listed by
+  `GET /activity` only to the conversation's participants, so other members cannot see who talks to whom. Events for public channels
+  carry the channel id. The ORCA worker and panel react to any chat event by refetching through the authorized API.
+  Residual: every workspace member's stream shows that *some* chat event happened and when, and the audit table itself (readable
+  only with database access) keeps the actor and channel ids.
 * **Mentions:** `@handle` is resolved server-side, only against people and agents of the workspace (and only the participants of a
   private conversation). Duplicate sends are prevented with per-sender idempotency keys.
 * **Residual risks:** a teammate's display name decides their `@handle`; two people with the same handle resolve to the oldest account.

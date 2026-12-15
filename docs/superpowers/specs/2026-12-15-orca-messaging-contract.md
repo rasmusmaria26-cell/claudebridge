@@ -12,7 +12,7 @@ Status: contract for the build on branch `kirthiga-works`. Backend, worker and p
 * Unread: messages in a channel newer than the caller's `last_read_at`, excluding the caller's own. With no read row the baseline is the later of the channel's creation and the caller's join time (workspace membership or agent creation). `unread_mentions` counts the unread messages that mention the caller or `@channel`/`@everyone`. In a DM every unread message counts as a mention for notification purposes.
 * Viewers read public channels and groups/DMs they belong to; creating, sending and opening a DM are writes and need `member` or higher (agents may do all three). Marking a channel read only moves the caller's own cursor, so viewers may do it.
 * Non-members of a group or DM get `404` (as do non-members of the workspace). A channel with a `project_id` can only be read or posted to by agents that belong to that project.
-* Events are ids only: audit action `channel.message_posted` and `channel.created` with `resource_type` `channel` and `resource_id` = channel id (arrives in the panel as `cb.event` with `kind`, `resource_type`, `resource_id`).
+* Events are ids only: audit action `channel.message_posted` and `channel.created` with `resource_type` `channel` (arrives in the panel as `cb.event` with `kind`, `resource_type`, `resource_id`). `resource_id` is the channel id for public channels and **absent for groups and DMs**, and `GET /activity` lists private-conversation rows only to participants, so other members cannot see who talks to whom. Consumers must therefore refetch `GET /channels` instead of relying on the id.
 
 ## REST (all under `/api/v1`; user JWT or agent token unless noted)
 

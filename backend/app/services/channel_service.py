@@ -281,6 +281,11 @@ def _visible_query(actor: Actor, workspace_id: uuid.UUID):
     return q
 
 
+def visible_channel_ids(actor: Actor, workspace_id: uuid.UUID):
+    """SELECT of the channel ids the caller may see (used to hide private chat from /activity)."""
+    return _visible_query(actor, workspace_id).with_only_columns(Channel.id)
+
+
 def _unread_since(channel: Channel, cursor: ChannelMember | None, joined: datetime) -> datetime:
     if cursor is not None and cursor.last_read_at is not None:
         return cursor.last_read_at
@@ -545,6 +550,7 @@ def create_channel(
         resource_type="channel",
         resource_id=channel.id,
         meta={"kind": kind, "members": len(user_ids) + len(agent_ids)},
+        live_resource_id=kind == "channel",
     )
     db.commit()
     return get_channel(db, actor, channel.id)
@@ -628,6 +634,7 @@ def open_dm(
             resource_type="channel",
             resource_id=channel.id,
             meta={"kind": "dm"},
+            live_resource_id=False,
         )
     db.commit()
     return get_channel(db, actor, channel.id), created
@@ -779,6 +786,7 @@ def post_message(
         resource_type="channel",
         resource_id=channel.id,
         meta={"message_id": str(msg.id), "kind": channel.kind, "mentions": len(msg.mentions)},
+        live_resource_id=channel.kind == "channel",
     )
     db.commit()
     db.refresh(msg)

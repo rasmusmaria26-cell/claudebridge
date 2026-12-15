@@ -423,3 +423,56 @@ def test_mcp_channel_tools(live_server, client, world):
 
     with pytest.raises(McpToolError):
         mcp.call("post_to_channel", channel_id=secret["id"], text="let me in")
+
+
+def test_private_conversations_leave_no_ids_in_live_events_or_activity(client, world, monkeypatch):
+    """Members must not learn who talks to whom: no channel id in events, no rows in /activity."""
+    from app.core import event_dispatcher
+
+    ws = world.workspace_id
+    viewer_h, _, _ = add_teammate(client, world, role="viewer")
+    gid = general(client, world.user_headers, ws)["id"]
+    events = []
+    real = event_dispatcher.notify
+
+    def spy(db, workspace_id, kind, resource_type=None, resource_id=None, data=None):
+        events.append((kind, resource_type, resource_id))
+        return real(db, workspace_id, kind, resource_type, resource_id, data)
+
+    monkeypatch.setattr(event_dispatcher, "notify", spy)
+    group = make_group(client, world, "hush")
+    dm = client.post(
+        f"{API}/channels/dm",
+        headers=world.user_headers,
+        json={"workspace_id": ws, "agent_id": world.agents["alpha"].id},
+    ).json()
+    post(client, world.user_headers, group["id"], "private words")
+    post(client, world.user_headers, dm["id"], "private dm words")
+    post(client, world.user_headers, gid, "public words")
+
+    chat_events = [e for e in events if e[0].startswith("channel.")]
+    assert len(chat_events) == 5  # group created, dm created, three posts
+    by_channel = {e[2] for e in chat_events if e[2] is not None}
+    assert by_channel == {uuid_of(gid)}  # only the public channel's id is ever broadcast
+    assert all(e[1] == "channel" for e in chat_events)
+
+    def activity(headers):
+        r = client.get(
+            f"{API}/activity", headers=headers, params={"workspace_id": ws, "limit": 100}
+        )
+        assert r.status_code == 200
+        return r.text
+
+    seen_by_viewer = activity(viewer_h)
+    assert group["id"] not in seen_by_viewer and dm["id"] not in seen_by_viewer
+    assert gid in seen_by_viewer  # the public channel's activity is still listed
+    seen_by_owner = activity(world.user_headers)
+    assert group["id"] in seen_by_owner and dm["id"] in seen_by_owner
+    for text in ("private words", "private dm words", "public words"):
+        assert text not in seen_by_viewer and text not in seen_by_owner
+
+
+def uuid_of(value):
+    import uuid
+
+    return uuid.UUID(value)
