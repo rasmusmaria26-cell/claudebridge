@@ -1,3 +1,4 @@
+export type ExecutorKind = "claude" | "codex" | "agy";
 export type AgentStatus = "offline" | "online" | "busy" | "idle" | "error";
 export type TaskStatus =
   | "pending"
@@ -93,6 +94,8 @@ export interface Agent {
   capabilities: Record<string, unknown>;
   /** The agent that directs this one; null when it leads its own unit. */
   commander_id: string | null;
+  executor?: string | null;
+  host_id?: string | null;
   status: AgentStatus;
   last_seen_at: string | null;
   runner_version: string | null;
@@ -110,8 +113,40 @@ export interface Project {
   name: string;
   description: string | null;
   repository_url: string | null;
+  orchestrator_agent_id?: string | null;
   status: "active" | "archived";
   created_at: string;
+}
+export interface Host {
+  id: string;
+  workspace_id: string;
+  owner_id: string;
+  name: string;
+  status: "online" | "offline" | "revoked";
+  installed_executors: string[];
+  configured_project_ids: string[];
+  runner_version: string | null;
+  last_seen_at: string | null;
+  created_at: string;
+}
+export interface HostRegistration {
+  host: Host;
+  token: string;
+}
+export interface SubagentSpec {
+  executor: ExecutorKind;
+  count: number;
+  role: string;
+  name_prefix?: string;
+}
+export interface ProvisionedAgent {
+  agent: Agent;
+  hosting: string;
+  reason: string;
+}
+export interface ProvisionAgentsResponse {
+  project: Project;
+  provisioned: ProvisionedAgent[];
 }
 export interface ProjectMember {
   agent: Agent;

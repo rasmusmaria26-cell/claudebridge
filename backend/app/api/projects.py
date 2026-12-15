@@ -6,7 +6,14 @@ from fastapi import APIRouter, Query, status
 from app.api.agents import to_out as agent_out
 from app.api.deps import AnyPrincipal, CurrentUser, DbSession, resolve_workspace_id
 from app.schemas.agents import AgentOut
-from app.schemas.projects import ProjectAgentAddRequest, ProjectCreateRequest, ProjectOut
+from app.schemas.projects import (
+    ProjectAgentAddRequest,
+    ProjectCreateRequest,
+    ProjectOut,
+    ProvisionAgentsRequest,
+    ProvisionAgentsResponse,
+    ProvisionedAgentOut,
+)
 from app.services import access, project_service
 from app.utils.errors import NotFoundError
 
@@ -22,6 +29,7 @@ def create_project(body: ProjectCreateRequest, user: CurrentUser, db: DbSession)
         name=body.name,
         description=body.description,
         repository_url=body.repository_url,
+        orchestrator_agent_id=body.orchestrator_agent_id,
     )
     return ProjectOut.model_validate(project)
 
@@ -80,4 +88,32 @@ def add_project_agent(
         project_id=project_id,
         agent_id=body.agent_id,
         permissions=body.permissions,
+    )
+
+
+@router.post("/{project_id}/provision-agents", response_model=ProvisionAgentsResponse)
+def provision_project_agents(
+    project_id: uuid.UUID,
+    body: ProvisionAgentsRequest,
+    user: CurrentUser,
+    db: DbSession,
+) -> ProvisionAgentsResponse:
+    from app.models import Project
+
+    project = db.get(Project, project_id)
+    if project is None or access.user_role(db, user, project.workspace_id) is None:
+        raise NotFoundError("Project not found")
+    updated, provisioned = project_service.provision_agents(
+        db,
+        user,
+        project_id=project_id,
+        orchestrator_agent_id=body.orchestrator_agent_id,
+        specs=body.specs,
+    )
+    return ProvisionAgentsResponse(
+        project=ProjectOut.model_validate(updated),
+        provisioned=[
+            ProvisionedAgentOut(agent=agent_out(agent), hosting=hosting, reason=reason)
+            for agent, hosting, reason in provisioned
+        ],
     )

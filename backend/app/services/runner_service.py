@@ -93,7 +93,11 @@ def _audit(db: Session, agent: Agent, action: str, job: RunnerJob, meta: dict | 
         workspace_id=agent.workspace_id,
         resource_type="runner_job",
         resource_id=job.id,
-        meta={"task_id": str(job.task_id), **(meta or {})},
+        meta={
+            "task_id": str(job.task_id),
+            **({"host_id": str(agent.host_id)} if agent.host_id else {}),
+            **(meta or {}),
+        },
     )
 
 

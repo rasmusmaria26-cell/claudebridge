@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 import BrandMark from "../components/BrandMark";
 import { Dot, Pill, toneFor } from "../components/ui";
-import type { Agent, Approval, Message, Overview, Project, Task } from "../types/api";
+import type { Agent, Approval, Host, Message, Overview, Project, Task } from "../types/api";
 import ApprovalsView from "./ApprovalsView";
 import BotMessages from "./BotMessages";
 import ContextBadge from "./ContextBadge";
+import HostRunnersView from "./HostRunnersView";
 import LiveAgents from "./LiveAgents";
 import MoreView from "./MoreView";
 import NeedsReview, { canReview } from "./NeedsReview";
+import NewProjectView from "./NewProjectView";
 import NewTaskView from "./NewTaskView";
 import { ErrorBox, Loading, Section, SmallButton, SubHeader } from "./parts";
 import ProjectsView from "./ProjectsView";
+import ProvisionView from "./ProvisionView";
 import SignIn from "./SignIn";
 import TaskDetailView from "./TaskDetailView";
 import TasksView from "./TasksView";
@@ -27,6 +30,9 @@ type Route =
   | null
   | { kind: "task"; taskId: string }
   | { kind: "new-task" }
+  | { kind: "new-project" }
+  | { kind: "provision"; projectId: string }
+  | { kind: "hosts" }
   | { kind: "messages" }
   | { kind: "approvals" };
 
@@ -57,14 +63,16 @@ export default function PanelApp() {
   const agents = useResource<Agent[]>("cb.agents", active, key, tick);
   const pulse = useResource<Overview>("cb.pulse", active, key, tick);
   const needTasks = active && (tab === "tasks" || tab === "projects" || route?.kind === "new-task");
-  const needProjects = active && (tab === "tasks" || tab === "projects" || route?.kind === "new-task" || route?.kind === "task");
+  const needProjects = active && (tab === "tasks" || tab === "projects" || route?.kind === "new-task" || route?.kind === "task" || route?.kind === "provision");
   const needMessages = active && (tab === "more" || route?.kind === "messages");
   const needApprovals = active && (tab === "pulse" || tab === "more" || route?.kind === "approvals");
+  const needHosts = active && route?.kind === "hosts";
 
   const allTasks = useResource<{ items: Task[] } | Task[]>("cb.tasks", needTasks, key, tick);
   const projects = useResource<Project[]>("cb.projects", needProjects, key, tick);
   const messages = useResource<{ items: Message[] } | Message[]>("cb.messages", needMessages, key, tick);
   const approvals = useResource<Approval[]>("cb.approvals", needApprovals, key, tick);
+  const hosts = useResource<Host[]>("cb.hosts", needHosts, key, tick);
 
   const { refresh } = sess;
   const { connected } = useRealtime({
@@ -93,6 +101,7 @@ export default function PanelApp() {
   const projectList = Array.isArray(projects.data) ? projects.data : [];
   const messageList = Array.isArray(messages.data) ? messages.data : (messages.data?.items ?? []);
   const approvalList = Array.isArray(approvals.data) ? approvals.data : [];
+  const hostList = Array.isArray(hosts.data) ? hosts.data : [];
 
   const current = session?.signedIn ? session.workspaces.find((w) => w.id === session.workspaceId) : undefined;
   const showWorkspaceChrome = !!(session?.signedIn && session.workspaceId && !switching);
@@ -150,6 +159,42 @@ export default function PanelApp() {
           setTab("tasks");
           bump();
         }}
+      />
+    );
+  } else if (route?.kind === "new-project") {
+    body = (
+      <NewProjectView
+        agents={agentList}
+        onBack={() => setRoute(null)}
+        onCreated={() => {
+          setRoute(null);
+          setTab("projects");
+          bump();
+        }}
+      />
+    );
+  } else if (route?.kind === "provision") {
+    const proj = projectList.find((p) => p.id === route.projectId);
+    body = proj ? (
+      <ProvisionView
+        project={proj}
+        agents={agentList}
+        onBack={() => setRoute(null)}
+        onProvisioned={bump}
+      />
+    ) : (
+      <ErrorBox error={new Error("Project not found")} onRetry={() => setRoute(null)} />
+    );
+  } else if (route?.kind === "hosts") {
+    body = (
+      <HostRunnersView
+        hosts={hostList}
+        error={hosts.error}
+        role={session.role}
+        previewManager={session.previewManager}
+        onBack={() => setRoute(null)}
+        onRetry={hosts.reload}
+        onChanged={bump}
       />
     );
   } else if (route?.kind === "messages") {
@@ -215,10 +260,14 @@ export default function PanelApp() {
       <ProjectsView
         projects={projectList}
         tasks={allTaskList}
+        agents={agentList}
+        writable={writable}
         onSelectProject={(projectId) => {
           setProjectFilter(projectId);
           setTab("tasks");
         }}
+        onNewProject={() => setRoute({ kind: "new-project" })}
+        onProvisionProject={(projectId) => setRoute({ kind: "provision", projectId })}
       />
     ) : (
       <div className="panel-card rounded-xl p-3">
@@ -235,6 +284,7 @@ export default function PanelApp() {
         multiWorkspace={session.workspaces.length > 1}
         onOpenMessages={() => setRoute({ kind: "messages" })}
         onOpenApprovals={() => setRoute({ kind: "approvals" })}
+        onOpenHosts={() => setRoute({ kind: "hosts" })}
         onTogglePreview={(on) => void sess.setPreview(on)}
         onSwitchWorkspace={() => setSwitching(true)}
         onSignOut={() => void sess.signOut()}

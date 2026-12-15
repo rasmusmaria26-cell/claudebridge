@@ -73,6 +73,10 @@ class Agent(Base):
     commander_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("agents.id", ondelete="SET NULL"), index=True
     )
+    host_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("hosts.id", ondelete="SET NULL"), index=True
+    )
+    executor: Mapped[str | None] = mapped_column(String(32))
     status: Mapped[AgentStatus] = enum_col(AgentStatus, "agent_status", AgentStatus.OFFLINE)
     last_seen_at: Mapped[datetime | None] = tstz()
     runner_version: Mapped[str | None] = mapped_column(String(64))
@@ -97,6 +101,31 @@ class AgentCredential(Base):
     last_used_at: Mapped[datetime | None] = tstz()
     expires_at: Mapped[datetime | None] = tstz()
     revoked_at: Mapped[datetime | None] = tstz()
+
+
+class Host(Base):
+    """A developer's local multi-executor runner host that adopts and drives sub-agents."""
+
+    __tablename__ = "hosts"
+    __table_args__ = (UniqueConstraint("workspace_id", "owner_id", "name"),)
+
+    id: Mapped[uuid_pk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    token_prefix: Mapped[str] = mapped_column(String(16))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    installed_executors: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    configured_project_ids: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    runner_version: Mapped[str | None] = mapped_column(String(64))
+    last_seen_at: Mapped[datetime | None] = tstz()
+    revoked_at: Mapped[datetime | None] = tstz()
+    created_at: Mapped[created_ts]
+    updated_at: Mapped[updated_ts]
 
 
 class RefreshToken(Base):

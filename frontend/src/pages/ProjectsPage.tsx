@@ -10,9 +10,15 @@ import { relativeTime, useNow } from "../hooks/useNow";
 import { useResource, type Resource } from "../hooks/useResource";
 import { useAgents, useProjects } from "../hooks/useWorkspaceData";
 import { api, ApiError } from "../services/api";
-import { MEMORY_CATEGORIES, type Decision, type MemoryCategory, type Page, type Project, type Task } from "../types/api";
+import { MEMORY_CATEGORIES, type Decision, type ExecutorKind, type MemoryCategory, type Page, type Project, type Task } from "../types/api";
 
 type AgentPick = { selected: boolean; canReview: boolean };
+type SubSpecDraft = { enabled: boolean; count: number; role: string };
+const DEFAULT_SPECS: Record<ExecutorKind, SubSpecDraft> = {
+  codex: { enabled: true, count: 1, role: "backend" },
+  agy: { enabled: true, count: 1, role: "frontend" },
+  claude: { enabled: false, count: 1, role: "developer" },
+};
 
 /** Parses the optional JSON metadata box. Returns undefined when blank, throws a readable Error otherwise. */
 function parseMetadata(text: string): Record<string, unknown> | undefined {
@@ -33,6 +39,9 @@ function CreateProject({ open, onClose, onCreated }: { open: boolean; onClose: (
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [repo, setRepo] = useState("");
+  const [mode, setMode] = useState<"single" | "orchestrator">("single");
+  const [orchestratorId, setOrchestratorId] = useState("");
+  const [subSpecs, setSubSpecs] = useState<Record<ExecutorKind, SubSpecDraft>>(DEFAULT_SPECS);
   const [picks, setPicks] = useState<Record<string, AgentPick>>({});
   const [brief, setBrief] = useState("");
   const [architecture, setArchitecture] = useState("");
@@ -41,7 +50,7 @@ function CreateProject({ open, onClose, onCreated }: { open: boolean; onClose: (
   const [busy, setBusy] = useState(false);
 
   function reset() {
-    setName(""); setDescription(""); setRepo(""); setPicks({}); setBrief(""); setArchitecture(""); setError(null); setCreated(null);
+    setName(""); setDescription(""); setRepo(""); setMode("single"); setOrchestratorId(""); setSubSpecs(DEFAULT_SPECS); setPicks({}); setBrief(""); setArchitecture(""); setError(null); setCreated(null);
   }
   function close() {
     reset();
@@ -50,14 +59,24 @@ function CreateProject({ open, onClose, onCreated }: { open: boolean; onClose: (
   function setPick(id: string, patch: Partial<AgentPick>) {
     setPicks((cur) => ({ ...cur, [id]: { ...(cur[id] ?? { selected: false, canReview: false }), ...patch } }));
   }
+  function setSpec(kind: ExecutorKind, patch: Partial<SubSpecDraft>) {
+    setSubSpecs((cur) => ({ ...cur, [kind]: { ...cur[kind], ...patch } }));
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    const chosenOrch = mode === "orchestrator" && orchestratorId ? orchestratorId : undefined;
     let p: Project;
     try {
-      p = await api.createProject({ workspace_id: workspace.id, name, description: description || undefined, repository_url: repo || undefined });
+      p = await api.createProject({
+        workspace_id: workspace.id,
+        name,
+        description: description || undefined,
+        repository_url: repo || undefined,
+        ...(chosenOrch ? { orchestrator_agent_id: chosenOrch } : {}),
+      });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create the project");
       setBusy(false);
@@ -66,6 +85,18 @@ function CreateProject({ open, onClose, onCreated }: { open: boolean; onClose: (
     // The project exists from here on: follow-up failures are reported, never rolled back.
     setCreated(p);
     const failures: string[] = [];
+    if (chosenOrch) {
+      const specs = (["codex", "agy", "claude"] as const)
+        .filter((k) => subSpecs[k].enabled && subSpecs[k].count > 0)
+        .map((k) => ({ executor: k, count: subSpecs[k].count, role: subSpecs[k].role.trim() || "developer" }));
+      if (specs.length > 0) {
+        try {
+          await api.provisionProjectAgents(p.id, { orchestrator_agent_id: chosenOrch, specs });
+        } catch (err) {
+          failures.push(`provision sub-agents (${err instanceof ApiError ? err.message : "failed"})`);
+        }
+      }
+    }
     for (const a of agents.data ?? []) {
       const pick = picks[a.id];
       if (!pick?.selected) continue;
@@ -98,6 +129,7 @@ function CreateProject({ open, onClose, onCreated }: { open: boolean; onClose: (
   }
 
   const roster = agents.data ?? [];
+  const commanders = roster.filter((a) => a.commander_id === null);
   return (
     <Modal open={open} title="New project" onClose={close}>
       <form onSubmit={submit} className="space-y-4" aria-label="New project">
@@ -105,6 +137,69 @@ function CreateProject({ open, onClose, onCreated }: { open: boolean; onClose: (
           <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} required maxLength={160} />}</Field>
           <Field label="Description">{(id) => <Textarea id={id} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={5000} />}</Field>
           <Field label="Repository URL">{(id) => <Input id={id} value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="https://github.com/org/repo" />}</Field>
+
+          <div className="space-y-3 border-t border-white/10 pt-4">
+            <h3 className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted">Execution mode</h3>
+            <div className="flex gap-2" role="radiogroup" aria-label="Execution mode">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mode === "single"}
+                onClick={() => setMode("single")}
+                className={cx("flex-1 rounded-lg border px-3 py-2 text-left text-xs transition-colors", mode === "single" ? "border-accent bg-accent/10 text-ink" : "border-white/10 text-muted hover:text-ink")}
+              >
+                <span className="block font-medium">Single agent</span>
+                <span className="text-[11px] text-faint">Assign existing agents manually</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mode === "orchestrator"}
+                onClick={() => {
+                  setMode("orchestrator");
+                  if (!orchestratorId && commanders.length > 0) setOrchestratorId(commanders[0].id);
+                }}
+                className={cx("flex-1 rounded-lg border px-3 py-2 text-left text-xs transition-colors", mode === "orchestrator" ? "border-accent bg-accent/10 text-ink" : "border-white/10 text-muted hover:text-ink")}
+              >
+                <span className="block font-medium">Orchestrator + sub-agents</span>
+                <span className="text-[11px] text-faint">Auto-provision hosted Codex / Antigravity workers</span>
+              </button>
+            </div>
+            {mode === "orchestrator" && (
+              <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.02] p-3">
+                <Field label="Orchestrator agent" hint="Commander agent (usually Claude Code) that delegates tasks to hosted sub-agents.">
+                  {(id) => (
+                    <Select id={id} value={orchestratorId} onChange={(e) => setOrchestratorId(e.target.value)}>
+                      <option value="">Select commander agent…</option>
+                      {commanders.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.role})</option>)}
+                    </Select>
+                  )}
+                </Field>
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-muted">Sub-agents to spawn on your Host Runner</p>
+                  {(["codex", "agy", "claude"] as const).map((kind) => {
+                    const spec = subSpecs[kind];
+                    const label = kind === "agy" ? "Antigravity (agy)" : kind === "codex" ? "Codex" : "Claude";
+                    return (
+                      <div key={kind} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <label className="flex items-center gap-2 text-ink">
+                          <input type="checkbox" checked={spec.enabled} onChange={(e) => setSpec(kind, { enabled: e.target.checked })} aria-label={`Enable ${label} sub-agents`} />
+                          <ToolIcon tool={kind} size={14} />
+                          <span>{label}</span>
+                        </label>
+                        {spec.enabled && (
+                          <div className="flex items-center gap-2">
+                            <Input aria-label={`${label} count`} type="number" min={1} max={5} value={spec.count} onChange={(e) => setSpec(kind, { count: Math.max(1, Math.min(5, Number(e.target.value) || 1)) })} className="h-7 w-14 px-2 py-1 text-xs" />
+                            <Input aria-label={`${label} role`} value={spec.role} onChange={(e) => setSpec(kind, { role: e.target.value })} placeholder="role" className="h-7 w-24 px-2 py-1 text-xs" />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="space-y-2 border-t border-white/10 pt-4">
             <h3 className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted">Initial agents &amp; review roles (optional)</h3>
@@ -203,13 +298,100 @@ function AddContext({ project, open, onClose, onSaved }: { project: Project; ope
   );
 }
 
+function ProvisionModal({ project, open, onClose, onProvisioned }: { project: Project; open: boolean; onClose: () => void; onProvisioned: () => void }) {
+  const agents = useAgents();
+  const commanders = (agents.data ?? []).filter((a) => a.commander_id === null);
+  const [orchestratorId, setOrchestratorId] = useState(project.orchestrator_agent_id ?? commanders[0]?.id ?? "");
+  const [specs, setSpecs] = useState<Record<ExecutorKind, SubSpecDraft>>(DEFAULT_SPECS);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  const selectedOrch = orchestratorId || project.orchestrator_agent_id || commanders[0]?.id || "";
+  function updateSpec(kind: ExecutorKind, patch: Partial<SubSpecDraft>) {
+    setSpecs((cur) => ({ ...cur, [kind]: { ...cur[kind], ...patch } }));
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedOrch) return;
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      const active = (["codex", "agy", "claude"] as const)
+        .filter((k) => specs[k].enabled && specs[k].count > 0)
+        .map((k) => ({ executor: k, count: specs[k].count, role: specs[k].role.trim() || "developer" }));
+      const res = await api.provisionProjectAgents(project.id, { orchestrator_agent_id: selectedOrch, specs: active });
+      await agents.refetch();
+      onProvisioned();
+      const unhosted = res.provisioned.filter((x) => x.hosting !== "hosted").map((x) => `${x.agent.name}: ${x.reason || "unhosted"}`);
+      if (unhosted.length > 0) {
+        setNote(`Provisioned ${res.provisioned.length} agent(s), waiting on Host Runner: ${unhosted.join("; ")}`);
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not provision sub-agents");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open={open} title="Provision orchestrator & sub-agents" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4" aria-label="Provision sub-agents">
+        <Field label="Orchestrator agent">
+          {(id) => (
+            <Select id={id} value={selectedOrch} onChange={(e) => setOrchestratorId(e.target.value)} required>
+              <option value="">Select commander…</option>
+              {commanders.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.role})</option>)}
+            </Select>
+          )}
+        </Field>
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-muted">Hosted sub-agents to create</p>
+          {(["codex", "agy", "claude"] as const).map((kind) => {
+            const spec = specs[kind];
+            const label = kind === "agy" ? "Antigravity (agy)" : kind === "codex" ? "Codex" : "Claude";
+            return (
+              <div key={kind} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label className="flex items-center gap-2 text-ink">
+                  <input type="checkbox" checked={spec.enabled} onChange={(e) => updateSpec(kind, { enabled: e.target.checked })} />
+                  <ToolIcon tool={kind} size={14} />
+                  <span>{label}</span>
+                </label>
+                {spec.enabled && (
+                  <div className="flex items-center gap-2">
+                    <Input type="number" min={1} max={5} value={spec.count} onChange={(e) => updateSpec(kind, { count: Math.max(1, Math.min(5, Number(e.target.value) || 1)) })} className="h-7 w-14 px-2 py-1 text-xs" />
+                    <Input value={spec.role} onChange={(e) => updateSpec(kind, { role: e.target.value })} className="h-7 w-24 px-2 py-1 text-xs" />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+        {note && <p className="text-xs text-warn">{note}</p>}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Close</Button>
+          <Button type="submit" variant="primary" disabled={busy || !selectedOrch}>Provision</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function Participants({ project }: { project: Project }) {
   const agents = useAgents();
+  const projects = useProjects();
   const members = useResource(useCallback(() => api.projectMembers(project.id), [project.id]), [project.id], ["project.", "agent."]);
   const [pick, setPick] = useState("");
+  const [provisioning, setProvisioning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const memberIds = new Set((members.data ?? []).map((m) => m.agent.id));
   const candidates = (agents.data ?? []).filter((a) => !memberIds.has(a.id));
+  const hasCommanders = (agents.data ?? []).some((a) => a.commander_id === null);
   async function add() {
     if (!pick) return;
     setError(null);
@@ -222,20 +404,40 @@ function Participants({ project }: { project: Project }) {
     }
   }
   return (
-    <Panel title="Participating agents" flush>
+    <Panel title="Participating agents" action={hasCommanders ? <Button size="sm" onClick={() => setProvisioning(true)}>Provision sub-agents</Button> : undefined} flush>
+      <ProvisionModal
+        project={project}
+        open={provisioning}
+        onClose={() => setProvisioning(false)}
+        onProvisioned={() => {
+          void members.refetch();
+          void projects.refetch();
+        }}
+      />
       {members.loading ? <div className="p-4"><LoadingRows rows={2} /></div> : members.error && !members.data ? <div className="p-4"><ErrorState error={members.error} onRetry={members.refetch} /></div> : (members.data ?? []).length === 0 ? (
         <EmptyState title="No agents on this project" hint="Add an agent so it can receive tasks and read the project's memory." />
       ) : (
         <ul className="divide-y divide-line">
-          {members.data?.map((m) => (
-            <li key={m.agent.id} className="flex items-center justify-between gap-3 px-4 py-3">
-              <div><p className="text-sm text-ink">{m.agent.name}</p><p className="text-xs text-muted">{m.agent.role}</p></div>
-              <div className="flex items-center gap-2">
-                {m.permissions.can_review === true && <Tag>can review</Tag>}
-                <StatusPill status={m.agent.status} />
-              </div>
-            </li>
-          ))}
+          {members.data?.map((m) => {
+            const tool = toolKeyOf(m.agent);
+            return (
+              <li key={m.agent.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="flex items-center gap-2">
+                  {tool && <ToolIcon tool={tool} size={15} />}
+                  <div>
+                    <p className="text-sm text-ink">{m.agent.name}</p>
+                    <p className="text-xs text-muted">{m.agent.role}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {m.agent.id === project.orchestrator_agent_id && <Tag>orchestrator</Tag>}
+                  {m.agent.executor && !m.agent.host_id && <Tag>unhosted</Tag>}
+                  {m.permissions.can_review === true && <Tag>can review</Tag>}
+                  <StatusPill status={m.agent.status} />
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
       {candidates.length > 0 && (

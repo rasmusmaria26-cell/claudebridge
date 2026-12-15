@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     # Set false to make registration a dashboard/CLI-only (human) action.
     agent_self_registration_enabled: bool = True
     max_subagents_per_commander: int = 10
+    max_subagent_registrations_per_hour: int = 30
+    subagent_token_fallback_enabled: bool = False
     cors_origins: str = "http://localhost:5173"
     # Comma-separated Host headers accepted by the MCP endpoint (DNS-rebinding protection).
     # Empty disables the check (development only).

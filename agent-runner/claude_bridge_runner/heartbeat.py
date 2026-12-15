@@ -23,6 +23,8 @@ class RunnerState:
         # True while the executor runs (any tool; the name is kept for compatibility).
         self.claude_active = False
         self.executor = "claude"  # which tool this runner drives: claude | codex | agy
+        self.installed_executors: tuple[str, ...] = ()
+        self.host_id: str | None = None
         self.branch: str | None = None  # git branch of the task being executed
         self.task_id: str | None = None
         self.job_id: str | None = None
@@ -51,7 +53,7 @@ class RunnerState:
 
     def health(self) -> dict:
         with self._lock:
-            return {
+            out: dict = {
                 "runner_state": self.state,
                 "claude_active": self.claude_active,
                 "executor": self.executor,
@@ -61,6 +63,11 @@ class RunnerState:
                 "last_error": self.last_error,
                 "runner_version": __version__,
             }
+            if self.installed_executors:
+                out["installed_executors"] = list(self.installed_executors)
+            if self.host_id:
+                out["host_id"] = self.host_id
+            return out
 
     def agent_status(self) -> str:
         with self._lock:

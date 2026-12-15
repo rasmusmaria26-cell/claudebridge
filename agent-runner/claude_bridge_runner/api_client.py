@@ -27,15 +27,17 @@ class ApiClient:
         self,
         config: RunnerConfig,
         *,
+        token: str | None = None,
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._config = config
         self._sleep = sleep
+        bearer = config.agent_token if token is None else token
         self._http = httpx.Client(
             base_url=f"{config.server_url}/api/v1",
             headers={
-                "Authorization": f"Bearer {config.agent_token}",
+                "Authorization": f"Bearer {bearer}",
                 "User-Agent": f"claudebridge-runner/{__version__}",
             },
             timeout=config.request_timeout_seconds,
@@ -114,3 +116,29 @@ class ApiClient:
     def report_ci(self, task_id: str, pull_request: dict, ci_checks: list[dict]) -> dict:
         body = {"pull_request": pull_request, "ci_checks": ci_checks}
         return self.request("POST", f"/tasks/{task_id}/ci", json=body, attempts=2).json()
+
+    # ---- host endpoints ---------------------------------------------------------------
+
+    def host_heartbeat(
+        self,
+        installed_executors: list[str],
+        configured_project_ids: list[str],
+    ) -> dict:
+        return self.request(
+            "POST",
+            "/runner/host/heartbeat",
+            json={
+                "installed_executors": installed_executors,
+                "configured_project_ids": configured_project_ids,
+                "runner_version": __version__,
+            },
+            attempts=2,
+        ).json()
+
+    def list_hosted_agents(self) -> list[dict]:
+        return self.request("GET", "/runner/host/agents", attempts=2).json()
+
+    def mint_hosted_agent_token(self, agent_id: str) -> dict:
+        return self.request(
+            "POST", f"/runner/host/agents/{agent_id}/token", json={}, attempts=2
+        ).json()

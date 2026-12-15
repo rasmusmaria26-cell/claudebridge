@@ -6,6 +6,7 @@ export type AllowedGet =
   | `/tasks/${string}`
   | `/projects?${string}`
   | `/agents?${string}`
+  | `/hosts?${string}`
   | `/overview?${string}`
   | `/memory/search?${string}`
   | `/messages?${string}`
@@ -14,12 +15,16 @@ export type AllowedPost =
   | "/auth/login"
   | "/auth/refresh"
   | "/auth/logout"
+  | "/hosts/register"
+  | "/projects"
+  | `/projects/${string}/provision-agents`
   | "/tasks"
   | `/tasks/${string}/review`
   | `/tasks/${string}/retry`
   | `/tasks/${string}/assign`
   | `/approvals/${string}/approve`
   | `/approvals/${string}/reject`;
+export type AllowedDelete = `/hosts/${string}`;
 
 export class UpstreamError extends Error {
   constructor(
@@ -157,6 +162,10 @@ export class Upstream {
       return this.raw<T>("POST", path, body);
     }
     return this.authed<T>("POST", path, body);
+  }
+
+  del<T>(path: AllowedDelete): Promise<T> {
+    return this.authed<T>("DELETE", path);
   }
 
   // ---- internals ----

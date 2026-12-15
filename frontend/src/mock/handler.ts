@@ -1,6 +1,6 @@
 import { ApiError } from "../services/api";
 import {
-  mockActivity, mockAgents, mockApprovals, mockDecisions, mockMe, mockMembers, mockMemory, mockMessages,
+  mockActivity, mockAgents, mockApprovals, mockDecisions, mockHosts, mockMe, mockMembers, mockMemory, mockMessages,
   mockProjects, mockTaskDetail, mockTasks, mockWorkflowDetail, mockWorkflows,
 } from "./data";
 
@@ -21,6 +21,12 @@ export async function mockRequest(method: string, path: string, query?: Q, body?
     // Pretend every write succeeded so the UI can be clicked through during a demo.
     if (p === "/auth/login") return { access_token: "demo", refresh_token: "demo", token_type: "bearer", expires_in: 3600 };
     if (p === "/agents/register") return { agent: mockAgents[0], token: "cbat_demo_token_not_real" };
+    if (p === "/hosts/register") return { host: mockHosts[0], token: "cbht_demo_host_token_not_real" };
+    if (p === "/projects") return { ...mockProjects[0], id: "p-new", ...(body as Record<string, unknown> ?? {}) };
+    if ((m = p.match(/^\/projects\/([^/]+)\/provision-agents$/))) {
+      const proj = mockProjects.find((x) => x.id === m![1]) ?? mockProjects[0];
+      return { project: proj, provisioned: [] };
+    }
     return undefined;
   }
   if (p === "/auth/config") return { signup_enabled: false, invite_code_required: false };
@@ -39,6 +45,7 @@ export async function mockRequest(method: string, path: string, query?: Q, body?
   if (p === "/activity") return { items: mockActivity, next_cursor: null };
   if (p === "/messages") return { items: mockMessages.slice(0, Number(query?.limit ?? 100)), next_cursor: null };
   if (p === "/agents") return mockAgents;
+  if (p === "/hosts") return mockHosts;
   if (p === "/projects") return mockProjects;
   if (p === "/tasks") {
     const status = list(query, "status");

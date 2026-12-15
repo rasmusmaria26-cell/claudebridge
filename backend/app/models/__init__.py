@@ -2,6 +2,7 @@ from app.models.governance import Approval, AuditLog
 from app.models.identity import (
     Agent,
     AgentCredential,
+    Host,
     RefreshToken,
     User,
     Workspace,
@@ -19,6 +20,7 @@ __all__ = [
     "Approval",
     "AuditLog",
     "Decision",
+    "Host",
     "Memory",
     "Message",
     "Project",

@@ -6,6 +6,8 @@ import type {
   AgentRegistration,
   Approval,
   Decision,
+  Host,
+  HostRegistration,
   Me,
   MemoryCategory,
   MemoryEntry,
@@ -15,6 +17,8 @@ import type {
   Project,
   ProjectContext,
   ProjectMember,
+  ProvisionAgentsResponse,
+  SubagentSpec,
   Task,
   TaskDetail,
   TaskResult,
@@ -173,7 +177,7 @@ export const api = {
   removeMember: (workspace_id: string, user_id: string) =>
     request<void>("DELETE", `/workspaces/${workspace_id}/members/${user_id}`),
 
-  // agents
+  // agents & hosts
   agents: (workspace_id: string) => get<Agent[]>("/agents", { workspace_id }),
   registerAgent: (b: { workspace_id: string; name: string; role: string; description?: string; capabilities?: Record<string, unknown>; commander_id?: string }) =>
     post<AgentRegistration>("/agents/register", b),
@@ -181,11 +185,16 @@ export const api = {
   rotateAgent: (id: string) => post<AgentRegistration>(`/agents/${id}/credentials/rotate`),
   revokeAgent: (id: string) => post<{ revoked: number }>(`/agents/${id}/credentials/revoke`),
   deleteAgent: (id: string) => request<void>("DELETE", `/agents/${id}`),
+  hosts: (workspace_id: string) => get<Host[]>("/hosts", { workspace_id }),
+  registerHost: (b: { workspace_id: string; name: string }) => post<HostRegistration>("/hosts/register", b),
+  revokeHost: (id: string) => request<Host>("DELETE", `/hosts/${id}`),
 
   // projects
   projects: (workspace_id: string) => get<Project[]>("/projects", { workspace_id }),
-  createProject: (b: { workspace_id: string; name: string; description?: string; repository_url?: string }) =>
+  createProject: (b: { workspace_id: string; name: string; description?: string; repository_url?: string; orchestrator_agent_id?: string }) =>
     post<Project>("/projects", b),
+  provisionProjectAgents: (project_id: string, b: { orchestrator_agent_id: string; specs: SubagentSpec[] }) =>
+    post<ProvisionAgentsResponse>(`/projects/${project_id}/provision-agents`, b),
   projectMembers: (id: string) => get<ProjectMember[]>(`/projects/${id}/members`),
   addProjectAgent: (id: string, agent_id: string, permissions: Record<string, unknown> = {}) =>
     request<void>("POST", `/projects/${id}/agents`, { body: { agent_id, permissions } }),

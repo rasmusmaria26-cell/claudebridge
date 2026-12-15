@@ -82,6 +82,12 @@ PROBES = [
     P("GET", "/projects/{project_id}"),
     P("GET", "/projects/{project_id}/agents"),
     P("POST", "/projects/{project_id}/agents", {"agent_id": "{alpha_id}"}, write=True),
+    P(
+        "POST",
+        "/projects/{project_id}/provision-agents",
+        {"orchestrator_agent_id": "{alpha_id}", "specs": []},
+        write=True,
+    ),
     P("GET", "/projects/{project_id}/members"),
     P("GET", "/projects/{project_id}/context"),
     P("POST", "/projects/{project_id}/decisions", {"title": "t", "description": "d"}, write=True),
@@ -161,6 +167,13 @@ PROBES = [
     P("POST", "/runner/jobs/{job_id}/complete", {"summary": "s"}, agent_only=True),
     P("POST", "/runner/jobs/{job_id}/fail", {"error": "e"}, agent_only=True),
     P("GET", "/runner/ci-watch", self_ok=True, agent_only=True),
+    # hosts
+    P("GET", "/hosts", query=WS),
+    P("POST", "/hosts/register", {"workspace_id": "{workspace_id}", "name": "intruder-host"}, write=True),
+    P("DELETE", "/hosts/{host_id}", write=True),
+    P("POST", "/runner/host/heartbeat", {}, agent_only=True),
+    P("GET", "/runner/host/agents", agent_only=True),
+    P("POST", "/runner/host/agents/{alpha_id}/token", {}, agent_only=True),
     # workspace membership
     P("GET", "/workspaces/{workspace_id}/members"),
     P(
@@ -249,11 +262,17 @@ def worlds(client, db):
             "steps": [{"key": "a", "title": "A"}],
         },
     ).json()
+    host_reg = client.post(
+        f"{API}/hosts/register",
+        headers=a.user_headers,
+        json={"workspace_id": a.workspace_id, "name": "host-a"},
+    ).json()
     ids = {
         "workspace_id": a.workspace_id,
         "project_id": a.project_id,
         "alpha_id": alpha.id,
         "beta_id": beta.id,
+        "host_id": host_reg["host"]["id"],
         "task_id": task["id"],
         "runner_task_id": runner_task["id"],
         "message_id": message["message_id"],

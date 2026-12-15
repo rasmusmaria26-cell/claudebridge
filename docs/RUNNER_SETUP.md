@@ -112,12 +112,43 @@ that Python, run it from the `agent-runner` directory (`cd` first) or set `PYTHO
   silently, so Claude Code is never blocked. Set `CLAUDEBRIDGE_HOOK_DEBUG=1` to see the error type on
   stderr (the token is always masked).
 
-## Driving Codex or Antigravity instead of Claude
+## Multi-Executor Host Runner (one process for Claude, Codex, and Antigravity)
 
-Set `executor = "codex"` or `executor = "agy"` in `runner.toml`. The runner then claims tasks, makes a
-branch per task, sends heartbeats, commits and reports exactly as for Claude, but launches that tool.
-Run one runner per tool, each with its own agent token and `agent_name`, so each appears as its own
-agent on the dashboard with its own current task and branch.
+Instead of running one `runner.toml` and one `CLAUDEBRIDGE_AGENT_TOKEN` per tool, you can run a single **Host Runner**
+process that hosts sub-agents assigned to `claude`, `codex`, and `agy` on your machine:
+
+1. In the dashboard under **Settings -> Host Runners**, register your machine and copy the `cbht_...` host token.
+2. Export it before starting `claude-bridge-runner`:
+   ```bash
+   export CLAUDEBRIDGE_HOST_TOKEN="cbht_..."
+   ```
+3. In `runner.toml`, configure which tools and limits your laptop permits:
+   ```toml
+   host_name = "dev-laptop"
+   allowed_executors = ["claude", "codex", "agy"]
+   max_hosted_agents = 6
+   max_parallel_jobs = 1
+   host_new_agents = "ask"   # "auto" | "ask" | "never"
+
+   [executors.codex]
+   command = ["codex"]
+
+   [executors.agy]
+   command = ["agy"]
+   allow = ["command(git status*)"]
+   ```
+4. Start one interactive commander (e.g. Claude Code with MCP), then create a project in **Orchestrator + sub-agents**
+   mode or ask the commander to call `register_subagent(..., executor="codex")`.
+
+At startup, the Host Runner detects installed CLIs (using `orca agent installed --json` when available, falling back
+to `shutil.which` + `--version`), intersects them with `allowed_executors`, heartbeats to the server, mints in-memory
+tokens for hosted lanes owned by your account, and keeps at most `max_parallel_jobs` CLIs running simultaneously.
+
+## Driving a single Codex or Antigravity runner instead of Claude
+
+For single-agent mode (with `CLAUDEBRIDGE_AGENT_TOKEN`), set `executor = "codex"` or `executor = "agy"` in
+`runner.toml`. The runner claims tasks, makes a branch per task, sends heartbeats, commits and reports exactly as
+for Claude, launching that tool.
 
 Differences from Claude (verified against codex-cli 0.172.0 and `agy` on 2026-12-05):
 

@@ -98,6 +98,7 @@ class TaskExecutor:
         reporter: ResultReporter,
         workspaces: WorkspaceManager | None = None,
         github: GitHubSync | None = None,
+        executor_kind: str | None = None,
     ) -> None:
         self._c = config
         self._api = api
@@ -105,6 +106,7 @@ class TaskExecutor:
         self._reporter = reporter
         self._ws = workspaces or WorkspaceManager(config)
         self.github = github or GitHubSync(config, self._ws)
+        self._executor_kind = executor_kind or config.executor
 
     # ------------------------------------------------------------------------------------
 
@@ -182,7 +184,7 @@ class TaskExecutor:
             except Exception as exc:  # progress is best-effort
                 log.debug("progress report failed: %s", exc)
 
-        executor = make_executor(self._c, progress)
+        executor = make_executor(self._c, progress, kind=self._executor_kind)
         request = ExecRequest(
             prompt=build_prompt(claim),
             system_append=PLATFORM_RULES,
@@ -287,7 +289,7 @@ class TaskExecutor:
             "duration_seconds": round(r.duration_seconds, 2),
             "turns": r.num_turns,
             "cost_usd": r.cost_usd,
-            "executor": self._c.executor,
+            "executor": self._executor_kind,
             "claude_session_id": r.session_id,
             "base_commit": ws.base_commit,
         }

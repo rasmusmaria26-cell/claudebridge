@@ -32,6 +32,11 @@ export default function LiveAgents({ agents }: { agents: Agent[] }) {
             <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-ink" title={a.name}>
               {a.name}
             </span>
+            {a.executor && !a.host_id && (
+              <span className="shrink-0 rounded border border-warn/30 bg-warn/10 px-1 py-0.5 text-[9px] text-warn">
+                unhosted
+              </span>
+            )}
             <StatusPill status={a.status} />
           </li>
         );

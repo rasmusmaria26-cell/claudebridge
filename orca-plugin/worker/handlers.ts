@@ -3,7 +3,19 @@ import type { Realtime } from "./realtime";
 import { cleanOrNull, cleanText } from "./text";
 import type { Role, Session, WorkerHost, WorkspaceRef } from "./types";
 import { UpstreamError, type Upstream } from "./upstream";
-import { HandlerError, invalid, isUuid, parseCreateTaskInput, parseReviewInput, requireBool, requireObject, requireString, requireUuid } from "./validate";
+import {
+  HandlerError,
+  invalid,
+  isUuid,
+  parseCreateProjectInput,
+  parseCreateTaskInput,
+  parseProvisionAgentsInput,
+  parseReviewInput,
+  requireBool,
+  requireObject,
+  requireString,
+  requireUuid,
+} from "./validate";
 
 type Handler = (input: unknown, ctx: { panel?: string; signal?: AbortSignal }) => Promise<unknown>;
 
@@ -325,6 +337,42 @@ export function createHandlers(deps: Deps) {
     "cb.projects": async () => {
       const ws = await needWorkspace();
       return upstream.get(`/projects?workspace_id=${ws}`);
+    },
+
+    "cb.hosts": async () => {
+      const ws = await needWorkspace();
+      return upstream.get(`/hosts?workspace_id=${ws}`);
+    },
+
+    "cb.registerHost": async (input) => {
+      const o = requireObject(input, ["name"]);
+      const name = requireString("name", o.name, 120, 1).trim();
+      if (!name) throw invalid("name cannot be blank");
+      const ws = await assertWritable("register host runners");
+      return upstream.post("/hosts/register", { workspace_id: ws, name });
+    },
+
+    "cb.revokeHost": async (input) => {
+      const o = requireObject(input, ["hostId"]);
+      const hostId = requireUuid("hostId", o.hostId);
+      await assertWritable("revoke host runners");
+      return upstream.del(`/hosts/${hostId}`);
+    },
+
+    "cb.createProject": async (input) => {
+      const parsed = parseCreateProjectInput(input);
+      const ws = await assertWritable("create projects");
+      projectNames = null;
+      return upstream.post("/projects", { workspace_id: ws, ...parsed });
+    },
+
+    "cb.provisionProjectAgents": async (input) => {
+      const parsed = parseProvisionAgentsInput(input);
+      await assertWritable("provision sub-agents");
+      return upstream.post(`/projects/${parsed.projectId}/provision-agents`, {
+        orchestrator_agent_id: parsed.orchestrator_agent_id,
+        specs: parsed.specs,
+      });
     },
 
     "cb.approvals": async () => {

@@ -8,11 +8,13 @@ class AppError(Exception):
     status_code = 400
     code = "bad_request"
 
-    def __init__(self, message: str, *, code: str | None = None) -> None:
+    def __init__(self, message: str, *, code: str | None = None, status_code: int | None = None) -> None:
         super().__init__(message)
         self.message = message
         if code:
             self.code = code
+        if status_code is not None:
+            self.status_code = status_code
 
 
 class AuthenticationError(AppError):

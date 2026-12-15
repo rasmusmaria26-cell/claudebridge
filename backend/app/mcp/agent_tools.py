@@ -1,5 +1,5 @@
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from pydantic import Field
@@ -42,16 +42,18 @@ def register(mcp: MCPServer) -> None:
         project_id: uuid.UUID | None = None,
         description: Annotated[str | None, Field(max_length=2000)] = None,
         capabilities: dict[str, Any] | None = None,
+        executor: Literal["claude", "codex", "agy"] | None = None,
     ) -> dict:
-        """Register a new sub-agent under you (you become its commander) and get its credential.
+        """Register a new sub-agent under you (you become its commander).
 
-        Only a unit's commander may call this; a sub-agent cannot. Pass project_id (a project you belong
-        to) so the new agent can work on it. The returned `token` is shown once: give it to that agent's
-        MCP config or runner and do not store or repeat it. The owner can revoke it from the dashboard.
+        Only a unit's commander may call this; a sub-agent cannot. Pass project_id (a project you
+        belong to) so the new agent can work on it, and `executor` ('claude' | 'codex' | 'agy')
+        to place it on an active Host Runner owned by your owner with no plaintext token returned
+        into chat. Without `executor`, returns a one-time `token` for manual setup.
         """
 
         def run(db, agent):
-            created, token = agent_service.register_subagent(
+            created, token, hosting, reason = agent_service.register_subagent(
                 db,
                 agent,
                 name=name,
@@ -59,8 +61,17 @@ def register(mcp: MCPServer) -> None:
                 description=description,
                 capabilities=capabilities or {},
                 project_id=project_id,
+                executor=executor,
             )
-            return {"agent": agent_out(created).model_dump(mode="json"), "token": token}
+            out: dict[str, Any] = {
+                "agent": agent_out(created).model_dump(mode="json"),
+                "hosting": hosting,
+            }
+            if reason:
+                out["reason"] = reason
+            if token is not None:
+                out["token"] = token
+            return out
 
         return await with_agent(run)
 
