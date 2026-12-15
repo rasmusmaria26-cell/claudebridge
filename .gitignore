@@ -24,3 +24,8 @@ agent-runner/runner.toml
 .env.production
 .caddy-root.crt
 .tmp-real-run-*/
+
+# ORCA plugin build outputs
+orca-plugin/node_modules/
+orca-plugin/worker.mjs
+orca-plugin/panel/

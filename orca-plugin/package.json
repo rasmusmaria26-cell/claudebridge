@@ -1,0 +1,17 @@
+{
+  "name": "claudebridge-orca-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ORCA plugin worker for ClaudeBridge. The shipped worker.mjs has no runtime dependencies.",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}

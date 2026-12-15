@@ -7,6 +7,7 @@
     "dev": "vite",
     "dev:mock": "vite --mode mock --port 5174",
     "build": "tsc --noEmit && vite build",
+    "build:panel": "vite build -c vite.panel.config.ts",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test": "vitest run",

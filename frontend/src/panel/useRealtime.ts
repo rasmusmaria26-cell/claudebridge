@@ -1,0 +1,70 @@
+import { useEffect, useRef, useState } from "react";
+import { panelClient } from "./client";
+
+export const PING_MS = 20_000;
+const EVENT_DEBOUNCE_MS = 1500;
+
+interface Options {
+  /** The worker asked for a refetch (cb.resync). */
+  onResync: () => void;
+  /** Live events arrived; lists may be stale (debounced). */
+  onEvents: () => void;
+  /** The worker answered again after not answering. */
+  onRecovered: () => void;
+  /** cb.ping says the signed-in state differs from what the panel shows. */
+  onSessionDrift: () => void;
+  signedIn: boolean | null;
+}
+
+/**
+ * The worker owns the WebSocket. The panel learns about it through cb.event / cb.resync, and checks the worker is alive
+ * with cb.ping about every 20 s while the panel is visible. `connected` is false while the worker does not answer.
+ */
+export function useRealtime(opts: Options): { connected: boolean } {
+  const [connected, setConnected] = useState(true);
+  const ref = useRef(opts);
+  ref.current = opts;
+  const down = useRef(false);
+
+  useEffect(() => {
+    let debounce: ReturnType<typeof setTimeout> | undefined;
+    const offResync = panelClient.onResync(() => ref.current.onResync());
+    const offEvent = panelClient.onEvent(() => {
+      clearTimeout(debounce);
+      debounce = setTimeout(() => ref.current.onEvents(), EVENT_DEBOUNCE_MS);
+    });
+
+    let busy = false;
+    const ping = async () => {
+      if (busy || document.visibilityState === "hidden") return;
+      busy = true;
+      try {
+        const r = await panelClient.request<{ ok: boolean; signedIn: boolean }>("cb.ping");
+        const wasDown = down.current;
+        down.current = false;
+        setConnected(true);
+        if (wasDown) ref.current.onRecovered();
+        else if (ref.current.signedIn !== null && r?.signedIn !== ref.current.signedIn) ref.current.onSessionDrift();
+      } catch {
+        down.current = true;
+        setConnected(false);
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = setInterval(() => void ping(), PING_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void ping();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(debounce);
+      document.removeEventListener("visibilitychange", onVisible);
+      offResync();
+      offEvent();
+    };
+  }, []);
+
+  return { connected };
+}

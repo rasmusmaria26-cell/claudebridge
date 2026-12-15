@@ -1,0 +1,75 @@
+import { useMemo } from "react";
+import { StatusPill } from "../components/ui";
+import type { Project, Task } from "../types/api";
+import { Empty } from "./parts";
+
+export default function ProjectsView({
+  projects,
+  tasks,
+  onSelectProject,
+}: {
+  projects: Project[];
+  tasks: Task[];
+  onSelectProject: (projectId: string) => void;
+}) {
+  const counts = useMemo(() => {
+    const m = new Map<string, { total: number; active: number }>();
+    for (const t of tasks) {
+      const prev = m.get(t.project_id) ?? { total: 0, active: 0 };
+      prev.total += 1;
+      if (t.status !== "completed" && t.status !== "cancelled") prev.active += 1;
+      m.set(t.project_id, prev);
+    }
+    return m;
+  }, [tasks]);
+
+  if (projects.length === 0) {
+    return (
+      <div className="panel-card rounded-xl p-3">
+        <Empty>No projects in this workspace yet.</Empty>
+      </div>
+    );
+  }
+
+  return (
+    <ul className="min-w-0 space-y-1.5">
+      {projects.map((p) => {
+        const c = counts.get(p.id) ?? { total: 0, active: 0 };
+        return (
+          <li key={p.id} className="min-w-0">
+            <button
+              type="button"
+              onClick={() => onSelectProject(p.id)}
+              className="panel-row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl p-2.5 text-left"
+            >
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-ink" title={p.name}>
+                    {p.name}
+                  </span>
+                  <StatusPill status={p.status} />
+                </div>
+                {p.description && (
+                  <p className="min-w-0 truncate text-[11px] text-muted" title={p.description}>
+                    {p.description}
+                  </p>
+                )}
+                <div className="flex min-w-0 items-center gap-2 text-[10.5px] text-faint">
+                  <span className="tabular-nums">{c.active} open · {c.total} total</span>
+                  {p.repository_url && (
+                    <span className="min-w-0 truncate font-mono" title={p.repository_url}>
+                      {p.repository_url.replace(/^https?:\/\/(www\.)?/i, "")}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-faint">
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

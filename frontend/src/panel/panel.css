@@ -1,0 +1,133 @@
+/* Self-contained: no dashboard CSS, no fonts or CDN. Colours come from ORCA's frame variables with fallbacks. */
+@import "tailwindcss" source(none);
+@source "./";
+@source "../components/ui.tsx";
+@source "../components/ci.tsx";
+@source "../components/BrandMark.tsx";
+
+/* Map the colour names the shared pills and dots use onto ORCA's theme. */
+@theme inline {
+  --color-canvas: var(--orca-background, #0b0b0f);
+  --color-ink: var(--orca-foreground, #f4f4f6);
+  --color-accent: var(--orca-primary, #ff6363);
+  --color-muted: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 68%, transparent);
+  --color-faint: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 48%, transparent);
+  --color-edge: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 36%, transparent);
+  --color-line: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 9%, transparent);
+  --color-line2: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 17%, transparent);
+  --color-surface: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 3%, var(--orca-background, #0b0b0f));
+  --color-surface2: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 5.5%, transparent);
+  --color-ok: #4ade80;
+  --color-warn: #fbbf24;
+  --color-bad: #fb7185;
+  --color-info: #8ab4ff;
+  --color-review: #e879f9;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  background: transparent;
+  color: var(--orca-foreground, #f4f4f6);
+  font: 12px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-feature-settings: "tnum";
+  -webkit-font-smoothing: antialiased;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.panel-shell {
+  background:
+    radial-gradient(120% 240px at 0% 0%, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 65%),
+    radial-gradient(90% 200px at 100% 0%, rgba(167, 139, 250, 0.08), transparent 65%);
+}
+
+.panel-card {
+  background: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 3.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--orca-foreground, #f4f4f6) 10%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--orca-foreground, #f4f4f6) 6%, transparent),
+    0 8px 20px -12px rgba(0, 0, 0, 0.6);
+}
+
+.panel-hero {
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--color-accent) 9%, color-mix(in srgb, var(--orca-foreground, #f4f4f6) 4%, transparent)),
+    color-mix(in srgb, var(--orca-foreground, #f4f4f6) 2.5%, transparent) 60%,
+    rgba(167, 139, 250, 0.06)
+  );
+  border: 1px solid color-mix(in srgb, var(--orca-foreground, #f4f4f6) 12%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--orca-foreground, #f4f4f6) 10%, transparent),
+    0 10px 24px -14px rgba(0, 0, 0, 0.7);
+}
+
+.panel-row {
+  background: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 2.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--orca-foreground, #f4f4f6) 7%, transparent);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.panel-row:hover {
+  background: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 5%, transparent);
+  border-color: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 14%, transparent);
+}
+
+.pill-fit {
+  max-width: 100%;
+}
+
+.panel-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 22%, transparent) transparent;
+}
+
+.panel-scroll::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+
+.panel-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 20%, transparent);
+  border-radius: 999px;
+}
+
+.panel-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-row,
+  button {
+    transition: none;
+  }
+}

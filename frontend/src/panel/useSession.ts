@@ -1,0 +1,61 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { PanelError, panelClient, toPanelError, type Session } from "./client";
+
+export interface SessionApi {
+  session: Session | null;
+  /** Set when the worker could not be asked (not when the user is merely signed out). */
+  error: PanelError | null;
+  loading: boolean;
+  refresh: () => Promise<void>;
+  signIn: (input: { email: string; password: string; serverUrl?: string }) => Promise<void>;
+  signOut: () => Promise<void>;
+  selectWorkspace: (workspaceId: string) => Promise<void>;
+  setPreview: (on: boolean) => Promise<void>;
+}
+
+export function useSession(): SessionApi {
+  const [session, setSession] = useState<Session | null>(null);
+  const [error, setError] = useState<PanelError | null>(null);
+  const [loading, setLoading] = useState(true);
+  const seq = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const mine = ++seq.current;
+    try {
+      const s = await panelClient.request<Session>("cb.session");
+      if (mine !== seq.current) return;
+      setSession(s);
+      setError(null);
+    } catch (e) {
+      if (mine !== seq.current) return;
+      setError(toPanelError(e));
+    } finally {
+      if (mine === seq.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const apply = (s: Session) => {
+    seq.current++; // a slower, older cb.session answer must not overwrite this one
+    setSession(s);
+    setError(null);
+  };
+
+  const signIn = useCallback<SessionApi["signIn"]>(async (input) => {
+    apply(await panelClient.request<Session>("cb.login", input));
+  }, []);
+  const signOut = useCallback(async () => {
+    apply(await panelClient.request<Session>("cb.logout"));
+  }, []);
+  const selectWorkspace = useCallback(async (workspaceId: string) => {
+    apply(await panelClient.request<Session>("cb.setWorkspace", { workspaceId }));
+  }, []);
+  const setPreview = useCallback(async (on: boolean) => {
+    apply(await panelClient.request<Session>("cb.setPreview", { on }));
+  }, []);
+
+  return { session, error, loading, refresh, signIn, signOut, selectWorkspace, setPreview };
+}

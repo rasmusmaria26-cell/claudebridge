@@ -1,0 +1,286 @@
+import type { Me, WorkerHost } from "./types";
+
+export type AllowedGet =
+  | "/auth/me"
+  | `/tasks?${string}`
+  | `/tasks/${string}`
+  | `/projects?${string}`
+  | `/agents?${string}`
+  | `/overview?${string}`
+  | `/memory/search?${string}`
+  | `/messages?${string}`
+  | `/approvals?${string}`;
+export type AllowedPost =
+  | "/auth/login"
+  | "/auth/refresh"
+  | "/auth/logout"
+  | "/tasks"
+  | `/tasks/${string}/review`
+  | `/tasks/${string}/retry`
+  | `/tasks/${string}/assign`
+  | `/approvals/${string}/approve`
+  | `/approvals/${string}/reject`;
+
+export class UpstreamError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+    public status = 0,
+  ) {
+    super(message);
+    this.name = "UpstreamError";
+  }
+}
+
+const REFRESH_KEY = "refresh_token";
+const SKEW_MS = 30_000;
+const TIMEOUT_MS = 15_000;
+const SAFE_PATH = /^\/[A-Za-z0-9][A-Za-z0-9_\-/?=&.%:,]*$/;
+
+interface Deps {
+  orca: WorkerHost;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+}
+
+/**
+ * The only network client in the worker. Talks to the configured origin, never follows redirects, keeps the
+ * access token in memory and the refresh token in the OS keyring (secrets:own) when one is available.
+ */
+export class Upstream {
+  private server: URL | null = null;
+  private refreshToken: string | null = null;
+  private access: { token: string; expiresAt: number } | null = null;
+  private persist = false;
+  private epoch = 0; // bumped whenever the session is cleared or replaced; stale async results are dropped
+  private refreshing: Promise<void> | null = null;
+  private readonly fetchImpl: typeof fetch;
+  private readonly now: () => number;
+  private readonly orca: WorkerHost;
+
+  constructor(deps: Deps) {
+    this.orca = deps.orca;
+    this.fetchImpl = deps.fetchImpl ?? ((...a) => globalThis.fetch(...a));
+    this.now = deps.now ?? Date.now;
+  }
+
+  setServer(url: URL): void {
+    if (this.server && this.server.origin !== url.origin) this.clearMemory();
+    this.server = url;
+  }
+
+  serverUrl(): URL | null {
+    return this.server;
+  }
+
+  keyring(): "os-keyring" | "memory-only" {
+    return this.persist ? "os-keyring" : "memory-only";
+  }
+
+  hasSession(): boolean {
+    return this.refreshToken !== null;
+  }
+
+  /** Detect keyring support and restore a stored refresh token. */
+  async init(): Promise<void> {
+    try {
+      const p = await this.orca.host.call("secrets.protection", {});
+      this.persist = p?.status === "os-keyring";
+    } catch {
+      this.persist = false;
+    }
+    if (!this.persist) return;
+    try {
+      const r = await this.orca.host.call("secrets.get", { key: REFRESH_KEY });
+      if (typeof r?.value !== "string" || !r.value) return;
+      if (!this.server) return; // cannot tell which origin it belongs to yet
+      let stored: { origin?: unknown; token?: unknown } | null = null;
+      try {
+        stored = JSON.parse(r.value);
+      } catch {
+        stored = null;
+      }
+      if (stored && stored.origin === this.server.origin && typeof stored.token === "string" && stored.token) {
+        this.refreshToken = stored.token;
+      } else {
+        await this.deleteSecret(); // another server's token, or an unknown format
+      }
+    } catch {
+      this.persist = false;
+    }
+  }
+
+  /**
+   * Signs in. With `server`, the login is tried against that server first and the current session and server
+   * are replaced only if it succeeds.
+   */
+  async login(email: string, password: string, server?: URL): Promise<void> {
+    const target = server ?? this.server;
+    if (!target) throw new UpstreamError("no_server", "No server configured");
+    const t = await this.raw<TokenBody>("POST", "/auth/login", { email, password }, undefined, target);
+    this.clearMemory(); // new session: invalidates any refresh still in flight for the old one
+    this.server = target;
+    await this.adopt(t, this.epoch);
+  }
+
+  async logout(): Promise<void> {
+    const rt = this.refreshToken;
+    this.clearMemory();
+    if (rt && this.server) {
+      try {
+        await this.raw("POST", "/auth/logout", { refresh_token: rt });
+      } catch {
+        // Best effort: the local session is cleared either way.
+      }
+    }
+    await this.deleteSecret();
+  }
+
+  async accessToken(): Promise<string> {
+    if (!this.refreshToken) throw new UpstreamError("signed_out", "Not signed in");
+    if (this.access && this.access.expiresAt - SKEW_MS > this.now()) return this.access.token;
+    await this.refresh();
+    if (!this.access) throw new UpstreamError("signed_out", "Not signed in");
+    return this.access.token;
+  }
+
+  me(): Promise<Me> {
+    return this.get<Me>("/auth/me");
+  }
+
+  get<T>(path: AllowedGet): Promise<T> {
+    return this.authed<T>("GET", path);
+  }
+
+  post<T>(path: AllowedPost, body: unknown): Promise<T> {
+    if (path === "/auth/login" || path === "/auth/refresh" || path === "/auth/logout") {
+      return this.raw<T>("POST", path, body);
+    }
+    return this.authed<T>("POST", path, body);
+  }
+
+  // ---- internals ----
+
+  private async authed<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const first = await this.accessToken();
+    try {
+      return await this.raw<T>(method, path, body, first);
+    } catch (e) {
+      if (!(e instanceof UpstreamError) || e.status !== 401) throw e;
+      // One retry with a fresh token. If a concurrent call already rotated it, reuse that one.
+      if (this.access && this.access.token === first) await this.refresh();
+      const second = await this.accessToken();
+      return this.raw<T>(method, path, body, second);
+    }
+  }
+
+  private refresh(): Promise<void> {
+    if (!this.refreshing) {
+      this.refreshing = this.doRefresh().finally(() => {
+        this.refreshing = null;
+      });
+    }
+    return this.refreshing;
+  }
+
+  private async doRefresh(): Promise<void> {
+    const rt = this.refreshToken;
+    if (!rt) throw new UpstreamError("signed_out", "Not signed in");
+    const epoch = this.epoch;
+    let t: TokenBody;
+    try {
+      t = await this.raw<TokenBody>("POST", "/auth/refresh", { refresh_token: rt });
+    } catch (e) {
+      if (e instanceof UpstreamError && (e.status === 401 || e.status === 403)) {
+        if (epoch !== this.epoch) return; // the session changed meanwhile; this answer is about an old one
+        await this.clearSession();
+        throw new UpstreamError("signed_out", "Session expired. Sign in again.", e.status);
+      }
+      throw e;
+    }
+    if (epoch !== this.epoch) return;
+    await this.adopt(t, epoch);
+  }
+
+  private async adopt(t: TokenBody, epoch: number): Promise<void> {
+    if (!t || typeof t.access_token !== "string" || typeof t.refresh_token !== "string") {
+      throw new UpstreamError("bad_response", "Unexpected response from the server");
+    }
+    if (epoch !== this.epoch || !this.server) return;
+    const origin = this.server.origin;
+    this.access = { token: t.access_token, expiresAt: this.now() + Math.max(0, Number(t.expires_in) || 0) * 1000 };
+    this.refreshToken = t.refresh_token;
+    if (this.persist) {
+      try {
+        await this.orca.host.call("secrets.set", { key: REFRESH_KEY, value: JSON.stringify({ origin, token: t.refresh_token }) });
+        if (epoch !== this.epoch && !this.refreshToken) await this.deleteSecret(); // cleared while writing
+      } catch {
+        this.persist = false; // keyring failed: keep the session in memory only
+        this.orca.log("keyring unavailable; session kept in memory only");
+      }
+    }
+  }
+
+  private clearMemory(): void {
+    this.epoch++;
+    this.refreshToken = null;
+    this.access = null;
+  }
+
+  private async clearSession(): Promise<void> {
+    this.clearMemory();
+    await this.deleteSecret();
+  }
+
+  private async deleteSecret(): Promise<void> {
+    try {
+      await this.orca.host.call("secrets.delete", { key: REFRESH_KEY });
+    } catch {
+      // Nothing stored, or no keyring.
+    }
+  }
+
+  private async raw<T>(method: string, path: string, body?: unknown, token?: string, target?: URL): Promise<T> {
+    const server = target ?? this.server;
+    if (!server) throw new UpstreamError("no_server", "No server configured");
+    if (typeof path !== "string" || !SAFE_PATH.test(path)) throw new UpstreamError("invalid_path", "Refused an unexpected request path");
+    const url = new URL(`/api/v1${path}`, server);
+    if (url.origin !== server.origin) throw new UpstreamError("invalid_path", "Refused a request outside the configured server");
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (body !== undefined) headers["content-type"] = "application/json";
+    if (token) headers.authorization = `Bearer ${token}`;
+    let res: Response;
+    try {
+      res = await this.fetchImpl(url.toString(), {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        redirect: "manual",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch {
+      throw new UpstreamError("upstream_unreachable", "Cannot reach the ClaudeBridge server");
+    }
+    if ((res.status >= 300 && res.status < 400) || res.type === "opaqueredirect") {
+      throw new UpstreamError("redirect_refused", "The server tried to redirect; redirects are not followed", res.status);
+    }
+    if (res.status === 204) return undefined as T;
+    let data: any = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      const err = data?.error;
+      throw new UpstreamError(typeof err?.code === "string" ? err.code : `http_${res.status}`, typeof err?.message === "string" ? err.message : `Request failed (${res.status})`, res.status);
+    }
+    return data as T;
+  }
+}
+
+interface TokenBody {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+}
