@@ -7,6 +7,8 @@ const READY_TIMEOUT = 15_000;
 const STABLE_AFTER = 30_000;
 const MIN_RESYNC_GAP = 5000;
 const AUTH_COOLDOWN = 30_000;
+/** The server records "last seen" from these text frames, so presence needs one while the socket is up. */
+const PING_MS = 30_000;
 
 interface WS {
   onopen: ((e?: unknown) => void) | null;
@@ -41,6 +43,7 @@ export class Realtime {
   private live = false;
   private stableTimer: ReturnType<typeof setTimeout> | null = null;
   private resyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private pinger: ReturnType<typeof setInterval> | null = null;
   private lastResync = -Infinity;
   private blocked: { workspaceId: string; until: number } | null = null;
 
@@ -64,6 +67,7 @@ export class Realtime {
     this.workspaceId = null;
     for (const t of [this.timer, this.watchdog, this.stableTimer, this.resyncTimer]) if (t) clearTimeout(t);
     this.timer = this.watchdog = this.stableTimer = this.resyncTimer = null;
+    this.stopPing();
     const s = this.socket;
     this.socket = null;
     if (s) {
@@ -115,6 +119,7 @@ export class Realtime {
       if (this.watchdog) clearTimeout(this.watchdog);
       if (this.stableTimer) clearTimeout(this.stableTimer);
       this.watchdog = this.stableTimer = null;
+      this.stopPing();
       this.socket = null;
       this.live = false;
       if (e?.code === 4401 || e?.code === 4403) {
@@ -149,6 +154,7 @@ export class Realtime {
           this.stableTimer = null;
           if (gen === this.generation) this.attempts = 0; // only a connection that stayed up resets the backoff
         }, STABLE_AFTER);
+        this.startPing(gen);
         if (isReconnect) this.postResync();
         break;
       case "resync":
@@ -166,6 +172,24 @@ export class Realtime {
       default:
         break; // ping and unknown frames
     }
+  }
+
+  private startPing(gen: number): void {
+    this.stopPing();
+    this.pinger = setInterval(() => {
+      const ws = this.socket;
+      if (gen !== this.generation || !ws || !this.live) return;
+      try {
+        ws.send("ping");
+      } catch {
+        // a dead socket is handled by its close event
+      }
+    }, PING_MS);
+  }
+
+  private stopPing(): void {
+    if (this.pinger) clearInterval(this.pinger);
+    this.pinger = null;
   }
 
   /** At most one cb.resync per MIN_RESYNC_GAP; extra requests collapse into one trailing post. */

@@ -26,11 +26,19 @@ const ALPHA: Participant = { kind: "agent", id: "a-alpha", name: "alpha" };
 
 const directory = (): Directory => ({
   users: [
-    { id: ME.id, display_name: ME.name, handle: handleOfName(ME.name), role: "owner" },
-    { id: PRIYA.id, display_name: PRIYA.name, handle: handleOfName(PRIYA.name), role: "admin" },
-    { id: MARCO.id, display_name: MARCO.name, handle: handleOfName(MARCO.name), role: "member" },
+    { id: ME.id, display_name: ME.name, handle: handleOfName(ME.name), role: "owner", online: true, last_seen_at: ago(0) },
+    { id: PRIYA.id, display_name: PRIYA.name, handle: handleOfName(PRIYA.name), role: "admin", online: true, last_seen_at: ago(0) },
+    { id: MARCO.id, display_name: MARCO.name, handle: handleOfName(MARCO.name), role: "member", online: false, last_seen_at: ago(25) },
   ],
-  agents: mockAgents.map((a) => ({ id: a.id, name: a.name, handle: a.name, tool: toolKeyOf(a), status: a.status })),
+  agents: mockAgents.map((a) => ({
+    id: a.id,
+    name: a.name,
+    handle: a.name,
+    tool: toolKeyOf(a),
+    status: a.status,
+    online: a.status !== "offline",
+    last_seen_at: a.status === "offline" ? ago(190) : ago(0),
+  })),
 });
 
 const chans: Channel[] = [];

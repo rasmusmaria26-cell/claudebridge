@@ -4,7 +4,7 @@ import { Dot, Pill, toneFor } from "../components/ui";
 import type { Agent, Approval, Host, Message, Overview, Project, Task } from "../types/api";
 import ApprovalsView from "./ApprovalsView";
 import BotMessages from "./BotMessages";
-import { agentInfoMap } from "./chatParts";
+import { agentInfoMap, presenceMap } from "./chatParts";
 import { channelTitle, totalUnread, type Channel, type Directory, type Reminder } from "./chatTypes";
 import { RemindersList } from "./collab";
 import ChatView from "./ChatView";
@@ -88,7 +88,7 @@ export default function PanelApp() {
   const agents = useResource<Agent[]>("cb.agents", active, key, tick);
   const pulse = useResource<Overview>("cb.pulse", active, key, tick);
   const channels = useResource<Channel[]>("cb.channels", active, key, tick + chatTick);
-  const needDirectory = active && (route?.kind === "chat-new" || route?.kind === "chat-new-dm");
+  const needDirectory = active && (route?.kind === "chat-new" || route?.kind === "chat-new-dm" || (tab === "chat" && route === null));
   const directory = useResource<Directory>("cb.directory", needDirectory, key, 0);
   const needTasks = active && (tab === "tasks" || route?.kind === "projects" || route?.kind === "new-task");
   const needProjects =
@@ -139,6 +139,7 @@ export default function PanelApp() {
   const channelList = Array.isArray(channels.data) ? channels.data : [];
   const unreadTotal = totalUnread(channelList);
   const agentInfo = agentInfoMap(agentList, directory.data);
+  const presence = presenceMap(directory.data);
   const me = session?.me ?? null;
   const hostList = Array.isArray(hosts.data) ? hosts.data : [];
 
@@ -201,6 +202,7 @@ export default function PanelApp() {
           channels.reload();
         }}
         onRead={channels.reload}
+        connected={connected}
       />
     ) : channels.error ? (
       <div className="space-y-2.5">
@@ -440,6 +442,7 @@ export default function PanelApp() {
         error={channels.error}
         loaded={channels.data !== null}
         agents={agentInfo}
+        presence={presence}
         writable={writable}
         onOpen={(channelId) => {
           setThreadSeed(null);
@@ -530,12 +533,16 @@ export default function PanelApp() {
     );
   }
 
+  // An open conversation fills the panel height: only its message list scrolls, so the composer is always in view.
+  const inThread = route?.kind === "thread" && showWorkspaceChrome;
+
   return (
     <div
       data-testid="panel-root"
-      className="panel-shell min-h-screen w-full min-w-0 max-w-full overflow-x-hidden p-2.5 text-xs"
+      className={`panel-shell w-full min-w-0 max-w-full overflow-x-hidden text-xs ${inThread ? "flex h-dvh flex-col overflow-y-hidden p-2" : "min-h-screen p-2.5"}`}
     >
-      <div className="min-w-0 space-y-2.5">
+      <div className={inThread ? "flex min-h-0 min-w-0 flex-1 flex-col" : "min-w-0 space-y-2.5"}>
+        {!inThread && (
         <header className="panel-hero min-w-0 space-y-2 rounded-xl p-2.5">
           <div className="flex min-w-0 items-center gap-2">
             <BrandMark size={22} />
@@ -586,6 +593,7 @@ export default function PanelApp() {
             </div>
           )}
         </header>
+        )}
 
         {showWorkspaceChrome && route === null && (
           <nav

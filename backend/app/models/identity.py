@@ -16,6 +16,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True)  # stored lower-cased
     password_hash: Mapped[str] = mapped_column(String(255))
     display_name: Mapped[str] = mapped_column(String(120))
+    last_seen_at: Mapped[datetime | None] = tstz()
     created_at: Mapped[created_ts]
     updated_at: Mapped[updated_ts]
 

@@ -312,4 +312,48 @@ describe("Realtime", () => {
     rt.stop();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("sends a 'ping' text frame every 30s once ready (presence heartbeat), never before", async () => {
+    const { rt } = setup();
+    rt.start(UUID);
+    await flush();
+    const ws = FakeWS.instances[0];
+    ws.open();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ws.sent.filter((x) => x === "ping")).toHaveLength(0); // not ready yet
+    ws.recv({ type: "ready" });
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(ws.sent.filter((x) => x === "ping")).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ws.sent.filter((x) => x === "ping")).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(ws.sent.filter((x) => x === "ping")).toHaveLength(3);
+    rt.stop();
+  });
+
+  it("stops pinging when the socket closes or stop() is called, and restarts on the next ready (no leaked timers)", async () => {
+    const { rt } = setup();
+    rt.start(UUID);
+    await flush();
+    const first = FakeWS.instances[0];
+    first.open();
+    first.recv({ type: "ready" });
+    first.drop();
+    await vi.advanceTimersByTimeAsync(2_000); // the reconnect (1s backoff) fires
+    const second = FakeWS.instances.at(-1)!;
+    expect(second).not.toBe(first);
+    second.open();
+    second.recv({ type: "ready" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(second.sent.filter((x) => x === "ping")).toHaveLength(1);
+    expect(first.sent.filter((x) => x === "ping")).toHaveLength(0);
+    // a second ready on the same socket must not stack a second timer
+    second.recv({ type: "ready" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(second.sent.filter((x) => x === "ping")).toHaveLength(2);
+    rt.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(second.sent.filter((x) => x === "ping")).toHaveLength(2);
+  });
 });

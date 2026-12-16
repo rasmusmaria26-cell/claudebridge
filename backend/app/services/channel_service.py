@@ -33,7 +33,7 @@ from app.models import (
     Workspace,
     WorkspaceMember,
 )
-from app.models.enums import ActorType, WorkspaceRole
+from app.models.enums import ActorType, AgentStatus, WorkspaceRole
 from app.schemas.channels import (
     ChannelMessageOut,
     ChannelOut,
@@ -47,7 +47,7 @@ from app.schemas.channels import (
     ReplyPreview,
     Snippet,
 )
-from app.services import access, agent_service, audit_service
+from app.services import access, agent_service, audit_service, presence
 from app.services.actor import Actor
 from app.utils.errors import AppError, ConflictError, NotFoundError, PermissionDenied
 from app.utils.pagination import decode_cursor, encode_cursor
@@ -473,7 +473,12 @@ def directory(db: Session, actor: Actor, workspace_id: uuid.UUID) -> Directory:
     return Directory(
         users=[
             DirectoryUser(
-                id=u.id, display_name=u.display_name, handle=_user_handle(u), role=r.value
+                id=u.id,
+                display_name=u.display_name,
+                handle=_user_handle(u),
+                role=r.value,
+                last_seen_at=u.last_seen_at,
+                online=presence.is_online(u.last_seen_at),
             )
             for u, r in rows
         ],
@@ -484,6 +489,8 @@ def directory(db: Session, actor: Actor, workspace_id: uuid.UUID) -> Directory:
                 handle=handle_of(a.name),
                 tool=_agent_tool(a),
                 status=agent_service.effective_status(a).value,
+                last_seen_at=a.last_seen_at,
+                online=agent_service.effective_status(a) != AgentStatus.OFFLINE,
             )
             for a in agents
         ],

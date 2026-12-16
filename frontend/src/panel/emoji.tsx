@@ -47,7 +47,7 @@ export const EMOJI_GROUPS: { id: string; icon: string; label: string; items: [st
 ];
 
 /** Compact picker for a ~220px sidebar: category tabs, a six-column grid that scrolls vertically, and a name filter. */
-export default function EmojiPicker({ onPick }: { onPick: (emoji: string) => void }) {
+export default function EmojiPicker({ onPick, className = "" }: { onPick: (emoji: string) => void; className?: string }) {
   const [group, setGroup] = useState(EMOJI_GROUPS[0].id);
   const [q, setQ] = useState("");
   const query = q.trim().toLowerCase();
@@ -55,7 +55,7 @@ export default function EmojiPicker({ onPick }: { onPick: (emoji: string) => voi
     ? EMOJI_GROUPS.flatMap((g) => g.items).filter(([, name]) => name.includes(query))
     : (EMOJI_GROUPS.find((g) => g.id === group) ?? EMOJI_GROUPS[0]).items;
   return (
-    <div role="group" aria-label="Emoji" className="min-w-0 space-y-1 rounded-lg border border-line2 bg-surface/60 p-1.5">
+    <div role="group" aria-label="Emoji" className={`min-w-0 space-y-1 rounded-lg border border-line2 bg-canvas p-1.5 ${className}`}>
       <input
         type="search"
         value={q}

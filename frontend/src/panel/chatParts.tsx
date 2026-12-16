@@ -20,6 +20,29 @@ export function agentInfoMap(agents: readonly Agent[], directory?: Directory | n
   return m;
 }
 
+/** Presence per participant id (people and agents), from the chat directory. Absent ids have no presence info. */
+export interface Presence {
+  online: boolean;
+  lastSeen: string | null;
+}
+
+export function presenceMap(directory?: Directory | null): Map<string, Presence> {
+  const m = new Map<string, Presence>();
+  for (const u of directory?.users ?? []) if (typeof u.online === "boolean") m.set(u.id, { online: u.online, lastSeen: u.last_seen_at ?? null });
+  for (const a of directory?.agents ?? []) if (typeof a.online === "boolean") m.set(a.id, { online: a.online, lastSeen: a.last_seen_at ?? null });
+  return m;
+}
+
+/** A green dot when online, a hollow one when not; nothing when presence is unknown. */
+export function PresenceDot({ presence }: { presence: Presence | undefined }) {
+  if (!presence) return null;
+  return (
+    <span title={presence.online ? "Online" : "Offline"} role="img" aria-label={presence.online ? "online" : "offline"} className="inline-flex shrink-0">
+      <Dot tone={presence.online ? "ok" : "neutral"} hollow={!presence.online} />
+    </span>
+  );
+}
+
 export function Avatar({ kind, name, tool, size = 22 }: { kind: "user" | "agent"; name: string; tool?: ToolKey | null; size?: number }) {
   const letter = name.trim().charAt(0).toUpperCase() || "?";
   return (

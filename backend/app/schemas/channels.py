@@ -231,6 +231,8 @@ class DirectoryUser(BaseModel):
     display_name: str
     handle: str
     role: str
+    last_seen_at: datetime | None = None
+    online: bool = False
 
 
 class DirectoryAgent(BaseModel):
@@ -239,6 +241,8 @@ class DirectoryAgent(BaseModel):
     handle: str
     tool: Literal["claude", "codex", "agy"] | None = None
     status: str
+    last_seen_at: datetime | None = None
+    online: bool = False
 
 
 class Directory(BaseModel):

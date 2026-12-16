@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database.session import SessionLocal
 from app.models import Agent, Host, User
-from app.services import access, agent_service, auth_service, host_service
+from app.services import access, agent_service, auth_service, host_service, presence
 from app.services.actor import Actor
 from app.utils.errors import AuthenticationError, PermissionDenied
 from app.utils.security import decode_access_token
@@ -44,6 +44,7 @@ def get_principal(
     user = auth_service.get_user(db, user_id) if user_id else None
     if user is None:
         raise AuthenticationError("Invalid or expired token")
+    presence.touch(user.id)
     return Principal(user=user)
 
 

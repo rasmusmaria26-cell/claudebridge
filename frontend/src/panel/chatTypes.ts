@@ -99,6 +99,9 @@ export interface DirectoryUser {
   display_name: string;
   handle: string;
   role: string;
+  /** Presence (optional: an older server does not send it, and then nothing is claimed). */
+  last_seen_at?: string | null;
+  online?: boolean;
 }
 
 export interface DirectoryAgent {
@@ -107,6 +110,8 @@ export interface DirectoryAgent {
   handle: string;
   tool: ToolKey | null;
   status: string;
+  last_seen_at?: string | null;
+  online?: boolean;
 }
 
 export interface Directory {
@@ -137,6 +142,14 @@ export function relAge(iso: string | null | undefined, now = Date.now()): string
   const hr = Math.floor(min / 60);
   if (hr < 24) return `${hr}h`;
   return `${Math.floor(hr / 24)}d`;
+}
+
+/** What the header says about someone's presence: "Online", "Last seen 5m ago", or "Offline" when never seen. */
+export function presenceLabel(online: boolean | undefined, lastSeen: string | null | undefined, now = Date.now()): string {
+  if (online) return "Online";
+  const age = relAge(lastSeen, now);
+  if (!age) return "Offline";
+  return age === "now" ? "Last seen just now" : `Last seen ${age} ago`;
 }
 
 /** The same slug the server uses for a user's mention handle. */

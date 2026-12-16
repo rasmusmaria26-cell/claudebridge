@@ -148,6 +148,14 @@ export default function Composer({
 
   const pickerOpen = writable && !closed && options.length > 0;
 
+  // One row to start with; grows with the text up to about three lines, then scrolls.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 66)}px`;
+  }, [text]);
+
   /** Puts an emoji at the cursor (replacing any selection) and keeps typing where it was. */
   function insertEmoji(emoji: string) {
     const el = ref.current;
@@ -281,7 +289,7 @@ export default function Composer({
   }
 
   return (
-    <div className="relative min-w-0 space-y-1">
+    <div className="relative min-w-0 shrink-0 space-y-1">
       {pickerOpen && (
         <ul
           id={listId}
@@ -331,7 +339,7 @@ export default function Composer({
         </p>
       )}
       {attachOpen && (
-        <div role="group" aria-label="Attach code" className="min-w-0 space-y-1 rounded-lg border border-line2 bg-surface/60 p-1.5">
+        <div role="group" aria-label="Attach code" className="absolute inset-x-0 bottom-full z-20 mb-1 max-h-[55dvh] min-w-0 space-y-1 overflow-y-auto overflow-x-hidden rounded-lg border border-line2 bg-canvas p-1.5 shadow-xl">
           <input
             aria-label="File path"
             value={snip.path}
@@ -399,7 +407,7 @@ export default function Composer({
         </div>
       )}
       {schedOpen && onSchedule && (
-        <div role="group" aria-label="Schedule send" className="min-w-0 space-y-1 rounded-lg border border-line2 bg-surface/60 p-1.5">
+        <div role="group" aria-label="Schedule send" className="absolute inset-x-0 bottom-full z-20 mb-1 max-h-[55dvh] min-w-0 space-y-1 overflow-y-auto overflow-x-hidden rounded-lg border border-line2 bg-canvas p-1.5 shadow-xl">
           <div className="flex min-w-0 flex-wrap gap-1">
             <SmallButton disabled={sending} className="h-6 px-2 text-[10.5px]" onClick={() => void schedule(inMinutes(60))}>
               In 1h
@@ -420,7 +428,7 @@ export default function Composer({
           </SmallButton>
         </div>
       )}
-      {emojiOpen && <EmojiPicker onPick={insertEmoji} />}
+      {emojiOpen && <EmojiPicker onPick={insertEmoji} className="absolute inset-x-0 bottom-full z-20 mb-1 shadow-xl" />}
       <div className="min-w-0">
         <textarea
           ref={ref}
@@ -472,7 +480,7 @@ export default function Composer({
               void submit();
             }
           }}
-          className="max-h-24 min-h-[30px] w-full min-w-0 resize-none rounded-lg border border-line2 bg-canvas/70 px-2 py-1.5 text-[11.5px] leading-snug text-ink placeholder:text-faint disabled:opacity-60"
+          className="block max-h-[66px] min-h-[28px] w-full min-w-0 resize-none overflow-y-auto rounded-lg border border-line2 bg-canvas/70 px-2 py-1 text-[11.5px] leading-snug text-ink placeholder:text-faint disabled:opacity-60"
         />
       </div>
       <div className="flex min-w-0 items-center gap-1">
@@ -485,7 +493,7 @@ export default function Composer({
             setAttachOpen(false);
             setSchedOpen(false);
           }}
-          className="h-7 w-8 shrink-0 px-0 text-[14px]"
+          className="h-6 w-7 shrink-0 px-0 text-[13px]"
         >
           🙂
         </SmallButton>
@@ -497,7 +505,7 @@ export default function Composer({
             setAttachOpen((v) => !v);
             setEmojiOpen(false);
           }}
-          className="h-7 w-8 shrink-0 px-0 font-mono"
+          className="h-6 w-7 shrink-0 px-0 font-mono text-[11px]"
         >
           {"{}"}
         </SmallButton>
@@ -505,12 +513,12 @@ export default function Composer({
           <SmallButton aria-label="Schedule send" aria-pressed={schedOpen} title="Schedule send" onClick={() => {
               setSchedOpen((v) => !v);
               setEmojiOpen(false);
-            }} className="h-7 shrink-0 px-2">
+            }} className="h-6 shrink-0 px-2 text-[10.5px]">
             Later
           </SmallButton>
         )}
         <span className="min-w-0 flex-1" />
-        <SmallButton variant="primary" aria-label="Send message" disabled={sending || (!text.trim() && !hasSnippet)} onClick={() => void submit()} className="h-7 shrink-0">
+        <SmallButton variant="primary" aria-label="Send message" disabled={sending || (!text.trim() && !hasSnippet)} onClick={() => void submit()} className="h-6 shrink-0 px-3 text-[11px]">
           {sending ? "…" : "Send"}
         </SmallButton>
       </div>

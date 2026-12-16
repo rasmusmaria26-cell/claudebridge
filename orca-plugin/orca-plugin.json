@@ -48,8 +48,15 @@
       },
       {
         "key": "notifyOnMessages",
-        "title": "Notify on direct messages and mentions",
-        "description": "Show a desktop notification when you get a direct message or are @mentioned. Not shown for the conversation you are looking at.",
+        "title": "Notify on new messages",
+        "description": "Show a desktop notification when someone sends you a message: direct messages, @mentions and channel or group messages. Not shown for the conversation you are looking at or for your own messages.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifyOnChannelMessages",
+        "title": "Notify on channel and group messages",
+        "description": "Include ordinary channel and group messages (at most one alert every 30 seconds). Turn off to be alerted only for direct messages and @mentions.",
         "type": "boolean",
         "default": true
       },

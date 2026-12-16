@@ -12,7 +12,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.core.event_dispatcher import hub
 from app.database.session import SessionLocal
 from app.models.enums import WorkspaceRole
-from app.services import access, auth_service
+from app.services import access, auth_service, presence
 from app.utils.errors import AppError
 from app.utils.security import decode_access_token
 
@@ -57,6 +57,7 @@ async def dashboard_ws(ws: WebSocket) -> None:
         await ws.close(code=4403)
         return
 
+    await anyio.to_thread.run_sync(presence.touch, user_id)
     sub = hub.subscribe(workspace_id, user_id)
     await ws.send_json({"type": "ready", "workspace_id": str(workspace_id)})
 
@@ -77,6 +78,7 @@ async def dashboard_ws(ws: WebSocket) -> None:
         while True:
             text = await ws.receive_text()  # raises on disconnect
             if text == "ping":
+                await anyio.to_thread.run_sync(presence.touch, user_id)
                 await ws.send_json({"type": "pong"})
 
     tasks = [asyncio.create_task(pump()), asyncio.create_task(reader())]

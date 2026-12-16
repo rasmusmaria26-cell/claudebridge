@@ -17,11 +17,13 @@ from app.services import host_service
 router = APIRouter(tags=["hosts"])
 
 
-@router.post("/hosts/register", response_model=HostRegisterResponse, status_code=status.HTTP_201_CREATED)
-def register_host(body: HostRegisterRequest, user: CurrentUser, db: DbSession) -> HostRegisterResponse:
-    host, token = host_service.create_host(
-        db, user, workspace_id=body.workspace_id, name=body.name
-    )
+@router.post(
+    "/hosts/register", response_model=HostRegisterResponse, status_code=status.HTTP_201_CREATED
+)
+def register_host(
+    body: HostRegisterRequest, user: CurrentUser, db: DbSession
+) -> HostRegisterResponse:
+    host, token = host_service.create_host(db, user, workspace_id=body.workspace_id, name=body.name)
     return HostRegisterResponse(host=host_service.host_out(host), token=token)
 
 

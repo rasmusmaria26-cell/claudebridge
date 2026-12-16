@@ -10,14 +10,14 @@ const USER = "22222222-2222-4222-8222-222222222222";
 const AGENT = "33333333-3333-4333-8333-333333333333";
 const KEY = "key-12345678";
 
-function setup(opts: { role?: string; directoryFails?: boolean } = {}) {
+function setup(opts: { role?: string; directoryFails?: boolean; presence?: boolean } = {}) {
   const orca = makeOrca();
   const f = makeFetch((c) => {
     const u = new URL(c.url);
     const p = u.pathname.replace("/api/v1", "");
     if (p === "/auth/login") return json({ access_token: "acc", refresh_token: "ref", expires_in: 900 });
     if (p === "/auth/me") return json({ user: { id: USER, email: "a@b.c", display_name: "Ada" }, workspaces: [{ id: WS, name: "Team", role: opts.role ?? "member" }] });
-    if (p === "/channels/directory") return opts.directoryFails ? json({ error: { code: "boom", message: "x" } }, 500) : json({ users: [{ id: USER, display_name: "Ada", handle: "ada", role: "member" }], agents: [] });
+    if (p === "/channels/directory") return opts.directoryFails ? json({ error: { code: "boom", message: "x" } }, 500) : json({ users: [{ id: USER, display_name: "Ada", handle: "ada", role: "member", ...(opts.presence ? { last_seen_at: "2026-12-16T10:00:00Z", online: true } : {}) }], agents: opts.presence ? [{ id: AGENT, name: "alpha", handle: "alpha", tool: "claude", status: "idle", last_seen_at: null, online: false }] : [] });
     if (p === "/channels" && c.method === "GET") return json([]);
     if (p === "/channels" && c.method === "POST") return json({ id: CH, kind: c.body.kind }, 201);
     if (p === "/channels/dm") return json({ id: CH, kind: "dm" });
@@ -99,6 +99,16 @@ describe("channel handlers", () => {
   it("cb.session carries the signed-in user", async () => {
     const { login } = setup();
     expect((await login()).me).toEqual({ id: USER, displayName: "Ada" });
+  });
+
+  it("directory presence (last_seen_at, online) reaches the panel unchanged, from cb.directory and cb.channelMessages", async () => {
+    const { call, login } = setup({ presence: true });
+    await login();
+    const d = await call("cb.directory");
+    expect(d.users[0]).toMatchObject({ last_seen_at: "2026-12-16T10:00:00Z", online: true });
+    expect(d.agents[0]).toMatchObject({ last_seen_at: null, online: false });
+    const page = await call("cb.channelMessages", { channelId: CH });
+    expect(page.directory.users[0].online).toBe(true);
   });
 
   it("read handlers use the selected workspace and never one from input", async () => {

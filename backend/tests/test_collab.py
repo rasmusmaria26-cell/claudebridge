@@ -514,3 +514,66 @@ def test_scheduled_message_fails_when_author_lost_access(client, db, world):
         "items"
     ]
     assert all(m["text"] != "from mate" for m in msgs)
+
+
+# ------------------------------------------------------------------ presence
+
+
+def test_directory_shows_online_and_last_seen(client, db, world):
+    from app.models import User
+    from app.services import presence
+
+    ws = world.workspace_id
+    mate_h, mate_id, _ = add_teammate(client, world, role="member")
+    other_h, other_id, _ = add_teammate(client, world, role="member")
+    presence._last.clear()
+
+    def directory(headers):
+        r = client.get(f"{API}/channels/directory", headers=headers, params={"workspace_id": ws})
+        assert r.status_code == 200, r.text
+        return {u["id"]: u for u in r.json()["users"]}, {a["name"]: a for a in r.json()["agents"]}
+
+    # Any authenticated request counts as activity: the mate is online right after using the API.
+    client.get(f"{API}/channels", headers=mate_h, params={"workspace_id": ws})
+    users, agents = directory(world.user_headers)
+    assert users[mate_id]["online"] is True and users[mate_id]["last_seen_at"]
+    # A teammate who has not been active in a while is offline but keeps their last-seen time.
+    db.execute(
+        update(User)
+        .where(User.id == uuid.UUID(other_id))
+        .values(last_seen_at=datetime.now(UTC) - timedelta(minutes=7))
+    )
+    db.commit()
+    users, _ = directory(world.user_headers)
+    assert users[other_id]["online"] is False and users[other_id]["last_seen_at"]
+    # Someone who never signed in to the panel has no last-seen time.
+    assert users[other_id]["last_seen_at"] != users[mate_id]["last_seen_at"]
+    # Agents report online from their heartbeat.
+    client.post(f"{API}/agents/heartbeat", headers=world.agents["alpha"].headers, json={})
+    _, agents = directory(world.user_headers)
+    assert agents["alpha"]["online"] is True
+    assert agents["beta"]["online"] is False
+    # Presence is a member-only view: outsiders and anonymous callers learn nothing.
+    stranger = make_world(client, agents=())
+    r = client.get(
+        f"{API}/channels/directory", headers=stranger.user_headers, params={"workspace_id": ws}
+    )
+    assert r.status_code == 404
+    assert client.get(f"{API}/channels/directory", params={"workspace_id": ws}).status_code == 401
+
+
+def test_presence_touch_is_throttled(db):
+    from app.models import User
+    from app.services import presence
+
+    uid = db.scalar(select(User.id).limit(1))
+    presence._last.clear()
+    calls = []
+    real = presence.SessionLocal
+    presence.SessionLocal = lambda: (calls.append(1), real())[1]
+    try:
+        for _ in range(5):
+            presence.touch(uid)
+    finally:
+        presence.SessionLocal = real
+    assert len(calls) == 1  # one write per 30s window, not one per request

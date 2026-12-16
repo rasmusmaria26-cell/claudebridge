@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { channelTitle, relAge, type Channel } from "./chatTypes";
-import { Avatar, BotBadge, StatusDot, UnreadPill, type AgentInfo } from "./chatParts";
+import { Avatar, BotBadge, PresenceDot, StatusDot, UnreadPill, type AgentInfo, type Presence } from "./chatParts";
 import { Empty, ErrorBox, Loading, Section, SmallButton } from "./parts";
 import type { PanelError } from "./client";
 
@@ -26,7 +26,7 @@ function snippet(c: Channel): string {
   return c.kind === "dm" ? m.preview : `${m.sender.name}: ${m.preview}`;
 }
 
-function Row({ c, agents, onOpen }: { c: Channel; agents: Map<string, AgentInfo>; onOpen: (id: string) => void }) {
+function Row({ c, agents, presence, onOpen }: { c: Channel; agents: Map<string, AgentInfo>; presence: Map<string, Presence>; onOpen: (id: string) => void }) {
   const unread = c.unread_count > 0;
   const peer = c.kind === "dm" ? c.dm_peer : null;
   const info = peer?.kind === "agent" ? agents.get(peer.id) : undefined;
@@ -47,7 +47,8 @@ function Row({ c, agents, onOpen }: { c: Channel; agents: Map<string, AgentInfo>
               {c.kind === "channel" ? `#${title}` : title}
             </span>
             {peer?.kind === "agent" && <BotBadge />}
-            {peer?.kind === "agent" && <StatusDot status={info?.status} />}
+            {peer?.kind === "agent" && !presence.has(peer.id) && <StatusDot status={info?.status} />}
+            {peer && presence.has(peer.id) && <PresenceDot presence={presence.get(peer.id)} />}
           </div>
           <p className={`truncate text-[10.5px] ${unread ? "text-ink/80" : "text-muted"}`}>{snippet(c)}</p>
         </div>
@@ -67,13 +68,13 @@ function Row({ c, agents, onOpen }: { c: Channel; agents: Map<string, AgentInfo>
   );
 }
 
-function Group({ title, items, agents, onOpen }: { title: string; items: Channel[]; agents: Map<string, AgentInfo>; onOpen: (id: string) => void }) {
+function Group({ title, items, agents, presence, onOpen }: { title: string; items: Channel[]; agents: Map<string, AgentInfo>; presence: Map<string, Presence>; onOpen: (id: string) => void }) {
   if (items.length === 0) return null;
   return (
     <Section title={title} aside={items.length}>
       <ul className="min-w-0 space-y-1">
         {items.map((c) => (
-          <Row key={c.id} c={c} agents={agents} onOpen={onOpen} />
+          <Row key={c.id} c={c} agents={agents} presence={presence} onOpen={onOpen} />
         ))}
       </ul>
     </Section>
@@ -85,6 +86,7 @@ export default function ChatView({
   error,
   loaded,
   agents,
+  presence,
   writable,
   onOpen,
   onNewChannel,
@@ -95,6 +97,8 @@ export default function ChatView({
   error: PanelError | null;
   loaded: boolean;
   agents: Map<string, AgentInfo>;
+  /** Presence by participant id (empty when the server sends none). */
+  presence: Map<string, Presence>;
   writable: boolean;
   onOpen: (channelId: string) => void;
   onNewChannel: () => void;
@@ -174,9 +178,9 @@ export default function ChatView({
         <Empty>Nothing matches “{query.trim()}”.</Empty>
       ) : (
         <>
-          <Group title="Channels" items={chans} agents={agents} onOpen={onOpen} />
-          <Group title="Team groups" items={groups} agents={agents} onOpen={onOpen} />
-          <Group title="Direct messages" items={dms} agents={agents} onOpen={onOpen} />
+          <Group title="Channels" items={chans} agents={agents} presence={presence} onOpen={onOpen} />
+          <Group title="Team groups" items={groups} agents={agents} presence={presence} onOpen={onOpen} />
+          <Group title="Direct messages" items={dms} agents={agents} presence={presence} onOpen={onOpen} />
         </>
       )}
       {error && loaded && <ErrorBox error={error} onRetry={onRetry} />}

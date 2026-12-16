@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Agent } from "../types/api";
-import { Avatar, BotBadge, StatusDot, agentInfoMap } from "./chatParts";
+import { Avatar, BotBadge, PresenceDot, StatusDot, agentInfoMap, presenceMap } from "./chatParts";
 import {
   GROUP_WINDOW_MS,
   TYPING_TTL_MS,
   channelTitle,
+  presenceLabel,
   relAge,
   sameSender,
   whenLabel,
@@ -21,6 +22,7 @@ import { panelClient, toPanelError, type PanelError } from "./client";
 import Composer, { type ReplyTarget } from "./Composer";
 import MessageText from "./MessageText";
 import { ErrorBox, Loading, SmallButton } from "./parts";
+import { Dot } from "../components/ui";
 
 /** A `channel.typing` event as the panel receives it (ids and a display name only). */
 export interface TypingEvent {
@@ -46,7 +48,12 @@ interface Props {
   onBack: () => void;
   /** The channel was marked read: refresh the list badges. */
   onRead: () => void;
+  /** Realtime connection state; the thread hides the panel header, so it shows a warning when this drops. */
+  connected?: boolean;
 }
+
+/** How often an open conversation refreshes who is online (the worker caches the directory for about a minute). */
+export const PRESENCE_REFRESH_MS = 60_000;
 
 interface Pending {
   key: string;
@@ -94,7 +101,7 @@ function Receipt({ readers }: { readers: Reader[] }) {
   const names = readers.map((r) => r.name);
   const compact = readers.length <= 2 ? names.join(", ") : String(readers.length);
   return (
-    <div data-receipt="true" className="min-w-0 text-right">
+    <div data-receipt="true" className="w-full min-w-0 text-right">
       <button
         type="button"
         aria-expanded={open}
@@ -123,7 +130,7 @@ function snippetPreview(s: Snippet): string {
   return `\u{1F4CE} ${s.file_path}`;
 }
 
-export default function ThreadView({ channel, me, writable, agents, canRemind, typing, prefill, chatTick, onBack, onRead }: Props) {
+export default function ThreadView({ channel, me, writable, agents, canRemind, typing, prefill, chatTick, onBack, onRead, connected = true }: Props) {
   const channelId = channel.id;
   const [latest, setLatest] = useState<ChannelMessage[]>([]); // newest first, as the API returns it
   const [older, setOlder] = useState<ChannelMessage[]>([]); // newest first, pages appended
@@ -246,6 +253,20 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
   useEffect(() => {
     void loadScheduled();
   }, [loadScheduled, chatTick]);
+
+  // Presence: one timer while the thread is open, skipped while the panel is hidden.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      panelClient.request<Directory>("cb.directory").then(
+        (d) => {
+          if (d && Array.isArray(d.users)) setDirectory(d);
+        },
+        () => {}, // stale presence is better than an error banner
+      );
+    }, PRESENCE_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [channelId]);
 
   async function cancelScheduled(id: string) {
     setSchedError(null);
@@ -370,12 +391,29 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
   const infos = useMemo(() => agentInfoMap(agents, directory), [agents, directory]);
   const peer = channel.kind === "dm" ? channel.dm_peer : null;
   const peerInfo = peer?.kind === "agent" ? infos.get(peer.id) : undefined;
+  const presence = useMemo(() => presenceMap(directory), [directory]);
+  const peerPresence = peer ? presence.get(peer.id) : undefined;
+  // "N online": people in a group, or everyone in the workspace for a public channel; nothing when the server sends no presence.
+  const onlineCount = useMemo(() => {
+    if (peer || presence.size === 0) return null;
+    if (channel.kind === "group") return channel.members.filter((m) => presence.get(m.id)?.online).length;
+    let n = 0;
+    for (const p of presence.values()) if (p.online) n++;
+    return n;
+  }, [peer, presence, channel.kind, channel.members]);
+  const presenceText = peer
+    ? peerPresence
+      ? presenceLabel(peerPresence.online, peerPresence.lastSeen)
+      : null
+    : onlineCount === null
+      ? null
+      : `${onlineCount} online`;
   const title = channelTitle(channel);
   const headerTitle = channel.kind === "channel" ? `#${title}` : title;
 
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <div className="panel-card sticky top-0 z-10 flex min-w-0 items-center gap-2 rounded-xl px-2 py-1.5">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-1.5">
+      <div className="panel-card flex min-w-0 shrink-0 items-center gap-2 rounded-xl px-2 py-1.5">
         <button
           type="button"
           onClick={onBack}
@@ -387,24 +425,38 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
           </svg>
           Back
         </button>
-        <h2 className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-semibold text-ink">
-          <span className="min-w-0 truncate" title={headerTitle}>
-            {headerTitle}
-          </span>
-          {peer?.kind === "agent" && <StatusDot status={peerInfo?.status} />}
-        </h2>
+        <div className="min-w-0 flex-1">
+          <h2 className="flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-ink">
+            <span className="min-w-0 truncate" title={headerTitle}>
+              {headerTitle}
+            </span>
+            {peer && peerPresence ? <PresenceDot presence={peerPresence} /> : peer?.kind === "agent" && <StatusDot status={peerInfo?.status} />}
+            {!connected && (
+              <span role="status" title="Reconnecting…" className="inline-flex shrink-0 items-center gap-1 text-[9.5px] font-normal text-warn">
+                <Dot tone="warn" pulse />
+                <span className="sr-only">Reconnecting…</span>
+              </span>
+            )}
+          </h2>
+          {presenceText && (
+            <p data-testid="presence" className={`min-w-0 truncate text-[10px] leading-tight ${peerPresence?.online ? "text-ok" : "text-muted"}`} title={presenceText}>
+              {presenceText}
+            </p>
+          )}
+        </div>
         <span className="shrink-0 rounded-full border border-line2 bg-surface2 px-1.5 py-0.5 text-[10px] tabular-nums leading-none text-muted" title="Members">
-          {channel.member_count} {channel.member_count === 1 ? "member" : "members"}
+          {channel.member_count}
+          <span className="sr-only"> {channel.member_count === 1 ? "member" : "members"}</span>
         </span>
       </div>
 
-      <div className="relative min-w-0">
+      <div className="relative min-h-0 min-w-0 flex-1">
         <div
           ref={feed}
           onScroll={onScroll}
           role="log"
           aria-label={`Messages in ${headerTitle}`}
-          className="panel-card h-[calc(100vh-13rem)] min-h-[14rem] min-w-0 space-y-0.5 overflow-y-auto overflow-x-hidden rounded-xl p-2"
+          className="panel-card h-full min-h-0 min-w-0 overflow-y-auto overflow-x-hidden rounded-xl p-2"
         >
           {error && !loaded ? (
             <ErrorBox error={error} onRetry={() => void loadLatest()} />
@@ -431,30 +483,37 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                     key={m.id}
                     data-message-id={m.id}
                     data-grouped={grouped ? "true" : "false"}
-                    className={`group relative min-w-0 rounded-lg px-1.5 py-0.5 ${grouped ? "" : "mt-1.5"} ${mentionsMe && !mine ? "bg-warn/8 ring-1 ring-warn/25" : "hover:bg-surface/60"}`}
+                    data-mine={mine ? "true" : "false"}
+                    className={`group flex min-w-0 flex-col ${mine ? "items-end" : "items-start"} ${grouped ? "mt-0.5" : "mt-2"}`}
                   >
                     {!grouped && (
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <Avatar kind={m.sender.kind} name={m.sender.name} tool={bot ? infos.get(m.sender.id)?.tool : null} size={18} />
-                        <span className="min-w-0 truncate text-[11.5px] font-semibold text-ink" title={m.sender.name}>
+                      <div className={`flex min-w-0 max-w-full items-center gap-1.5 px-0.5 pb-0.5 ${mine ? "flex-row-reverse" : ""}`}>
+                        {!mine && <Avatar kind={m.sender.kind} name={m.sender.name} tool={bot ? infos.get(m.sender.id)?.tool : null} size={16} />}
+                        <span className="min-w-0 truncate text-[10.5px] font-semibold text-ink" title={m.sender.name}>
                           {mine ? "You" : m.sender.name}
                         </span>
                         {bot && <BotBadge />}
-                        <span className="ml-auto shrink-0 text-[9.5px] tabular-nums text-faint">{relAge(m.created_at)}</span>
+                        <span className="shrink-0 text-[9.5px] tabular-nums text-faint">{relAge(m.created_at)}</span>
                       </div>
                     )}
-                    {m.reply_to && (
-                      <p className="mt-0.5 min-w-0 truncate border-l-2 border-line2 pl-1.5 text-[10.5px] text-muted">
-                        <span className="font-medium">{m.reply_to.sender_name}</span>: {m.reply_to.preview}
-                      </p>
-                    )}
-                    {m.text && (
-                      <p className={`min-w-0 text-[11.5px] leading-snug text-ink ${grouped ? "" : "mt-0.5"}`}>
-                        <MessageText text={m.text} mentions={m.mentions} meId={meId} />
-                      </p>
-                    )}
-                    {m.snippet && <SnippetCard snippet={m.snippet} />}
-                    <div className="flex min-w-0 flex-wrap items-start justify-end gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                    <div
+                      className={`min-w-0 break-words rounded-2xl border px-2 py-1 [overflow-wrap:anywhere] ${m.snippet ? "w-full max-w-full" : "max-w-[85%]"} ${
+                        mine ? "rounded-br-md border-accent/30 bg-accent/20" : "rounded-bl-md border-line2 bg-surface2"
+                      } ${mentionsMe && !mine ? "ring-1 ring-warn/40" : ""}`}
+                    >
+                      {m.reply_to && (
+                        <p className="mb-0.5 min-w-0 truncate border-l-2 border-line2 pl-1.5 text-[10.5px] text-muted">
+                          <span className="font-medium">{m.reply_to.sender_name}</span>: {m.reply_to.preview}
+                        </p>
+                      )}
+                      {m.text && (
+                        <p className="min-w-0 text-[11.5px] leading-snug text-ink">
+                          <MessageText text={m.text} mentions={m.mentions} meId={meId} />
+                        </p>
+                      )}
+                      {m.snippet && <SnippetCard snippet={m.snippet} />}
+                    </div>
+                    <div className={`flex min-w-0 max-w-full flex-wrap items-start gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${mine ? "justify-end" : "justify-start"}`}>
                       <RemindMenu
                         resourceType="channel_message"
                         resourceId={m.id}
@@ -487,13 +546,14 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                 );
               })}
               {pending && (
-                <div data-pending="true" className="mt-1.5 min-w-0 rounded-lg px-1.5 py-0.5 opacity-70">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <Avatar kind="user" name={me?.displayName ?? "You"} size={18} />
-                    <span className="min-w-0 truncate text-[11.5px] font-semibold text-ink">You</span>
-                    <span className="ml-auto shrink-0 text-[9.5px] text-faint">sending…</span>
+                <div data-pending="true" data-mine="true" className="mt-2 flex min-w-0 flex-col items-end opacity-70">
+                  <div className="flex min-w-0 flex-row-reverse items-center gap-1.5 px-0.5 pb-0.5">
+                    <span className="min-w-0 truncate text-[10.5px] font-semibold text-ink">You</span>
+                    <span className="shrink-0 text-[9.5px] text-faint">sending…</span>
                   </div>
-                  <p className="mt-0.5 min-w-0 whitespace-pre-wrap break-words text-[11.5px] leading-snug text-ink [overflow-wrap:anywhere]">{pending.text}</p>
+                  <p className="min-w-0 max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-accent/30 bg-accent/20 px-2 py-1 text-[11.5px] leading-snug text-ink [overflow-wrap:anywhere]">
+                    {pending.text}
+                  </p>
                 </div>
               )}
               {error && <ErrorBox error={error} onRetry={() => void loadLatest()} />}
@@ -515,14 +575,14 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
         role="status"
         aria-live="polite"
         data-testid="typing-indicator"
-        className={`min-w-0 truncate px-1 text-[10.5px] italic text-muted ${typingList.length ? "" : "hidden"}`}
+        className={`min-w-0 shrink-0 truncate px-1 text-[10.5px] italic text-muted ${typingList.length ? "" : "hidden"}`}
         title={typingList.length ? typingLine(typingList) : undefined}
       >
         {typingList.length ? typingLine(typingList) : ""}
       </p>
 
       {writable && scheduled.length > 0 && (
-        <div className="panel-card min-w-0 rounded-xl px-2 py-1.5">
+        <div className="panel-card min-w-0 shrink-0 rounded-xl px-2 py-1.5">
           <button
             type="button"
             aria-expanded={schedOpen}
@@ -535,7 +595,7 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
             </span>
           </button>
           {schedOpen && (
-            <ul className="mt-1.5 min-w-0 space-y-1">
+            <ul className="mt-1.5 max-h-28 min-w-0 space-y-1 overflow-y-auto">
               {scheduled.map((x) => (
                 <li key={x.id} className="min-w-0 rounded-lg border border-line2 bg-surface/60 px-2 py-1">
                   <p className="min-w-0 truncate text-[11px] text-ink" title={x.text}>

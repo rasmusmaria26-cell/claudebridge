@@ -12,7 +12,9 @@ from app.services import access, agent_service, audit_service
 from app.utils.errors import AppError, ConflictError, NotFoundError
 
 
-def _validate_orchestrator(db: Session, workspace_id: uuid.UUID, orchestrator_agent_id: uuid.UUID) -> Agent:
+def _validate_orchestrator(
+    db: Session, workspace_id: uuid.UUID, orchestrator_agent_id: uuid.UUID
+) -> Agent:
     orchestrator = access.get_agent_in_workspace(db, orchestrator_agent_id, workspace_id)
     if orchestrator.commander_id is not None:
         raise ConflictError("A sub-agent cannot be assigned as project orchestrator")
@@ -46,7 +48,13 @@ def create_project(
         db.rollback()
         raise ConflictError("A project with this name already exists") from None
     if orchestrator_agent_id is not None:
-        db.add(ProjectAgent(project_id=project.id, agent_id=orchestrator_agent_id, permissions={"can_review": True}))
+        db.add(
+            ProjectAgent(
+                project_id=project.id,
+                agent_id=orchestrator_agent_id,
+                permissions={"can_review": True},
+            )
+        )
     audit_service.record(
         db,
         action="project.created",
@@ -96,12 +104,18 @@ def provision_agents(
     orchestrator = _validate_orchestrator(db, project.workspace_id, orchestrator_agent_id)
     total = sum(spec.count for spec in specs)
     if total > 10:
-        raise AppError("At most 10 sub-agents may be provisioned in one request", code="validation_error")
+        raise AppError(
+            "At most 10 sub-agents may be provisioned in one request", code="validation_error"
+        )
 
     project.orchestrator_agent_id = orchestrator.id
     link = db.get(ProjectAgent, (project.id, orchestrator.id))
     if link is None:
-        db.add(ProjectAgent(project_id=project.id, agent_id=orchestrator.id, permissions={"can_review": True}))
+        db.add(
+            ProjectAgent(
+                project_id=project.id, agent_id=orchestrator.id, permissions={"can_review": True}
+            )
+        )
     db.flush()
 
     used_names = set(
@@ -112,7 +126,9 @@ def provision_agents(
     for spec in specs:
         base_prefix = (spec.name_prefix or f"{proj_slug}-{spec.executor}").strip()
         for idx in range(1, spec.count + 1):
-            raw_base = base_prefix if spec.count == 1 and spec.name_prefix else f"{base_prefix}-{idx}"
+            raw_base = (
+                base_prefix if spec.count == 1 and spec.name_prefix else f"{base_prefix}-{idx}"
+            )
             name = _next_unique_name(used_names, raw_base)
             agent, _token, hosting, reason = agent_service.register_subagent(
                 db,

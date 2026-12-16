@@ -109,7 +109,8 @@ export function createReviewNotifier(deps: Deps) {
 // ---- direct messages and mentions ----
 
 const CHANNEL_FETCH_GAP_MS = 2_000;
-const CHANNEL_RATE_MS = 10_000;
+const CHANNEL_RATE_MS = 10_000; // direct messages and mentions
+const GROUP_RATE_MS = 30_000; // ordinary group/channel traffic, so a busy room cannot drown out a DM
 const VIEWING_MS = 60_000;
 const TITLE_NAME_MAX = 40;
 const FALLBACK_MESSAGE_BODY = "Open ClaudeBridge to read it";
@@ -125,6 +126,7 @@ interface ChannelSummary {
   preview: string;
   /** Who wrote the latest message (user id), so a message you sent yourself is not announced. */
   lastSenderUserId: string | null;
+  lastSenderName: string | null;
 }
 
 interface MessageNotifierDeps {
@@ -151,13 +153,16 @@ function summarize(raw: unknown): ChannelSummary | null {
     preview: last && typeof last.preview === "string" ? last.preview : "",
     lastSenderUserId:
       last && last.sender && typeof last.sender === "object" && last.sender.kind === "user" && typeof last.sender.id === "string" ? last.sender.id.toLowerCase() : null,
+    lastSenderName: last && last.sender && typeof last.sender === "object" && typeof last.sender.name === "string" ? last.sender.name : null,
   };
 }
 
 /**
  * Shows a desktop notification when a channel-message event turns out, after refetching the caller's channel list, to
- * have raised the unread count of a direct message or the unread mentions of any channel. The event carries ids only,
- * so the decision is made from the caller's own (authorized) view. The first snapshot only seeds. Never throws.
+ * have raised the unread count of any conversation (direct message, group or channel) or its unread mentions. The event
+ * carries ids only, so the decision is made from the caller's own (authorized) view. Direct messages and mentions are
+ * limited to one alert per 10s and ordinary channel traffic to one per 30s, independently, so a busy channel never hides
+ * a DM; `notifyOnChannelMessages` off limits alerts to DMs and mentions. The first snapshot only seeds. Never throws.
  */
 export function createMessageNotifier(deps: MessageNotifierDeps) {
   const { orca, upstream } = deps;
@@ -167,7 +172,8 @@ export function createMessageNotifier(deps: MessageNotifierDeps) {
   let priming: Promise<void> | null = null;
   const notified = new Map<string, string>(); // channel id -> last message id already announced
   let viewing: { id: string; until: number } | null = null;
-  let lastShown = -Infinity;
+  let lastShown = -Infinity; // direct messages and mentions
+  let lastShownGroup = -Infinity; // ordinary channel and group traffic
   let lastFetch = -Infinity;
   let inFlight = false;
   let trailing: ReturnType<typeof setTimeout> | null = null;
@@ -195,12 +201,12 @@ export function createMessageNotifier(deps: MessageNotifierDeps) {
     }
   }
 
-  async function enabled(): Promise<boolean> {
+  async function prefs(): Promise<{ messages: boolean; channels: boolean }> {
     try {
-      const v = (await orca.host.call("settings.get", {}))?.settings?.notifyOnMessages;
-      return v !== false;
+      const st = (await orca.host.call("settings.get", {}))?.settings;
+      return { messages: st?.notifyOnMessages !== false, channels: st?.notifyOnChannelMessages !== false };
     } catch {
-      return true;
+      return { messages: true, channels: true };
     }
   }
 
@@ -262,18 +268,19 @@ export function createMessageNotifier(deps: MessageNotifierDeps) {
     }
     const t = now();
     const uid = deps.state().userId;
-    const candidates: { s: ChannelSummary }[] = [];
+    const candidates: { s: ChannelSummary; direct: boolean }[] = [];
     const merged = new Map<string, ChannelSummary>();
     for (const [id, cur] of next) {
       const prev = snapshot.get(id);
-      const dmUp = cur.kind === "dm" && cur.unread_count > (prev?.unread_count ?? 0);
+      const anyUp = cur.unread_count > (prev?.unread_count ?? 0);
       const mentionUp = cur.unread_mentions > (prev?.unread_mentions ?? 0);
+      const direct = (cur.kind === "dm" && anyUp) || mentionUp;
       const isViewing = viewing !== null && viewing.id === id && t < viewing.until;
       const fresh = cur.lastId !== null && notified.get(id) !== cur.lastId;
       const mine = !!uid && cur.lastSenderUserId === uid.toLowerCase();
       merged.set(id, cur);
-      if ((dmUp || mentionUp) && !isViewing && fresh && !mine) {
-        candidates.push({ s: cur });
+      if ((anyUp || mentionUp) && !isViewing && fresh && !mine) {
+        candidates.push({ s: cur, direct });
         // Keep the old numbers until it is actually shown, so a rate-limited alert can still fire later.
         if (prev) merged.set(id, { ...cur, unread_count: prev.unread_count, unread_mentions: prev.unread_mentions });
         else merged.set(id, { ...cur, unread_count: 0, unread_mentions: 0 });
@@ -282,23 +289,33 @@ export function createMessageNotifier(deps: MessageNotifierDeps) {
     snapshot = merged;
     if (candidates.length === 0) return;
     if (typeof orca.host.has !== "function" || !orca.host.has("notifications.show")) return;
-    if (!(await enabled())) {
-      for (const { s } of candidates) snapshot.set(s.id, s); // switched off: stay caught up
-      return;
-    }
+    const p = await prefs();
     if (gen !== generation) return;
+    const wanted = p.messages ? candidates.filter((c) => c.direct || p.channels) : [];
+    for (const { s } of candidates) if (!wanted.some((w) => w.s.id === s.id)) snapshot.set(s.id, s); // switched off: stay caught up
+    if (wanted.length === 0) return;
     const t2 = now();
-    if (t2 - lastShown < CHANNEL_RATE_MS) return;
-    const pick = candidates[0];
+    const directOpen = t2 - lastShown >= CHANNEL_RATE_MS;
+    const groupOpen = t2 - lastShownGroup >= GROUP_RATE_MS;
+    // Direct messages and mentions first; a rate-limited class keeps its old numbers so it can still fire later.
+    const ordered = [...wanted.filter((c) => c.direct), ...wanted.filter((c) => !c.direct)];
+    const pick = ordered.find((c) => (c.direct ? directOpen : groupOpen));
+    if (!pick) return;
     const cur = pick.s;
-    const who = cleanText(cur.peer, TITLE_NAME_MAX) || "a teammate";
+    const who = cleanText(cur.peer, TITLE_NAME_MAX) || cleanText(cur.lastSenderName, TITLE_NAME_MAX) || "a teammate";
     const where = cleanText(cur.name, TITLE_NAME_MAX) || "a channel";
-    const title = cur.kind === "dm" ? `New message from ${who}` : `Mentioned in #${where}`;
-    lastShown = t2;
+    const mention = cur.kind !== "dm" && pick.direct;
+    const title = cur.kind === "dm" ? `New message from ${who}` : mention ? `Mentioned in #${where}` : `New message in #${where}`;
+    const text = cleanText(cur.preview, BODY_MAX) || FALLBACK_MESSAGE_BODY;
+    const sender = cur.kind === "dm" ? "" : cleanText(cur.lastSenderName, TITLE_NAME_MAX);
+    const body = sender ? cleanText(`${sender}: ${text}`, BODY_MAX) : text;
+    if (pick.direct) lastShown = t2;
+    else lastShownGroup = t2;
     if (cur.lastId) notified.set(cur.id, cur.lastId);
     snapshot.set(cur.id, cur);
-    for (const { s } of candidates.slice(1)) snapshot.set(s.id, s); // one alert per window; the rest are not repeated
-    await orca.host.call("notifications.show", { title, body: cleanText(cur.preview, BODY_MAX) || FALLBACK_MESSAGE_BODY });
+    // One alert per pass: the rest are not repeated, except a rate-limited direct message or mention, which stays pending.
+    for (const c of ordered) if (c !== pick && !(c.direct && !directOpen)) snapshot.set(c.s.id, c.s);
+    await orca.host.call("notifications.show", { title, body });
   }
 
   function schedule(): void {
