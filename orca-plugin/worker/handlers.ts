@@ -16,6 +16,7 @@ import {
   parseRemindersInput,
   parseScheduleMessageInput,
   parseSetTypingInput,
+  parseSetViewingInput,
   parseCreateTaskInput,
   parseMarkChannelReadInput,
   parseOpenDmInput,
@@ -505,6 +506,18 @@ export function createHandlers(deps: Deps) {
       await assertWritable("send messages");
       try {
         await upstream.post(`/channels/${r.channelId}/typing`, { state: r.state });
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+    },
+
+    // Read-level and best effort: viewers and manager preview send it too; errors are swallowed.
+    "cb.setViewing": async (input) => {
+      const r = parseSetViewingInput(input);
+      await needWorkspace();
+      try {
+        await upstream.post(`/channels/${r.channelId}/viewing`, { state: r.state });
         return { ok: true };
       } catch {
         return { ok: false };

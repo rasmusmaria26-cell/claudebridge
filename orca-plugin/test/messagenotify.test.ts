@@ -69,6 +69,14 @@ describe("message notifier", () => {
     expect(JSON.stringify(m.orca.notifications)).not.toContain(DM);
   });
 
+  it("a channel.viewing event never notifies", async () => {
+    const m = mk();
+    await m.seed([{ id: DM, kind: "dm", name: null, peer: "Bob", unread: 0 }]);
+    m.set([{ id: DM, kind: "dm", name: null, peer: "Bob", unread: 1, mentions: 1, last: "m1", preview: "hi" }]);
+    await m.n.handle(ev({ kind: "channel.viewing", resource_id: DM, data: { actor: { kind: "user", id: "x", name: "Bob" }, state: "viewing" } }));
+    expect(m.orca.notifications).toHaveLength(0);
+  });
+
   it("the first snapshot without a prior seed only seeds and never notifies", async () => {
     const m = mk();
     m.set([{ id: DM, kind: "dm", peer: "Bob", unread: 3, mentions: 3, last: "m1" }]);

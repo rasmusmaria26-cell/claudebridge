@@ -89,6 +89,7 @@ describe("handlers", () => {
       "cb.session",
       "cb.setPreview",
       "cb.setTyping",
+      "cb.setViewing",
       "cb.setWorkspace",
       "cb.task",
       "cb.tasks",

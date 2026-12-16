@@ -97,6 +97,8 @@ PROBES = [
     P("POST", "/channels/{channel_id}/read"),
     # live typing signal and scheduled messages (writers only)
     P("POST", "/channels/{channel_id}/typing", {"state": "typing"}, write=True),
+    # "has this open" is read-level, so a viewer may send it (204)
+    P("POST", "/channels/{channel_id}/viewing", {"state": "viewing"}, viewer_status=204),
     P(
         "POST",
         "/channels/{channel_id}/messages/{channel_message_id}/react",

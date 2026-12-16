@@ -192,6 +192,10 @@ class TypingRequest(BaseModel):
     state: Literal["typing", "processing", "stopped"]
 
 
+class ViewingRequest(BaseModel):
+    state: Literal["viewing", "left"]
+
+
 class ScheduleRequest(BaseModel):
     text: str = Field(default="", max_length=MAX_TEXT_CHARS)
     snippet: Snippet | None = None

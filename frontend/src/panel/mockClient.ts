@@ -166,6 +166,17 @@ const withProjectName = (t: Task) => ({
 const delay = () => new Promise((r) => setTimeout(r, 80));
 
 export const mockClient = {
+  /** Demo only: Priya keeps the "Priya" DM open, so the purple "In chat" status can be seen without ORCA. */
+  subscribeEvents(handler: (event: unknown) => void): () => void {
+    const send = () =>
+      handler({ kind: "channel.viewing", resource_type: "channel", resource_id: "ch-dm-priya", data: { actor: { kind: "user", id: PRIYA.id, name: PRIYA.name }, state: "viewing" } });
+    const first = setTimeout(send, 300);
+    const timer = setInterval(send, 20_000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  },
   async request(name: string, input?: unknown): Promise<unknown> {
     await delay();
     switch (name) {
@@ -360,6 +371,8 @@ export const mockClient = {
         sentKeys.set(`${b.channelId}:${b.idempotencyKey}`, msg);
         return msg;
       }
+      case "cb.setViewing":
+        return { ok: true }; // read-level: allowed for every role, including viewers and Preview as Manager
       case "cb.setTyping":
         needWrite("show typing");
         return { ok: true };

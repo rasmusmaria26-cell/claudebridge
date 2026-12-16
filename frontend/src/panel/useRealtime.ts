@@ -15,6 +15,8 @@ interface Options {
   onChannelEvents?: () => void;
   /** A `channel.typing` event (ephemeral; never refetches anything). */
   onTyping?: (event: { channelId: string; actor: { kind: "user" | "agent"; id: string; name: string }; state: "typing" | "processing" | "stopped" }) => void;
+  /** A `channel.viewing` event (ephemeral; never refetches anything). */
+  onViewing?: (event: { channelId: string; actor: { kind: "user" | "agent"; id: string; name: string }; state: "viewing" | "left" }) => void;
   /** A `reminder.due` event: refresh reminders only. */
   onReminderDue?: () => void;
   /** The worker answered again after not answering. */
@@ -49,6 +51,18 @@ export function useRealtime(opts: Options): { connected: boolean } {
           (st === "typing" || st === "processing" || st === "stopped")
         ) {
           ref.current.onTyping?.({ channelId: ev.resource_id, actor: { kind: a.kind, id: a.id, name: a.name }, state: st });
+        }
+        return; // ephemeral: no refetch
+      }
+      if (ev.kind === "channel.viewing") {
+        const a = ev.data?.actor;
+        const st = ev.data?.state;
+        if (
+          typeof ev.resource_id === "string" &&
+          a && typeof a.id === "string" && typeof a.name === "string" && (a.kind === "user" || a.kind === "agent") &&
+          (st === "viewing" || st === "left")
+        ) {
+          ref.current.onViewing?.({ channelId: ev.resource_id, actor: { kind: a.kind, id: a.id, name: a.name }, state: st });
         }
         return; // ephemeral: no refetch
       }

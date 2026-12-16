@@ -34,7 +34,14 @@ export function presenceMap(directory?: Directory | null): Map<string, Presence>
 }
 
 /** A green dot when online, a hollow one when not; nothing when presence is unknown. */
-export function PresenceDot({ presence }: { presence: Presence | undefined }) {
+export function PresenceDot({ presence, inChat = false }: { presence: Presence | undefined; inChat?: boolean }) {
+  if (inChat) {
+    return (
+      <span title="In chat" role="img" aria-label="in chat" data-testid="inchat-dot" className="inline-flex shrink-0">
+        <span className="cb-inchat-dot inline-flex h-2 w-2 rounded-full" />
+      </span>
+    );
+  }
   if (!presence) return null;
   return (
     <span title={presence.online ? "Online" : "Offline"} role="img" aria-label={presence.online ? "online" : "offline"} className="inline-flex shrink-0">

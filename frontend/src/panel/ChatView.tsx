@@ -3,6 +3,7 @@ import { channelTitle, relAge, type Channel } from "./chatTypes";
 import { Avatar, BotBadge, PresenceDot, StatusDot, UnreadPill, type AgentInfo, type Presence } from "./chatParts";
 import { Empty, ErrorBox, Loading, Section, SmallButton } from "./parts";
 import type { PanelError } from "./client";
+import { NO_VIEWERS, type ViewersByChannel } from "./inchat";
 
 export const FILTER_FROM = 8;
 
@@ -26,9 +27,11 @@ function snippet(c: Channel): string {
   return c.kind === "dm" ? m.preview : `${m.sender.name}: ${m.preview}`;
 }
 
-function Row({ c, agents, presence, onOpen }: { c: Channel; agents: Map<string, AgentInfo>; presence: Map<string, Presence>; onOpen: (id: string) => void }) {
+function Row({ c, agents, presence, viewers, onOpen }: { c: Channel; agents: Map<string, AgentInfo>; presence: Map<string, Presence>; viewers: ViewersByChannel; onOpen: (id: string) => void }) {
   const unread = c.unread_count > 0;
   const peer = c.kind === "dm" ? c.dm_peer : null;
+  // Purple only when the peer has this very conversation open.
+  const peerInChat = !!peer && !!viewers.get(c.id)?.has(peer.id);
   const info = peer?.kind === "agent" ? agents.get(peer.id) : undefined;
   const title = channelTitle(c);
   const age = relAge(c.last_message?.created_at ?? c.last_activity_at);
@@ -47,8 +50,8 @@ function Row({ c, agents, presence, onOpen }: { c: Channel; agents: Map<string, 
               {c.kind === "channel" ? `#${title}` : title}
             </span>
             {peer?.kind === "agent" && <BotBadge />}
-            {peer?.kind === "agent" && !presence.has(peer.id) && <StatusDot status={info?.status} />}
-            {peer && presence.has(peer.id) && <PresenceDot presence={presence.get(peer.id)} />}
+            {peer?.kind === "agent" && !presence.has(peer.id) && !peerInChat && <StatusDot status={info?.status} />}
+            {peer && (peerInChat || presence.has(peer.id)) && <PresenceDot presence={presence.get(peer.id)} inChat={peerInChat} />}
           </div>
           <p className={`truncate text-[10.5px] ${unread ? "text-ink/80" : "text-muted"}`}>{snippet(c)}</p>
         </div>
@@ -68,13 +71,13 @@ function Row({ c, agents, presence, onOpen }: { c: Channel; agents: Map<string, 
   );
 }
 
-function Group({ title, items, agents, presence, onOpen }: { title: string; items: Channel[]; agents: Map<string, AgentInfo>; presence: Map<string, Presence>; onOpen: (id: string) => void }) {
+function Group({ title, items, agents, presence, viewers, onOpen }: { title: string; items: Channel[]; agents: Map<string, AgentInfo>; presence: Map<string, Presence>; viewers: ViewersByChannel; onOpen: (id: string) => void }) {
   if (items.length === 0) return null;
   return (
     <Section title={title} aside={items.length}>
       <ul className="min-w-0 space-y-1">
         {items.map((c) => (
-          <Row key={c.id} c={c} agents={agents} presence={presence} onOpen={onOpen} />
+          <Row key={c.id} c={c} agents={agents} presence={presence} viewers={viewers} onOpen={onOpen} />
         ))}
       </ul>
     </Section>
@@ -87,6 +90,7 @@ export default function ChatView({
   loaded,
   agents,
   presence,
+  viewers = NO_VIEWERS,
   writable,
   onOpen,
   onNewChannel,
@@ -99,6 +103,8 @@ export default function ChatView({
   agents: Map<string, AgentInfo>;
   /** Presence by participant id (empty when the server sends none). */
   presence: Map<string, Presence>;
+  /** Who else has each conversation open right now (live, ephemeral). */
+  viewers?: ViewersByChannel;
   writable: boolean;
   onOpen: (channelId: string) => void;
   onNewChannel: () => void;
@@ -178,9 +184,9 @@ export default function ChatView({
         <Empty>Nothing matches “{query.trim()}”.</Empty>
       ) : (
         <>
-          <Group title="Channels" items={chans} agents={agents} presence={presence} onOpen={onOpen} />
-          <Group title="Team groups" items={groups} agents={agents} presence={presence} onOpen={onOpen} />
-          <Group title="Direct messages" items={dms} agents={agents} presence={presence} onOpen={onOpen} />
+          <Group title="Channels" items={chans} agents={agents} presence={presence} viewers={viewers} onOpen={onOpen} />
+          <Group title="Team groups" items={groups} agents={agents} presence={presence} viewers={viewers} onOpen={onOpen} />
+          <Group title="Direct messages" items={dms} agents={agents} presence={presence} viewers={viewers} onOpen={onOpen} />
         </>
       )}
       {error && loaded && <ErrorBox error={error} onRetry={onRetry} />}

@@ -20,6 +20,7 @@ from app.schemas.channels import (
     ScheduledOut,
     ScheduleRequest,
     TypingRequest,
+    ViewingRequest,
 )
 from app.services import channel_service, scheduled_service
 
@@ -119,6 +120,14 @@ def set_typing(
 ) -> Response:
     """Live "typing…" / "processing…" signal (ephemeral: nothing is stored or audited)."""
     channel_service.set_typing(db, principal, channel_id, body.state)
+
+
+@router.post("/{channel_id}/viewing", status_code=status.HTTP_204_NO_CONTENT)
+def set_viewing(
+    channel_id: uuid.UUID, body: ViewingRequest, principal: AnyPrincipal, db: DbSession
+) -> None:
+    """Live "in chat" signal: the caller has this conversation open (read-level, ephemeral)."""
+    channel_service.set_viewing(db, principal, channel_id, body.state)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

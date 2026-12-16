@@ -681,3 +681,66 @@ def test_reaction_event_carries_ids_only_and_is_scoped(client, world, monkeypatc
     assert len(kinds) == 2
     assert kinds[0][3] is None and kinds[1][3] is not None  # private one is audience-restricted
     assert all("🔥" not in json.dumps(e[2]) for e in kinds)  # no emoji text, only the message id
+
+
+# ------------------------------------------------------------------ in-chat (viewing) signal
+
+
+def test_viewing_signal_is_read_level_ephemeral_and_scoped(client, db, world, monkeypatch):
+    ws = world.workspace_id
+    viewer_h, viewer_id, _ = add_teammate(client, world, role="viewer")
+    mate_h, mate_id, _ = add_teammate(client, world, role="member")
+    outsider_h, _, _ = add_teammate(client, world, role="viewer")
+    gid = general(client, world.user_headers, ws)["id"]
+    group = make_group(client, world, "focus", users=[mate_id, viewer_id])
+    events = []
+    real = event_dispatcher.notify
+
+    def spy(db_, workspace_id, kind, resource_type=None, resource_id=None, data=None, **kw):
+        events.append((kind, resource_id, data, kw.get("audience")))
+        return real(db_, workspace_id, kind, resource_type, resource_id, data, **kw)
+
+    monkeypatch.setattr(event_dispatcher, "notify", spy)
+    audits = len(list(db.scalars(select(AuditLog.id))))
+
+    # a viewer has the conversation open: allowed (read-level), unlike typing
+    r = client.post(f"{API}/channels/{gid}/viewing", headers=viewer_h, json={"state": "viewing"})
+    assert r.status_code == 204
+    kind, rid, data, audience = events[-1]
+    assert kind == "channel.viewing" and str(rid) == gid and audience is None
+    assert data["state"] == "viewing" and data["actor"]["kind"] == "user"
+    assert (
+        client.post(
+            f"{API}/channels/{gid}/viewing", headers=mate_h, json={"state": "left"}
+        ).status_code
+        == 204
+    )
+
+    # private conversation: only participants are in the audience; outsiders get 404
+    client.post(f"{API}/channels/{group['id']}/viewing", headers=mate_h, json={"state": "viewing"})
+    aud = {str(a) for a in events[-1][3]}
+    assert mate_id in aud and viewer_id in aud
+    assert (
+        client.post(
+            f"{API}/channels/{group['id']}/viewing", headers=outsider_h, json={"state": "viewing"}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"{API}/channels/{gid}/viewing", headers=world.user_headers, json={"state": "bogus"}
+        ).status_code
+        == 422
+    )
+    # agents may signal too
+    assert (
+        client.post(
+            f"{API}/channels/{gid}/viewing",
+            headers=world.agents["alpha"].headers,
+            json={"state": "viewing"},
+        ).status_code
+        == 204
+    )
+    # nothing stored or audited
+    db.expire_all()
+    assert len(list(db.scalars(select(AuditLog.id)))) == audits

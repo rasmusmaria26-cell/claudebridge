@@ -1015,11 +1015,9 @@ def channel_messages_with_readers(
     )
 
 
-def set_typing(db: Session, actor: Actor, channel_id: uuid.UUID, state: str) -> None:
-    """Ephemeral "is typing / processing" signal: no audit row and nothing stored, only a live event
-    for the people who may see the conversation. Writers only, like posting."""
-    channel, role = _load_visible(db, actor, channel_id)
-    _require_writer(role)
+def _live_signal(db: Session, actor: Actor, channel: Channel, kind: str, state: str) -> None:
+    """Ephemeral per-conversation signal (typing, viewing): no row, no audit, only a live event for
+    the people who may see the conversation. Ids and names only, never message content."""
     user_id, agent_id = _me(actor)
     if user_id:
         name = db.scalar(select(User.display_name).where(User.id == user_id)) or "Teammate"
@@ -1037,7 +1035,7 @@ def set_typing(db: Session, actor: Actor, channel_id: uuid.UUID, state: str) -> 
     event_dispatcher.notify(
         db,
         channel.workspace_id,
-        "channel.typing",
+        kind,
         "channel",
         channel.id,
         {
@@ -1051,6 +1049,20 @@ def set_typing(db: Session, actor: Actor, channel_id: uuid.UUID, state: str) -> 
         audience=audience,
     )
     db.commit()
+
+
+def set_viewing(db: Session, actor: Actor, channel_id: uuid.UUID, state: str) -> None:
+    """ "Has this conversation open": read-level, so every role that can see it (viewers too)."""
+    channel, _ = _load_visible(db, actor, channel_id)
+    _live_signal(db, actor, channel, "channel.viewing", state)
+
+
+def set_typing(db: Session, actor: Actor, channel_id: uuid.UUID, state: str) -> None:
+    """Ephemeral "is typing / processing" signal: no audit row and nothing stored, only a live event
+    for the people who may see the conversation. Writers only, like posting."""
+    channel, role = _load_visible(db, actor, channel_id)
+    _require_writer(role)
+    _live_signal(db, actor, channel, "channel.typing", state)
 
 
 def mark_read(db: Session, actor: Actor, channel_id: uuid.UUID) -> tuple[uuid.UUID, datetime]:

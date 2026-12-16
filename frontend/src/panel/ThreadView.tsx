@@ -25,6 +25,7 @@ import MessageText from "./MessageText";
 import { ReactButton, ReactionBar, ReactionChips, applyReaction, validReaction } from "./reactions";
 import { ErrorBox, Loading, SmallButton } from "./parts";
 import { Dot } from "../components/ui";
+import { VIEWING_HEARTBEAT_MS } from "./inchat";
 
 /** A `channel.typing` event as the panel receives it (ids and a display name only). */
 export interface TypingEvent {
@@ -43,6 +44,8 @@ interface Props {
   canRemind: boolean;
   /** The latest live typing event (any channel); this view filters by channel. */
   typing: TypingEvent | null;
+  /** Ids of the other participants who have this conversation open right now (live, ephemeral). */
+  viewers?: ReadonlySet<string>;
   /** Starts the draft (Ask in chat). */
   prefill?: string;
   /** Bumped by live channel events: refetch the newest page. */
@@ -137,7 +140,7 @@ function snippetPreview(s: Snippet): string {
   return `\u{1F4CE} ${s.file_path}`;
 }
 
-export default function ThreadView({ channel, me, writable, agents, canRemind, typing, prefill, chatTick, onBack, onRead, connected = true }: Props) {
+export default function ThreadView({ channel, me, writable, agents, canRemind, typing, viewers, prefill, chatTick, onBack, onRead, connected = true }: Props) {
   const channelId = channel.id;
   const [latest, setLatest] = useState<ChannelMessage[]>([]); // newest first, as the API returns it
   const [older, setOlder] = useState<ChannelMessage[]>([]); // newest first, pages appended
@@ -269,6 +272,25 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
   useEffect(() => {
     void loadScheduled();
   }, [loadScheduled, chatTick]);
+
+  // "In chat": tell the others we have this conversation open (on open, every 20 s while visible), and say "left" on
+  // back / unmount / hidden. Read-level, so viewers and Preview as Manager send it too. Best effort.
+  useEffect(() => {
+    const send = (state: "viewing" | "left") => {
+      panelClient.request("cb.setViewing", { channelId, state }).catch(() => {});
+    };
+    if (document.visibilityState !== "hidden") send("viewing");
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "hidden") send("viewing");
+    }, VIEWING_HEARTBEAT_MS);
+    const onVis = () => send(document.visibilityState === "hidden" ? "left" : "viewing");
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+      send("left");
+    };
+  }, [channelId]);
 
   // Presence: one timer while the thread is open, skipped while the panel is hidden.
   useEffect(() => {
@@ -433,13 +455,20 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
     for (const p of presence.values()) if (p.online) n++;
     return n;
   }, [peer, presence, channel.kind, channel.members]);
-  const presenceText = peer
-    ? peerPresence
-      ? presenceLabel(peerPresence.online, peerPresence.lastSeen)
-      : null
-    : onlineCount === null
-      ? null
-      : `${onlineCount} online`;
+  const othersInChat = viewers ? [...viewers].filter((id) => id !== meId).length : 0;
+  const peerInChat = !!peer && !!viewers?.has(peer.id);
+  const inChat = peer ? peerInChat : othersInChat > 0;
+  const presenceText = peerInChat
+    ? "In chat"
+    : peer
+      ? peerPresence
+        ? presenceLabel(peerPresence.online, peerPresence.lastSeen)
+        : null
+      : othersInChat > 0
+        ? `${othersInChat} in chat`
+        : onlineCount === null
+          ? null
+          : `${onlineCount} online`;
   const title = channelTitle(channel);
   const headerTitle = channel.kind === "channel" ? `#${title}` : title;
 
@@ -462,7 +491,7 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
             <span className="min-w-0 truncate" title={headerTitle}>
               {headerTitle}
             </span>
-            {peer && peerPresence ? <PresenceDot presence={peerPresence} /> : peer?.kind === "agent" && <StatusDot status={peerInfo?.status} />}
+            {peer && (peerPresence || peerInChat) ? <PresenceDot presence={peerPresence} inChat={peerInChat} /> : peer?.kind === "agent" && <StatusDot status={peerInfo?.status} />}
             {!connected && (
               <span role="status" title="Reconnecting…" className="inline-flex shrink-0 items-center gap-1 text-[9.5px] font-normal text-warn">
                 <Dot tone="warn" pulse />
@@ -471,7 +500,7 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
             )}
           </h2>
           {presenceText && (
-            <p data-testid="presence" className={`min-w-0 truncate text-[10px] leading-tight ${peerPresence?.online ? "text-ok" : "text-muted"}`} title={presenceText}>
+            <p data-testid="presence" className={`min-w-0 truncate text-[10px] leading-tight ${inChat ? "cb-inchat-text font-medium" : peerPresence?.online ? "text-ok" : "text-muted"}`} data-inchat={inChat ? "true" : undefined} title={presenceText}>
               {presenceText}
             </p>
           )}

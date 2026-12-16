@@ -150,3 +150,6 @@ Access tokens live in memory only; the refresh token is kept in `localStorage` (
 cookie would need a different design). Unit and component tests: `npm test` (Vitest + Testing Library, real client
 code against a fake `fetch` and a controllable fake WebSocket). Browser tests: `npm run e2e` (Playwright, drives the
 real UI against a real throwaway backend and database; see `scripts/e2e_backend.py`).
+
+### `POST /channels/{id}/viewing`
+Ephemeral "in chat" signal `{state: "viewing"|"left"}` → 204. Read-level (viewers allowed), nothing stored or audited; emits `channel.viewing` (ids only), audience-scoped for groups and DMs. The panel shows a purple **In chat** status while a peer's heartbeat (every 20s, 45s TTL) is fresh.

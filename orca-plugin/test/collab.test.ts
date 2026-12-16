@@ -9,6 +9,7 @@ import {
   parseScheduleMessageInput,
   parseSendChannelMessageInput,
   parseSetTypingInput,
+  parseSetViewingInput,
   parseSnippet,
 } from "../worker/validate";
 import { json, makeFetch, makeOrca, UUID } from "./helpers";
@@ -61,6 +62,14 @@ describe("other collab validation", () => {
     expect(() => parseSetTypingInput({ channelId: CH, state: "dancing" })).toThrow();
   });
 
+  it("viewing state", () => {
+    expect(parseSetViewingInput({ channelId: CH, state: "viewing" })).toEqual({ channelId: CH, state: "viewing" });
+    expect(parseSetViewingInput({ channelId: CH, state: "left" }).state).toBe("left");
+    for (const bad of [{ channelId: CH, state: "typing" }, { channelId: "nope", state: "left" }, { channelId: CH }, { channelId: CH, state: "left", x: 1 }]) {
+      expect(() => parseSetViewingInput(bad), JSON.stringify(bad)).toThrow();
+    }
+  });
+
   it("reminders need a future time within a year, a channel for a message, and a short note", () => {
     const ok = parseCreateReminderInput({ resourceType: "task", resourceId: ITEM, remindAt: FUTURE(), note: " call " });
     expect(ok.note).toBe("call");
@@ -93,7 +102,7 @@ describe("other collab validation", () => {
   });
 });
 
-function setup(opts: { role?: string; typingFails?: boolean } = {}) {
+function setup(opts: { role?: string; typingFails?: boolean; viewingFails?: boolean } = {}) {
   const orca = makeOrca();
   orca.available.add("editor.open").add("workspace.list");
   const f = makeFetch((c) => {
@@ -102,6 +111,8 @@ function setup(opts: { role?: string; typingFails?: boolean } = {}) {
     if (p === "/auth/me") return json({ user: { id: USER, email: "a@b.c", display_name: "Ada" }, workspaces: [{ id: UUID, name: "Team", role: opts.role ?? "member" }] });
     if (p.endsWith("/typing") && opts.typingFails) return json({ error: { code: "boom", message: "x" } }, 500);
     if (p.endsWith("/typing")) return new Response(null, { status: 204 });
+    if (p.endsWith("/viewing") && opts.viewingFails) return json({ error: { code: "boom", message: "x" } }, 500);
+    if (p.endsWith("/viewing")) return new Response(null, { status: 204 });
     if (p.startsWith("/scheduled-messages/")) return json({ id: ITEM, status: "cancelled" });
     return json({ id: ITEM });
   });
@@ -141,6 +152,24 @@ describe("collab handlers", () => {
     const s = setup({ typingFails: true });
     await s.login();
     expect(await s.call("cb.setTyping", { channelId: CH, state: "stopped" })).toEqual({ ok: false });
+  });
+
+  it("viewing is read-level: members, viewers and manager preview all send it; errors are swallowed", async () => {
+    for (const role of ["member", "viewer"]) {
+      const s = setup({ role });
+      await s.login();
+      expect(await s.call("cb.setViewing", { channelId: CH, state: "viewing" })).toEqual({ ok: true });
+      expect(s.reqs().at(-1)).toBe(`POST /channels/${CH}/viewing`);
+      expect(s.f.calls.at(-1)!.body).toEqual({ state: "viewing" });
+    }
+    const p = setup();
+    await p.login();
+    await p.call("cb.setPreview", { on: true });
+    expect(await p.call("cb.setViewing", { channelId: CH, state: "left" })).toEqual({ ok: true });
+    const f = setup({ viewingFails: true });
+    await f.login();
+    expect(await f.call("cb.setViewing", { channelId: CH, state: "left" })).toEqual({ ok: false });
+    expect(await code(f.call("cb.setViewing", { channelId: CH, state: "bogus" }))).toBe("invalid_params");
   });
 
   it("a viewer can read and set reminders but cannot write, type or schedule", async () => {

@@ -250,6 +250,14 @@ export function parseSetTypingInput(input: unknown): { channelId: string; state:
   return { channelId: requireUuid("channelId", o.channelId), state: o.state as (typeof TYPING_STATES)[number] };
 }
 
+export const VIEWING_STATES = ["viewing", "left"] as const;
+
+export function parseSetViewingInput(input: unknown): { channelId: string; state: (typeof VIEWING_STATES)[number] } {
+  const o = requireObject(input, ["channelId", "state"]);
+  if (typeof o.state !== "string" || !(VIEWING_STATES as readonly string[]).includes(o.state)) throw invalid("state must be viewing or left");
+  return { channelId: requireUuid("channelId", o.channelId), state: o.state as (typeof VIEWING_STATES)[number] };
+}
+
 export interface CreateReminderInput {
   resource_type: (typeof REMINDER_TYPES)[number];
   resource_id: string;

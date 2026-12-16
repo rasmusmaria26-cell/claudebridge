@@ -56,7 +56,7 @@ export function toPanelError(e: unknown): PanelError {
   return new PanelError(code, message);
 }
 
-type MockClient = { request(name: string, input?: unknown): Promise<unknown> };
+type MockClient = { request(name: string, input?: unknown): Promise<unknown>; subscribeEvents?(handler: (event: unknown) => void): () => void };
 let mock: Promise<MockClient> | null = null;
 function loadMock(): Promise<MockClient> {
   // Statically replaced by Vite, so the demo data never reaches the plugin build.
@@ -83,7 +83,19 @@ async function request<T>(name: string, input?: unknown): Promise<T> {
 
 function subscribe(name: string, handler: (payload: unknown) => void): () => void {
   const plugin = orcaPlugin();
-  if (!plugin) return () => {};
+  if (!plugin) {
+    // Demo build only: the mock can emit a few live events so the panel can be reviewed without ORCA.
+    if (!import.meta.env.VITE_MOCK || name !== "cb.event") return () => {};
+    let off: (() => void) | undefined;
+    let cancelled = false;
+    void loadMock().then((m) => {
+      if (!cancelled) off = m.subscribeEvents?.(handler);
+    });
+    return () => {
+      cancelled = true;
+      off?.();
+    };
+  }
   const sub = plugin.on(name, handler);
   return () => sub?.dispose();
 }

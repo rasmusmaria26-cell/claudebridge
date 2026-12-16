@@ -36,6 +36,7 @@ export type AllowedPost =
   | `/channels/${string}/messages/${string}/react`
   | `/channels/${string}/read`
   | `/channels/${string}/typing`
+  | `/channels/${string}/viewing`
   | `/channels/${string}/schedule`
   | "/reminders"
   | `/reminders/${string}/dismiss`;

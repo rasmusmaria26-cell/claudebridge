@@ -25,6 +25,7 @@ import TaskDetailView from "./TaskDetailView";
 import TasksView from "./TasksView";
 import TeamPulse from "./TeamPulse";
 import ThreadView, { type TypingEvent } from "./ThreadView";
+import { useViewers } from "./inchat";
 import { useRealtime } from "./useRealtime";
 import { useResource } from "./useResource";
 import { useSession } from "./useSession";
@@ -107,6 +108,7 @@ export default function PanelApp() {
   const hosts = useResource<Host[]>("cb.hosts", needHosts, key, tick);
 
   const { refresh } = sess;
+  const { viewers, onViewing } = useViewers(session?.signedIn ? (session.me?.id ?? null) : null);
   const { connected } = useRealtime({
     signedIn,
     onResync: () => {
@@ -115,6 +117,7 @@ export default function PanelApp() {
     },
     onEvents: bump,
     onChannelEvents: bumpChat,
+    onViewing,
     onTyping: (e) => setTypingEvent({ seq: ++typingSeq.current, ...e }),
     onReminderDue: bumpReminders,
     onRecovered: () => {
@@ -194,6 +197,7 @@ export default function PanelApp() {
         agents={agentList}
         canRemind={canRemind}
         typing={typingEvent}
+        viewers={viewers.get(route.channelId)}
         prefill={askPrefill ?? undefined}
         chatTick={chatTick}
         onBack={() => {
@@ -443,6 +447,7 @@ export default function PanelApp() {
         loaded={channels.data !== null}
         agents={agentInfo}
         presence={presence}
+        viewers={viewers}
         writable={writable}
         onOpen={(channelId) => {
           setThreadSeed(null);
