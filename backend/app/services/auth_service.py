@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models import RefreshToken, User, Workspace, WorkspaceMember
 from app.models.enums import ActorType, WorkspaceRole
-from app.services import audit_service, channel_service
+from app.services import audit_service, channel_service, invite_service
 from app.utils.errors import AuthenticationError, ConflictError
 from app.utils.security import (
     create_access_token,
@@ -50,8 +50,15 @@ def _issue_tokens(db: Session, user: User, family_id: uuid.UUID | None = None) -
     return TokenPair(access, refresh, expires_in)
 
 
-def signup(db: Session, *, email: str, password: str, display_name: str) -> tuple[User, Workspace]:
-    """Creates a user and their initial workspace (with an owner membership)."""
+def signup(
+    db: Session,
+    *,
+    email: str,
+    password: str,
+    display_name: str,
+    workspace_invite_token: str | None = None,
+) -> tuple[User, Workspace, WorkspaceRole]:
+    """Creates a user, joining an invited workspace or provisioning a personal one."""
     email = _normalize_email(email)
     if db.scalar(select(User.id).where(User.email == email)):
         raise ConflictError("An account with this email already exists", code="email_taken")
@@ -64,11 +71,21 @@ def signup(db: Session, *, email: str, password: str, display_name: str) -> tupl
         raise ConflictError(
             "An account with this email already exists", code="email_taken"
         ) from None
-    workspace = Workspace(name=f"{display_name}'s workspace", owner_id=user.id)
-    db.add(workspace)
-    db.flush()
-    db.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role=WorkspaceRole.OWNER))
-    channel_service.ensure_general(db, workspace)
+    if workspace_invite_token:
+        try:
+            workspace, role, _ = invite_service.redeem_for_user(
+                db, token=workspace_invite_token, user=user
+            )
+        except Exception:
+            db.rollback()
+            raise
+    else:
+        workspace = Workspace(name=f"{display_name}'s workspace", owner_id=user.id)
+        db.add(workspace)
+        db.flush()
+        role = WorkspaceRole.OWNER
+        db.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role=role))
+        channel_service.ensure_general(db, workspace)
     audit_service.record(
         db,
         action="user.signup",
@@ -79,7 +96,7 @@ def signup(db: Session, *, email: str, password: str, display_name: str) -> tupl
         resource_id=user.id,
     )
     db.commit()
-    return user, workspace
+    return user, workspace, role
 
 
 def login(db: Session, *, email: str, password: str) -> TokenPair:

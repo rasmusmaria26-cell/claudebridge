@@ -34,7 +34,7 @@ def list_members(db: Session, user: User, workspace_id: uuid.UUID) -> list[Membe
     return [MemberView(u.id, u.email, u.display_name, r) for u, r in rows]
 
 
-def _check_can_grant(actor_role: WorkspaceRole, target_role: WorkspaceRole) -> None:
+def check_can_grant(actor_role: WorkspaceRole, target_role: WorkspaceRole) -> None:
     if target_role not in _ASSIGNABLE:
         raise AppError("Role must be admin, member or viewer", code="invalid_role")
     # Only an owner may create admins; admins manage members and viewers.
@@ -46,7 +46,7 @@ def add_member(
     db: Session, actor: User, workspace_id: uuid.UUID, *, email: str, role: WorkspaceRole
 ) -> MemberView:
     actor_role = access.require_workspace_role(db, actor, workspace_id, WorkspaceRole.ADMIN)
-    _check_can_grant(actor_role, role)
+    check_can_grant(actor_role, role)
     target = db.scalar(select(User).where(User.email == email.strip().lower()))
     if target is None:
         raise NotFoundError("No account with that email. Ask them to sign up first.")
@@ -85,7 +85,7 @@ def change_role(
     db: Session, actor: User, workspace_id: uuid.UUID, user_id: uuid.UUID, role: WorkspaceRole
 ) -> MemberView:
     actor_role = access.require_workspace_role(db, actor, workspace_id, WorkspaceRole.ADMIN)
-    _check_can_grant(actor_role, role)
+    check_can_grant(actor_role, role)
     row = _member_row(db, workspace_id, user_id)
     if row.role == WorkspaceRole.OWNER:
         raise PermissionDenied("The owner's role cannot be changed")

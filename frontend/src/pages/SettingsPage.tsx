@@ -5,7 +5,7 @@ import { useResource } from "../hooks/useResource";
 import { useAgents, useProjects } from "../hooks/useWorkspaceData";
 import { api, ApiError } from "../services/api";
 import { serverOrigin } from "../services/endpoints";
-import type { Agent, Host } from "../types/api";
+import type { Agent, Host, WorkspaceInvite } from "../types/api";
 
 function TokenReveal({ agent, token, onClose }: { agent: string; token: string; onClose: () => void }) {
   const server = serverOrigin();
@@ -231,6 +231,204 @@ function Credentials({
   );
 }
 
+function inviteState(inv: WorkspaceInvite): { label: string; active: boolean } {
+  if (inv.revoked_at) return { label: "Revoked", active: false };
+  if (Date.parse(inv.expires_at) <= Date.now()) return { label: "Expired", active: false };
+  if (inv.max_uses !== null && inv.uses_count >= inv.max_uses) return { label: "Limit reached", active: false };
+  return { label: "Active", active: true };
+}
+
+function InviteRevealModal({
+  workspaceName,
+  invite,
+  token,
+  onClose,
+}: {
+  workspaceName: string;
+  invite: WorkspaceInvite;
+  token: string;
+  onClose: () => void;
+}) {
+  const [copiedMsg, setCopiedMsg] = useState(false);
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const url = `${origin}/invite/${token}`;
+  const note = `Join ${workspaceName} on ClaudeBridge as ${invite.role}: ${url}`;
+
+  function copyMessage() {
+    void navigator.clipboard?.writeText(note);
+    setCopiedMsg(true);
+    window.setTimeout(() => setCopiedMsg(false), 1600);
+  }
+
+  return (
+    <Modal open title="Shareable invite link" onClose={onClose} footer={<Button variant="primary" onClick={onClose}>Done</Button>}>
+      <p className="text-sm text-muted">
+        Anyone with this link can join <span className="font-medium text-ink">{workspaceName}</span> as{" "}
+        <Tag>{invite.role}</Tag>. Save or share it now—for security, the full URL isn't shown again after closing.
+      </p>
+      <CopyBox value={url} label="Invite link" />
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+        <span>
+          Expires {new Date(invite.expires_at).toLocaleString()}
+          {invite.max_uses !== null ? ` · Max ${invite.max_uses} use${invite.max_uses === 1 ? "" : "s"}` : " · Unlimited uses"}
+          {invite.allowed_domain ? ` · @${invite.allowed_domain} only` : ""}
+        </span>
+        <Button size="sm" variant="secondary" onClick={copyMessage}>
+          {copiedMsg ? "Copied message" : "Copy invite message"}
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+function ShareableInvites() {
+  const { workspace } = useWorkspace();
+  const invites = useResource(
+    useCallback(async () => {
+      try {
+        return await api.workspaceInvites(workspace.id);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return [] as WorkspaceInvite[];
+        throw err;
+      }
+    }, [workspace.id]),
+    [workspace.id],
+    ["workspace."],
+  );
+  const [role, setRole] = useState("member");
+  const [hours, setHours] = useState("168");
+  const [maxUses, setMaxUses] = useState("5");
+  const [label, setLabel] = useState("");
+  const [domain, setDomain] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<{ invite: WorkspaceInvite; token: string } | null>(null);
+
+  async function generate(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await api.createWorkspaceInvite(workspace.id, {
+        role,
+        expires_in_hours: Number(hours),
+        max_uses: maxUses ? Number(maxUses) : null,
+        ...(label.trim() ? { label: label.trim() } : {}),
+        ...(domain.trim() ? { allowed_domain: domain.trim() } : {}),
+      });
+      setCreated(res);
+      setLabel("");
+      setDomain("");
+      await invites.refetch();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not create invite link");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke(id: string) {
+    setError(null);
+    try {
+      await api.revokeWorkspaceInvite(workspace.id, id);
+      await invites.refetch();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not revoke invite link");
+    }
+  }
+
+  const list = invites.data ?? [];
+  return (
+    <div className="space-y-4 border-t border-white/10 pt-4">
+      <div className="space-y-1">
+        <h3 className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted">Shareable invite links</h3>
+        <p className="text-xs text-faint">Teammates can create an account or sign in directly from the link.</p>
+      </div>
+
+      <form onSubmit={generate} aria-label="Create invite link" className="grid gap-3 sm:grid-cols-3">
+        <Field label="Invite role">
+          {(id) => (
+            <Select id={id} value={role} onChange={(e) => setRole(e.target.value)}>
+              {(workspace.role === "owner" ? ["admin", "member", "viewer"] : ["member", "viewer"]).map((r) => (
+                <option key={r} value={r} className="bg-surface text-ink">{r}</option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <Field label="Expires in">
+          {(id) => (
+            <Select id={id} value={hours} onChange={(e) => setHours(e.target.value)}>
+              <option value="1" className="bg-surface text-ink">1 hour</option>
+              <option value="24" className="bg-surface text-ink">24 hours</option>
+              <option value="168" className="bg-surface text-ink">7 days</option>
+              <option value="720" className="bg-surface text-ink">30 days</option>
+            </Select>
+          )}
+        </Field>
+        <Field label="Max uses">
+          {(id) => (
+            <Select id={id} value={maxUses} onChange={(e) => setMaxUses(e.target.value)}>
+              <option value="1" className="bg-surface text-ink">Single-use (1)</option>
+              <option value="5" className="bg-surface text-ink">5 uses</option>
+              <option value="25" className="bg-surface text-ink">25 uses</option>
+              <option value="" className="bg-surface text-ink">Unlimited</option>
+            </Select>
+          )}
+        </Field>
+        <Field label="Label (optional)">
+          {(id) => <Input id={id} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Frontend team" maxLength={80} />}
+        </Field>
+        <Field label="Domain lock (optional)">
+          {(id) => <Input id={id} value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="company.com" maxLength={253} />}
+        </Field>
+        <div className="flex items-end">
+          <Button type="submit" variant="secondary" className="w-full" disabled={busy}>
+            {busy ? "Generating…" : "Generate link"}
+          </Button>
+        </div>
+      </form>
+
+      {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+
+      {list.length > 0 && (
+        <ul className="divide-y divide-white/10" aria-label="Invite links">
+          {list.map((inv) => {
+            const st = inviteState(inv);
+            return (
+              <li key={inv.id} className="liquid-row flex flex-wrap items-center justify-between gap-2 rounded-lg px-2 py-2.5">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-sm font-medium text-ink">{inv.label || `${inv.token_prefix}…`}</span>
+                    <Tag>{inv.role}</Tag>
+                    {inv.allowed_domain && <Tag>@{inv.allowed_domain}</Tag>}
+                  </div>
+                  <p className="text-xs text-muted">
+                    {inv.uses_count}{inv.max_uses !== null ? `/${inv.max_uses}` : ""} used · {st.label} · expires {new Date(inv.expires_at).toLocaleDateString()}
+                  </p>
+                </div>
+                {st.active && (
+                  <Button size="sm" variant="danger" aria-label={`Revoke invite ${inv.label || inv.token_prefix}`} onClick={() => void revoke(inv.id)}>
+                    Revoke
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {created && (
+        <InviteRevealModal
+          workspaceName={workspace.name}
+          invite={created.invite}
+          token={created.token}
+          onClose={() => setCreated(null)}
+        />
+      )}
+    </div>
+  );
+}
+
 function Team() {
   const { workspace } = useWorkspace();
   const members = useResource(useCallback(() => api.members(workspace.id), [workspace.id]), [workspace.id], ["workspace."]);
@@ -304,6 +502,7 @@ function Team() {
         <p className="text-xs text-faint">Only workspace owners and admins can add people.</p>
       )}
       {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+      {canManage && <ShareableInvites />}
     </div>
   );
 }

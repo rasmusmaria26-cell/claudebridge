@@ -41,16 +41,24 @@ def signup(body: SignupRequest, db: DbSession) -> SignupResponse:
     s = get_settings()
     if not s.signup_enabled:
         raise PermissionDenied("Sign-ups are disabled on this server", code="signup_disabled")
-    if s.signup_invite_code and not secrets.compare_digest(
-        (body.invite_code or "").encode(), s.signup_invite_code.encode()
+    if (
+        not body.workspace_invite_token
+        and s.signup_invite_code
+        and not secrets.compare_digest(
+            (body.invite_code or "").encode(), s.signup_invite_code.encode()
+        )
     ):
         raise PermissionDenied("A valid invite code is required", code="invalid_invite_code")
-    user, ws = auth_service.signup(
-        db, email=body.email, password=body.password, display_name=body.display_name
+    user, ws, role = auth_service.signup(
+        db,
+        email=body.email,
+        password=body.password,
+        display_name=body.display_name,
+        workspace_invite_token=body.workspace_invite_token,
     )
     return SignupResponse(
         user=UserOut(id=user.id, email=user.email, display_name=user.display_name),
-        workspace=WorkspaceOut(id=ws.id, name=ws.name, role="owner"),
+        workspace=WorkspaceOut(id=ws.id, name=ws.name, role=role.value),
     )
 
 

@@ -25,6 +25,10 @@ import type {
   TokenResponse,
   Workflow,
   WorkflowDetail,
+  Workspace,
+  WorkspaceInvite,
+  WorkspaceInviteCreated,
+  WorkspaceInvitePreview,
 } from "../types/api";
 import { mockRequest } from "../mock/handler";
 import { apiBaseUrl, isMock } from "./endpoints";
@@ -154,8 +158,8 @@ const post = <T>(path: string, body?: unknown) => request<T>("POST", path, { bod
 export const api = {
   // auth
   authConfig: () => request<AuthConfig>("GET", "/auth/config", { auth: false }),
-  signup: (email: string, password: string, display_name: string, invite_code?: string) =>
-    request<unknown>("POST", "/auth/signup", { body: { email, password, display_name, invite_code }, auth: false }),
+  signup: (email: string, password: string, display_name: string, invite_code?: string, workspace_invite_token?: string) =>
+    request<unknown>("POST", "/auth/signup", { body: { email, password, display_name, invite_code, workspace_invite_token }, auth: false }),
   login: (email: string, password: string) =>
     request<TokenResponse>("POST", "/auth/login", { body: { email, password }, auth: false }),
   logout: (refresh_token: string) => request<void>("POST", "/auth/logout", { body: { refresh_token }, auth: false }),
@@ -168,7 +172,7 @@ export const api = {
   messages: (workspace_id: string, q: { agent_id?: string; project_id?: string; cursor?: string; limit?: number } = {}) =>
     get<Page<Message>>("/messages", { workspace_id, ...q }),
 
-  // team
+  // team & invites
   members: (workspace_id: string) => get<Member[]>(`/workspaces/${workspace_id}/members`),
   addMember: (workspace_id: string, email: string, role: string) =>
     post<Member>(`/workspaces/${workspace_id}/members`, { email, role }),
@@ -176,6 +180,15 @@ export const api = {
     request<Member>("PATCH", `/workspaces/${workspace_id}/members/${user_id}`, { body: { role } }),
   removeMember: (workspace_id: string, user_id: string) =>
     request<void>("DELETE", `/workspaces/${workspace_id}/members/${user_id}`),
+  workspaceInvites: (workspace_id: string) => get<WorkspaceInvite[]>(`/workspaces/${workspace_id}/invites`),
+  createWorkspaceInvite: (
+    workspace_id: string,
+    b: { role: string; expires_in_hours?: number; max_uses?: number | null; label?: string; allowed_domain?: string },
+  ) => post<WorkspaceInviteCreated>(`/workspaces/${workspace_id}/invites`, b),
+  revokeWorkspaceInvite: (workspace_id: string, invite_id: string) =>
+    request<void>("DELETE", `/workspaces/${workspace_id}/invites/${invite_id}`),
+  previewInvite: (token: string) => request<WorkspaceInvitePreview>("GET", `/invites/${encodeURIComponent(token)}`, { auth: false }),
+  acceptInvite: (token: string) => post<Workspace>(`/invites/${encodeURIComponent(token)}/accept`, {}),
 
   // agents & hosts
   agents: (workspace_id: string) => get<Agent[]>("/agents", { workspace_id }),

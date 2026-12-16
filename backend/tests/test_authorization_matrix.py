@@ -26,6 +26,7 @@ PUBLIC = {
     ("POST", "/auth/refresh"),
     ("POST", "/auth/logout"),
     ("GET", "/auth/config"),
+    ("GET", "/invites/{token}"),
 }
 
 
@@ -262,6 +263,10 @@ PROBES = [
         write=True,
     ),
     P("DELETE", "/workspaces/{workspace_id}/members/{owner_user_id}", write=True),
+    P("GET", "/workspaces/{workspace_id}/invites", viewer_status=403),
+    P("POST", "/workspaces/{workspace_id}/invites", {"role": "member"}, write=True),
+    P("DELETE", "/workspaces/{workspace_id}/invites/{invite_id}", write=True),
+    P("POST", "/invites/{probe_invite_token}/accept", viewer_status=404),
     # auth (self)
     P("GET", "/auth/me", self_ok=True),
 ]
@@ -368,6 +373,11 @@ def worlds(client, db):
         headers=a.user_headers,
         json={"workspace_id": a.workspace_id, "name": "host-a"},
     ).json()
+    invite_reg = client.post(
+        f"{API}/workspaces/{a.workspace_id}/invites",
+        headers=a.user_headers,
+        json={"role": "member", "label": "classified-invite"},
+    ).json()
     ids = {
         "future_time": future,
         "scheduled_id": sched["id"],
@@ -379,6 +389,8 @@ def worlds(client, db):
         "alpha_id": alpha.id,
         "beta_id": beta.id,
         "host_id": host_reg["host"]["id"],
+        "invite_id": invite_reg["invite"]["id"],
+        "probe_invite_token": "cbwi_nonexistent_probe_token",
         "task_id": task["id"],
         "runner_task_id": runner_task["id"],
         "message_id": message["message_id"],
@@ -393,6 +405,7 @@ def worlds(client, db):
         *ids.values(),
         alpha.token,
         beta.token,
+        invite_reg["token"],
         "classified-message-body",
         "classified-channel-text",
         "classified-memory-body",

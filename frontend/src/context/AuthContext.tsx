@@ -9,7 +9,7 @@ interface AuthValue {
   status: Status;
   me: Me | null;
   login: (email: string, password: string) => Promise<void>;
-  signup: (email: string, password: string, displayName: string, inviteCode?: string) => Promise<void>;
+  signup: (email: string, password: string, displayName: string, inviteCode?: string, workspaceInviteToken?: string) => Promise<void>;
   logout: () => Promise<void>;
   reloadMe: () => Promise<void>;
 }
@@ -68,8 +68,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         tokenStore.set(await api.login(email, password));
         await loadMe();
       },
-      signup: async (email, password, displayName, inviteCode) => {
-        await api.signup(email, password, displayName, inviteCode);
+      signup: async (email, password, displayName, inviteCode, workspaceInviteToken) => {
+        await api.signup(email, password, displayName, inviteCode, workspaceInviteToken);
         tokenStore.set(await api.login(email, password));
         await loadMe();
       },

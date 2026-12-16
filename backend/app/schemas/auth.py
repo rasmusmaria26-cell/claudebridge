@@ -8,6 +8,7 @@ class SignupRequest(BaseModel):
     password: str = Field(min_length=12, max_length=128)
     display_name: str = Field(min_length=1, max_length=120)
     invite_code: str | None = Field(default=None, max_length=200)
+    workspace_invite_token: str | None = Field(default=None, max_length=256)
 
 
 class LoginRequest(BaseModel):

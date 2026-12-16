@@ -6,6 +6,7 @@ from app.models.identity import (
     RefreshToken,
     User,
     Workspace,
+    WorkspaceInvite,
     WorkspaceMember,
 )
 from app.models.knowledge import Decision, Memory
@@ -45,6 +46,7 @@ __all__ = [
     "TaskResult",
     "User",
     "Workspace",
+    "WorkspaceInvite",
     "Workflow",
     "WorkflowStep",
     "WorkspaceMember",

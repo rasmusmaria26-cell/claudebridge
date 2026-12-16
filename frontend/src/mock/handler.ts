@@ -27,6 +27,27 @@ export async function mockRequest(method: string, path: string, query?: Q, body?
       const proj = mockProjects.find((x) => x.id === m![1]) ?? mockProjects[0];
       return { project: proj, provisioned: [] };
     }
+    if (method === "POST" && (m = p.match(/^\/workspaces\/[^/]+\/invites$/))) {
+      const b = (body as Record<string, unknown>) ?? {};
+      return {
+        invite: {
+          id: "inv-demo",
+          workspace_id: mockMe.workspaces[0].id,
+          label: (b.label as string) || null,
+          role: (b.role as string) || "member",
+          allowed_domain: (b.allowed_domain as string) || null,
+          token_prefix: "cbwi_demo_00",
+          max_uses: (b.max_uses as number | null) ?? null,
+          uses_count: 0,
+          expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+          last_used_at: null,
+          revoked_at: null,
+          created_at: new Date().toISOString(),
+          created_by_name: mockMe.user.display_name,
+        },
+        token: "cbwi_demo_invite_token_not_real",
+      };
+    }
     return undefined;
   }
   if (p === "/auth/config") return { signup_enabled: false, invite_code_required: false };
@@ -58,6 +79,7 @@ export async function mockRequest(method: string, path: string, query?: Q, body?
   }
   if (p === "/workflows") return { items: mockWorkflows.filter((w) => !query?.project_id || w.project_id === query.project_id) };
   if ((m = p.match(/^\/workspaces\/[^/]+\/members$/))) return mockMembers;
+  if ((m = p.match(/^\/workspaces\/[^/]+\/invites$/))) return [];
   if ((m = p.match(/^\/projects\/([^/]+)\/members$/))) return mockAgents.slice(0, 5).map((agent) => ({ agent, permissions: agent.role === "reviewer" ? { can_review: true } : {} }));
   if ((m = p.match(/^\/projects\/([^/]+)\/decisions$/))) return mockDecisions.filter((d) => d.project_id === m![1]);
   if ((m = p.match(/^\/projects\/([^/]+)\/context$/))) {

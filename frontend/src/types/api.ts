@@ -75,6 +75,32 @@ export interface Member {
   display_name: string;
   role: "owner" | "admin" | "member" | "viewer";
 }
+export interface WorkspaceInvite {
+  id: string;
+  workspace_id: string;
+  label: string | null;
+  role: "owner" | "admin" | "member" | "viewer";
+  allowed_domain: string | null;
+  token_prefix: string;
+  max_uses: number | null;
+  uses_count: number;
+  expires_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  created_by_name: string | null;
+}
+export interface WorkspaceInviteCreated {
+  invite: WorkspaceInvite;
+  token: string;
+}
+export interface WorkspaceInvitePreview {
+  workspace_name: string;
+  role: "owner" | "admin" | "member" | "viewer";
+  inviter_name: string | null;
+  allowed_domain: string | null;
+  expires_at: string;
+}
 export interface Me {
   user: User;
   workspaces: Workspace[];

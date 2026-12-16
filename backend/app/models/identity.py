@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -145,3 +145,28 @@ class RefreshToken(Base):
     created_at: Mapped[created_ts]
     expires_at: Mapped[datetime] = tstz(nullable=False)
     revoked_at: Mapped[datetime | None] = tstz()
+
+
+class WorkspaceInvite(Base):
+    """Shareable workspace invite link. Only a SHA-256 hash of the token is stored."""
+
+    __tablename__ = "workspace_invites"
+
+    id: Mapped[uuid_pk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    label: Mapped[str | None] = mapped_column(String(80))
+    role: Mapped[WorkspaceRole] = enum_col(WorkspaceRole, "workspace_role")
+    allowed_domain: Mapped[str | None] = mapped_column(String(253))
+    token_prefix: Mapped[str] = mapped_column(String(16))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    max_uses: Mapped[int | None] = mapped_column(Integer)
+    uses_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    expires_at: Mapped[datetime] = tstz(nullable=False)
+    last_used_at: Mapped[datetime | None] = tstz()
+    revoked_at: Mapped[datetime | None] = tstz()
+    created_at: Mapped[created_ts]

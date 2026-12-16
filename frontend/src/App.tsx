@@ -6,6 +6,7 @@ import AppShell from "./layouts/AppShell";
 import ActivityPage from "./pages/ActivityPage";
 import AgentsPage from "./pages/AgentsPage";
 import ApprovalsPage from "./pages/ApprovalsPage";
+import InvitePage from "./pages/InvitePage";
 import LoginPage from "./pages/LoginPage";
 import MessagesPage from "./pages/MessagesPage";
 import OverviewPage from "./pages/OverviewPage";
@@ -46,6 +47,8 @@ export default function App({ socketOptions }: { socketOptions?: Partial<Realtim
       <div className="relative z-10 min-h-full">
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/invite/:token" element={<InvitePage />} />
+          <Route path="/invite" element={<InvitePage />} />
           <Route element={<Protected socketOptions={socketOptions} />}>
             <Route index element={<OverviewPage />} />
             <Route path="agents" element={<AgentsPage />} />

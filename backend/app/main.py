@@ -12,6 +12,7 @@ from app.api import (
     dashboard,
     health,
     hosts,
+    invites,
     memory,
     messages,
     metrics,
@@ -86,6 +87,7 @@ def create_app() -> FastAPI:
         approvals,
         metrics,
         workspaces,
+        invites,
         dashboard,
         ws,
     ):

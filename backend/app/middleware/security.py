@@ -109,7 +109,7 @@ class SecurityMiddleware:
             return None
         ip = self._client_ip(scope)
         checks: list[tuple[Rule, str]] = [(self.rules["ip"], ip)]
-        if method == "POST" and path in _AUTH_PATHS:
+        if (method == "POST" and path in _AUTH_PATHS) or path.startswith("/api/v1/invites/"):
             checks.append((self.rules["auth"], ip))
         elif method == "POST" and path == "/api/v1/agents/register":
             checks.append((self.rules["register"], self._principal_key(scope, ip)))
