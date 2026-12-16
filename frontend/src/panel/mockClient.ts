@@ -1,6 +1,6 @@
 import { isBlocking } from "../components/ci";
-import { mockAgents, mockApprovals, mockHosts, mockMessages, mockProjects, mockTaskDetail, mockTasks } from "../mock/data";
-import type { Overview, Project, Task, WorkspaceInvite } from "../types/api";
+import { mockActivity, mockAgents, mockApprovals, mockDecisions, mockHosts, mockMemory, mockMessages, mockProjects, mockTaskDetail, mockTasks } from "../mock/data";
+import type { Decision, MemoryEntry, Overview, Project, Task, WorkspaceInvite } from "../types/api";
 import { toolKeyOf } from "../lib/tools";
 import { handleOfName, newIdempotencyKey, type Channel, type ChannelMessage, type Directory, type Mention, type MessagesPage, type Participant, type Reaction, type Reminder, type Scheduled, type Snippet } from "./chatTypes";
 import { PanelError, type Session } from "./client";
@@ -49,6 +49,8 @@ const reminderStore: Reminder[] = [];
 /** message id -> reactions in first-use order; `by` holds display names (the signed-in mock user is ME.name). */
 const reactionStore = new Map<string, { emoji: string; by: string[] }[]>();
 const inviteStore: WorkspaceInvite[] = [];
+const memoryStore: MemoryEntry[] = [...mockMemory];
+const decisionStore: Decision[] = [...mockDecisions];
 const reactionsFor = (messageId: string): Reaction[] =>
   (reactionStore.get(messageId) ?? []).map((r) => ({ emoji: r.emoji, count: r.by.length, reacted_by_me: r.by.includes(ME.name), by: r.by.slice(0, 10) }));
 const scheduledStore: Scheduled[] = [];
@@ -620,6 +622,59 @@ export const mockClient = {
         };
       case "cb.joinInvite":
         return session;
+      case "cb.memorySearch": {
+        const b = (input as { q?: string; projectId?: string; category?: string }) ?? {};
+        const ql = (b.q ?? "").trim().toLowerCase();
+        return memoryStore.filter((m) => {
+          if (b.projectId && m.project_id !== b.projectId) return false;
+          if (b.category && m.category !== b.category) return false;
+          if (ql && !m.title.toLowerCase().includes(ql) && !m.content.toLowerCase().includes(ql)) return false;
+          return true;
+        });
+      }
+      case "cb.createMemory": {
+        needWrite("save project memory");
+        const b = input as { projectId: string; category: MemoryEntry["category"]; title: string; content: string };
+        const entry: MemoryEntry = {
+          id: `mem-${Date.now()}`,
+          project_id: b.projectId,
+          category: b.category,
+          title: b.title,
+          content: b.content,
+          metadata: {},
+          version: 1,
+          is_current: true,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        memoryStore.unshift(entry);
+        return entry;
+      }
+      case "cb.projectContext": {
+        const { projectId } = input as { projectId: string };
+        const p = mockProjects.find((x) => x.id === projectId) ?? mockProjects[0];
+        return { project: p, sections: {}, approved_decisions: decisionStore.filter((d) => d.project_id === p.id && d.status === "approved"), task_counts: {} };
+      }
+      case "cb.projectDecisions": {
+        const { projectId } = input as { projectId: string };
+        return decisionStore.filter((d) => d.project_id === projectId);
+      }
+      case "cb.decideDecision": {
+        needWrite("decide technical decisions");
+        const b = input as { decisionId: string; decision: "approve" | "reject" };
+        const d = decisionStore.find((x) => x.id === b.decisionId);
+        if (d) d.status = b.decision === "approve" ? "approved" : "rejected";
+        return d;
+      }
+      case "cb.activity": {
+        const b = (input as { resourceType?: string; actionPrefix?: string }) ?? {};
+        const items = mockActivity.filter((a) => {
+          if (b.resourceType && a.resource_type !== b.resourceType) return false;
+          if (b.actionPrefix && !a.action.startsWith(b.actionPrefix)) return false;
+          return true;
+        });
+        return { items, next_cursor: null };
+      }
       case "cb.setPreview":
         return (session = { ...session, previewManager: !!(input as { on: boolean }).on });
       default:

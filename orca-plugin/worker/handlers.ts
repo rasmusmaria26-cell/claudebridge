@@ -27,9 +27,14 @@ import {
   parsePinMessageInput,
   parseSendChannelMessageInput,
   parseCreateProjectInput,
+  parseActivityInput,
   parseCreateInviteInput,
+  parseCreateMemoryInput,
+  parseDecideDecisionInput,
   parseJoinInviteInput,
+  parseMemorySearchInput,
   parsePreviewInviteInput,
+  parseProjectIdInput,
   parseProvisionAgentsInput,
   requireBool,
   requireObject,
@@ -409,6 +414,50 @@ export function createHandlers(deps: Deps) {
     "cb.decisions": async () => {
       const ws = await needWorkspace();
       return upstream.get(`/memory/search?workspace_id=${ws}&category=technical_decision&limit=10`);
+    },
+
+    "cb.memorySearch": async (input) => {
+      const r = parseMemorySearchInput(input);
+      const ws = await needWorkspace();
+      const qs = new URLSearchParams({ workspace_id: ws, limit: String(r.limit) });
+      if (r.q) qs.set("q", r.q);
+      if (r.projectId) qs.set("project_id", r.projectId);
+      if (r.category) qs.set("category", r.category);
+      return upstream.get(`/memory/search?${qs}`);
+    },
+
+    "cb.createMemory": async (input) => {
+      const body = parseCreateMemoryInput(input);
+      await assertWritable("save project memory");
+      return upstream.post("/memory", body);
+    },
+
+    "cb.projectContext": async (input) => {
+      const r = parseProjectIdInput(input);
+      await needWorkspace();
+      return upstream.get(`/projects/${r.projectId}/context`);
+    },
+
+    "cb.projectDecisions": async (input) => {
+      const r = parseProjectIdInput(input);
+      await needWorkspace();
+      return upstream.get(`/projects/${r.projectId}/decisions`);
+    },
+
+    "cb.decideDecision": async (input) => {
+      const r = parseDecideDecisionInput(input);
+      await assertWritable("decide technical decisions");
+      return upstream.post(`/decisions/${r.decisionId}/${r.decision}`, {});
+    },
+
+    "cb.activity": async (input) => {
+      const r = parseActivityInput(input);
+      const ws = await needWorkspace();
+      const qs = new URLSearchParams({ workspace_id: ws, limit: String(r.limit) });
+      if (r.resourceType) qs.set("resource_type", r.resourceType);
+      if (r.actionPrefix) qs.set("action_prefix", r.actionPrefix);
+      if (r.cursor) qs.set("cursor", r.cursor);
+      return upstream.get(`/activity?${qs}`);
     },
 
     "cb.messages": async (input) => {

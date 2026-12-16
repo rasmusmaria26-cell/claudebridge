@@ -11,6 +11,7 @@ export default function ProjectsView({
   onSelectProject,
   onNewProject,
   onProvisionProject,
+  onOpenMemory,
 }: {
   projects: Project[];
   tasks: Task[];
@@ -19,6 +20,7 @@ export default function ProjectsView({
   onSelectProject: (projectId: string) => void;
   onNewProject?: () => void;
   onProvisionProject?: (projectId: string) => void;
+  onOpenMemory?: (projectId: string) => void;
 }) {
   const counts = useMemo(() => {
     const m = new Map<string, { total: number; active: number }>();
@@ -83,11 +85,18 @@ export default function ProjectsView({
                     <path d="m9 18 6-6-6-6" />
                   </svg>
                 </button>
-                {writable && hasCommanders && onProvisionProject && (
-                  <div className="flex justify-end border-t border-line/70 pt-1.5">
-                    <SmallButton onClick={() => onProvisionProject(p.id)}>
-                      {orch ? "Provision sub-agents" : "Set orchestrator"}
-                    </SmallButton>
+                {(onOpenMemory || (writable && hasCommanders && onProvisionProject)) && (
+                  <div className="flex flex-wrap justify-end gap-1.5 border-t border-line/70 pt-1.5">
+                    {onOpenMemory && (
+                      <SmallButton onClick={() => onOpenMemory(p.id)}>
+                        Memory
+                      </SmallButton>
+                    )}
+                    {writable && hasCommanders && onProvisionProject && (
+                      <SmallButton onClick={() => onProvisionProject(p.id)}>
+                        {orch ? "Provision sub-agents" : "Set orchestrator"}
+                      </SmallButton>
+                    )}
                   </div>
                 )}
               </li>

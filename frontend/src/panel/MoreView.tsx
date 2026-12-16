@@ -47,6 +47,8 @@ export default function MoreView({
   multiWorkspace,
   reminders,
   onOpenProjects,
+  onOpenMemory,
+  onOpenActivity,
   onOpenMessages,
   onOpenApprovals,
   onOpenHosts,
@@ -65,6 +67,8 @@ export default function MoreView({
   /** The reminders section, when there are reminders. */
   reminders?: ReactNode;
   onOpenProjects: () => void;
+  onOpenMemory?: () => void;
+  onOpenActivity?: () => void;
   onOpenMessages: () => void;
   onOpenApprovals: () => void;
   onOpenHosts?: () => void;
@@ -88,6 +92,20 @@ export default function MoreView({
           badge={projectCount}
           onClick={onOpenProjects}
         />
+        {onOpenMemory && (
+          <MenuRow
+            title="Memory & decisions"
+            subtitle="Search project context and approve decisions"
+            onClick={onOpenMemory}
+          />
+        )}
+        {onOpenActivity && (
+          <MenuRow
+            title="Activity log"
+            subtitle="Audit timeline across agents and teammates"
+            onClick={onOpenActivity}
+          />
+        )}
         <MenuRow
           title="Messages to bots"
           subtitle="Read messages delivered to your agents"

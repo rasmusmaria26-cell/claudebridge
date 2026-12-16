@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import BrandMark from "../components/BrandMark";
 import { Dot, Pill, toneFor } from "../components/ui";
 import type { Agent, Approval, Host, Message, Overview, Project, Task, WorkspaceInvite } from "../types/api";
+import ActivityView from "./ActivityView";
 import ApprovalsView from "./ApprovalsView";
 import BotMessages from "./BotMessages";
 import { agentInfoMap, presenceMap } from "./chatParts";
@@ -12,6 +13,7 @@ import ContextBadge from "./ContextBadge";
 import HostRunnersView from "./HostRunnersView";
 import { InvitesView, JoinInviteView } from "./InvitesView";
 import LiveAgents from "./LiveAgents";
+import MemoryView from "./MemoryView";
 import MoreView from "./MoreView";
 import NeedsReview, { canReview } from "./NeedsReview";
 import NewChannelView from "./NewChannelView";
@@ -45,6 +47,8 @@ type Route =
   | { kind: "hosts" }
   | { kind: "invites" }
   | { kind: "join-invite" }
+  | { kind: "memory"; projectId?: string }
+  | { kind: "activity" }
   | { kind: "messages" }
   | { kind: "approvals" }
   | { kind: "projects" }
@@ -97,7 +101,7 @@ export default function PanelApp() {
   const directory = useResource<Directory>("cb.directory", needDirectory, key, 0);
   const needTasks = active && (tab === "tasks" || route?.kind === "projects" || route?.kind === "new-task");
   const needProjects =
-    active && (tab === "tasks" || tab === "more" || route?.kind === "projects" || route?.kind === "chat-new" || route?.kind === "new-task" || route?.kind === "task" || route?.kind === "provision");
+    active && (tab === "tasks" || tab === "more" || route?.kind === "projects" || route?.kind === "memory" || route?.kind === "chat-new" || route?.kind === "new-task" || route?.kind === "task" || route?.kind === "provision");
   const needMessages = active && (tab === "more" || route?.kind === "messages");
   const needApprovals = active && (tab === "pulse" || tab === "more" || route?.kind === "approvals");
   const needHosts = active && route?.kind === "hosts";
@@ -290,6 +294,7 @@ export default function PanelApp() {
             }}
             onNewProject={() => setRoute({ kind: "new-project" })}
             onProvisionProject={(projectId) => setRoute({ kind: "provision", projectId })}
+            onOpenMemory={(projectId) => setRoute({ kind: "memory", projectId })}
           />
         ) : (
           <div className="panel-card rounded-xl p-3">
@@ -428,6 +433,27 @@ export default function PanelApp() {
         }}
       />
     );
+  } else if (route?.kind === "memory") {
+    body = (
+      <MemoryView
+        projects={projectList}
+        agents={agentList}
+        role={session.role}
+        previewManager={session.previewManager}
+        initialProjectId={route.projectId}
+        refreshKey={tick}
+        onBack={() => setRoute(null)}
+        onChanged={bump}
+      />
+    );
+  } else if (route?.kind === "activity") {
+    body = (
+      <ActivityView
+        agents={agentList}
+        refreshKey={tick}
+        onBack={() => setRoute(null)}
+      />
+    );
   } else if (route?.kind === "messages") {
     body = (
       <div className="min-w-0 space-y-2.5">
@@ -508,6 +534,8 @@ export default function PanelApp() {
       <MoreView
         projectCount={projects.data ? projectList.length : undefined}
         onOpenProjects={() => setRoute({ kind: "projects" })}
+        onOpenMemory={() => setRoute({ kind: "memory" })}
+        onOpenActivity={() => setRoute({ kind: "activity" })}
         messageCount={messages.data ? messageList.length : undefined}
         pendingApprovals={approvalList.length}
         role={session.role}

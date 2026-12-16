@@ -5,9 +5,12 @@ export type AllowedGet =
   | `/tasks?${string}`
   | `/tasks/${string}`
   | `/projects?${string}`
+  | `/projects/${string}/context`
+  | `/projects/${string}/decisions`
   | `/agents?${string}`
   | `/hosts?${string}`
   | `/overview?${string}`
+  | `/activity?${string}`
   | `/memory/search?${string}`
   | `/messages?${string}`
   | `/approvals?${string}`
@@ -33,6 +36,9 @@ export type AllowedPost =
   | `/invites/${string}/accept`
   | "/projects"
   | `/projects/${string}/provision-agents`
+  | "/memory"
+  | `/decisions/${string}/approve`
+  | `/decisions/${string}/reject`
   | "/tasks"
   | `/tasks/${string}/review`
   | `/tasks/${string}/retry`

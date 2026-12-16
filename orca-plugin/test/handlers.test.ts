@@ -51,6 +51,7 @@ describe("handlers", () => {
   it("registers exactly the typed handlers", () => {
     const { h } = setup();
     expect(Object.keys(h.handlers).sort()).toEqual([
+      "cb.activity",
       "cb.agents",
       "cb.approvals",
       "cb.cancelScheduledMessage",
@@ -59,10 +60,12 @@ describe("handlers", () => {
       "cb.context",
       "cb.createChannel",
       "cb.createInvite",
+      "cb.createMemory",
       "cb.createProject",
       "cb.createReminder",
       "cb.createTask",
       "cb.decideApproval",
+      "cb.decideDecision",
       "cb.decisions",
       "cb.deleteMessage",
       "cb.directory",
@@ -74,6 +77,7 @@ describe("handlers", () => {
       "cb.login",
       "cb.logout",
       "cb.markChannelRead",
+      "cb.memorySearch",
       "cb.messages",
       "cb.openDm",
       "cb.openFile",
@@ -81,6 +85,8 @@ describe("handlers", () => {
       "cb.ping",
       "cb.pinnedMessages",
       "cb.previewInvite",
+      "cb.projectContext",
+      "cb.projectDecisions",
       "cb.projects",
       "cb.provisionProjectAgents",
       "cb.pulse",

@@ -108,6 +108,10 @@ function optionalString(name: string, v: unknown, max: number, min = 0): string 
   return v === undefined || v === null || v === "" ? undefined : requireString(name, v, max, Math.max(min, 1));
 }
 
+function optionalUuid(name: string, v: unknown): string | undefined {
+  return v === undefined || v === null || v === "" ? undefined : requireUuid(name, v);
+}
+
 function uuidList(name: string, v: unknown): string[] {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v) || v.length > MAX_MEMBERS) throw invalid(`${name} must be a list of at most ${MAX_MEMBERS} ids`);
@@ -543,5 +547,79 @@ export function parseJoinInviteInput(input: unknown): JoinInviteInput {
     ...(email ? { email: email.trim() } : {}),
     ...(password ? { password } : {}),
     ...(displayName ? { displayName: displayName.trim() } : {}),
+  };
+}
+
+// ---- shared memory, decisions and activity ----
+
+const MEMORY_CATEGORIES = new Set(["project_context", "architecture", "discovery", "task_finding", "lesson_learned"]);
+
+export interface MemorySearchInput {
+  q?: string;
+  projectId?: string;
+  category?: string;
+  limit: number;
+}
+
+export function parseMemorySearchInput(input: unknown): MemorySearchInput {
+  const o = requireObject(input, ["q", "projectId", "category", "limit"]);
+  const q = optionalString("q", o.q, 200);
+  const projectId = optionalUuid("projectId", o.projectId);
+  const category = optionalString("category", o.category, 32);
+  if (category && !MEMORY_CATEGORIES.has(category)) throw invalid("invalid memory category");
+  const limit = o.limit === undefined || o.limit === null ? 20 : Number(o.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw invalid("limit must be 1-50");
+  return { ...(q ? { q } : {}), ...(projectId ? { projectId } : {}), ...(category ? { category } : {}), limit };
+}
+
+export interface CreateMemoryInput {
+  project_id: string;
+  category: string;
+  title: string;
+  content: string;
+}
+
+export function parseCreateMemoryInput(input: unknown): CreateMemoryInput {
+  const o = requireObject(input, ["projectId", "category", "title", "content"]);
+  const project_id = requireUuid("projectId", o.projectId);
+  const category = requireString("category", o.category, 32, 1);
+  if (!MEMORY_CATEGORIES.has(category)) throw invalid("invalid memory category");
+  const title = requireString("title", o.title, 300, 1).trim();
+  const content = requireString("content", o.content, 50_000, 1).trim();
+  if (!title || !content) throw invalid("title and content cannot be blank");
+  return { project_id, category, title, content };
+}
+
+export function parseProjectIdInput(input: unknown): { projectId: string } {
+  const o = requireObject(input, ["projectId"]);
+  return { projectId: requireUuid("projectId", o.projectId) };
+}
+
+export function parseDecideDecisionInput(input: unknown): { decisionId: string; decision: "approve" | "reject" } {
+  const o = requireObject(input, ["decisionId", "decision"]);
+  const decisionId = requireUuid("decisionId", o.decisionId);
+  if (o.decision !== "approve" && o.decision !== "reject") throw invalid("decision must be approve or reject");
+  return { decisionId, decision: o.decision };
+}
+
+export interface ActivityInput {
+  resourceType?: string;
+  actionPrefix?: string;
+  cursor?: string;
+  limit: number;
+}
+
+export function parseActivityInput(input: unknown): ActivityInput {
+  const o = requireObject(input, ["resourceType", "actionPrefix", "cursor", "limit"]);
+  const resourceType = optionalString("resourceType", o.resourceType, 40);
+  const actionPrefix = optionalString("actionPrefix", o.actionPrefix, 50);
+  const cursor = optionalString("cursor", o.cursor, MAX_CURSOR);
+  const limit = o.limit === undefined || o.limit === null ? 30 : Number(o.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw invalid("limit must be 1-100");
+  return {
+    ...(resourceType ? { resourceType } : {}),
+    ...(actionPrefix ? { actionPrefix } : {}),
+    ...(cursor ? { cursor } : {}),
+    limit,
   };
 }
