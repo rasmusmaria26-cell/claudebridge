@@ -131,3 +131,28 @@ textarea:focus-visible {
     transition: none;
   }
 }
+
+/* "Seen" eye: two quick blinks when a message is first seen. */
+@keyframes cb-eye-blink {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  15%,
+  45% {
+    transform: scaleY(0.08);
+  }
+  30%,
+  60% {
+    transform: scaleY(1);
+  }
+}
+.cb-eye-blink {
+  transform-origin: center;
+  animation: cb-eye-blink 1.1s ease-in-out 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cb-eye-blink {
+    animation: none;
+  }
+}

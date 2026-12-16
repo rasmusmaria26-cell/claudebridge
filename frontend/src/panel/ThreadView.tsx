@@ -73,49 +73,54 @@ function uniq(list: ChannelMessage[]): ChannelMessage[] {
   return out;
 }
 
-/** Readers grouped under the newest loaded message each has seen; at most the two newest groups. */
-export function receiptGroups(ordered: readonly ChannelMessage[], readers: readonly Reader[]): { messageId: string; readers: Reader[] }[] {
-  const groups = new Map<string, Reader[]>();
-  for (const r of readers) {
-    const seen = Date.parse(r.last_read_at);
-    if (!Number.isFinite(seen)) continue;
-    let anchor: ChannelMessage | undefined;
-    for (let i = ordered.length - 1; i >= 0; i--) {
-      if (Date.parse(ordered[i].created_at) <= seen) {
-        anchor = ordered[i];
-        break;
-      }
-    }
-    if (!anchor) continue;
-    groups.set(anchor.id, [...(groups.get(anchor.id) ?? []), r]);
-  }
-  const idx = new Map(ordered.map((m, i) => [m.id, i]));
-  return [...groups.entries()]
-    .map(([messageId, rs]) => ({ messageId, readers: rs }))
-    .sort((a, b) => (idx.get(b.messageId) ?? 0) - (idx.get(a.messageId) ?? 0))
-    .slice(0, 2);
+/** Who has seen a message: every other participant whose read cursor is at or after it. */
+export function seenBy(message: ChannelMessage, readers: readonly Reader[]): Reader[] {
+  const sent = Date.parse(message.created_at);
+  if (!Number.isFinite(sent)) return [];
+  return readers.filter((r) => {
+    const at = Date.parse(r.last_read_at);
+    return Number.isFinite(at) && at >= sent;
+  });
 }
 
-function Receipt({ readers }: { readers: Reader[] }) {
-  const [open, setOpen] = useState(false);
-  const names = readers.map((r) => r.name);
-  const compact = readers.length <= 2 ? names.join(", ") : String(readers.length);
+/**
+ * Delivery state of one of my messages, Teams style: a tick once it has reached the conversation, and an
+ * eye (which blinks when it first turns up) once someone has seen it. The names are only in the tooltip.
+ */
+export function MessageStatus({ readers }: { readers: Reader[] }) {
+  const seen = readers.length > 0;
+  const was = useRef(seen); // already seen when first shown: no blink
+  const [blink, setBlink] = useState(false);
+  useEffect(() => {
+    if (seen && !was.current) {
+      setBlink(true);
+      const t = setTimeout(() => setBlink(false), 1600);
+      was.current = true;
+      return () => clearTimeout(t);
+    }
+    was.current = seen;
+  }, [seen]);
+  const label = seen ? `Seen by ${readers.map((r) => r.name).join(", ")}` : "Sent";
   return (
-    <div data-receipt="true" className="w-full min-w-0 text-right">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={`Seen by ${names.join(", ")}`}
-        title={`Seen by ${names.join(", ")}`}
-        onClick={() => setOpen((v) => !v)}
-        className="max-w-full cursor-pointer truncate text-[9.5px] text-faint hover:text-muted"
-      >
-        Seen by {compact}
-      </button>
-      {open && readers.length > 2 && (
-        <p className="min-w-0 break-words text-[9.5px] text-faint [overflow-wrap:anywhere]">{names.join(", ")}</p>
+    <span
+      data-status={seen ? "seen" : "sent"}
+      data-blink={blink ? "true" : undefined}
+      role="img"
+      aria-label={label}
+      title={label}
+      className={`inline-flex h-3 w-3 shrink-0 items-center justify-center ${seen ? "text-accent" : "text-muted"}`}
+    >
+      {seen ? (
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={blink ? "cb-eye-blink" : undefined}>
+          <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" />
+          <circle cx="12" cy="12" r="3" fill="currentColor" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M5 13l4 4L19 7" />
+        </svg>
       )}
-    </div>
+    </span>
   );
 }
 
@@ -383,11 +388,6 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
     }
   }
 
-  const receipts = useMemo(() => {
-    const map = new Map<string, Reader[]>();
-    for (const g of receiptGroups(ordered, readers)) map.set(g.messageId, g.readers);
-    return map;
-  }, [ordered, readers]);
   const infos = useMemo(() => agentInfoMap(agents, directory), [agents, directory]);
   const peer = channel.kind === "dm" ? channel.dm_peer : null;
   const peerInfo = peer?.kind === "agent" ? infos.get(peer.id) : undefined;
@@ -541,7 +541,11 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                         {copied === m.id ? "Copied" : "Copy"}
                       </button>
                     </div>
-                    {receipts.get(m.id) && <Receipt readers={receipts.get(m.id) ?? []} />}
+                    {mine && (
+                      <div className="flex w-full min-w-0 justify-end pr-0.5">
+                        <MessageStatus readers={seenBy(m, readers)} />
+                      </div>
+                    )}
                   </div>
                 );
               })}

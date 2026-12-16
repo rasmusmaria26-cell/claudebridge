@@ -5,7 +5,7 @@ import type { Agent } from "../types/api";
 import type { Channel, ChannelMessage, Directory, Participant, Reader, Reminder, Scheduled, Snippet } from "./chatTypes";
 import { languageOf, looksLikeCode, parseFileRef, snippetRef, tomorrowNine } from "./chatTypes";
 import PanelApp from "./PanelApp";
-import { receiptGroups } from "./ThreadView";
+import { MessageStatus, seenBy } from "./ThreadView";
 
 const h = vi.hoisted(() => ({
   request: vi.fn(),
@@ -149,14 +149,11 @@ describe("snippet helpers", () => {
     expect(looksLikeCode("just a sentence")).toBe(false);
   });
 
-  it("anchors receipts at the newest message each reader has seen, newest two groups only", () => {
-    const ms = [message("a", PRIYA, "1", 30), message("b", PRIYA, "2", 20), message("c", PRIYA, "3", 10), message("d", PRIYA, "4", 1)];
+  it("counts a reader as having seen every message at or before their read cursor", () => {
+    const m = message("a", ME, "hi", 10);
     const r = (id: string, name: string, minAgo: number): Reader => ({ kind: "user", id, name, last_read_at: iso(minAgo) });
-    const groups = receiptGroups(ms, [r("x", "X", 0), r("y", "Y", 15), r("z", "Z", 25), r("w", "W", 40)]);
-    expect(groups.map((g) => [g.messageId, g.readers.map((x) => x.name)])).toEqual([
-      ["d", ["X"]],
-      ["b", ["Y"]],
-    ]);
+    expect(seenBy(m, [r("x", "X", 0), r("y", "Y", 15), r("z", "Z", 10)]).map((x) => x.name)).toEqual(["X", "Z"]);
+    expect(seenBy(m, [])).toEqual([]);
   });
 });
 
@@ -328,32 +325,49 @@ describe("typing indicators", () => {
   });
 });
 
-describe("read receipts", () => {
-  it("shows Seen by under the latest message each reader has seen", async () => {
+describe("message status (tick and eye)", () => {
+  it("shows a tick on my message until someone has seen it, then an eye, never the words 'Seen by'", async () => {
     setup({
       "cb.channelMessages": () => ({
-        items: [message("m2", PRIYA, "second", 2), message("m1", PRIYA, "first", 10)],
+        items: [message("m2", ME, "second", 2), message("m1", ME, "first", 10)],
         next_cursor: null,
         directory: directory(),
-        readers: [{ kind: "user", id: MARCO.id, name: MARCO.name, last_read_at: iso(0) }],
+        readers: [{ kind: "user", id: MARCO.id, name: MARCO.name, last_read_at: iso(5) }],
       }),
     });
     await openThread();
-    const row = (await screen.findByText("second")).closest("[data-message-id]") as HTMLElement;
-    expect(within(row).getByRole("button", { name: "Seen by Marco Rossi" })).toHaveTextContent("Seen by Marco Rossi");
-    expect(screen.getAllByText(/^Seen by/)).toHaveLength(1);
+    const second = (await screen.findByText("second")).closest("[data-message-id]") as HTMLElement;
+    const first = screen.getByText("first").closest("[data-message-id]") as HTMLElement;
+    expect(within(second).getByRole("img", { name: "Sent" })).toHaveAttribute("data-status", "sent");
+    expect(within(first).getByRole("img", { name: "Seen by Marco Rossi" })).toHaveAttribute("data-status", "seen");
+    expect(screen.queryByText(/seen by/i)).toBeNull(); // the names live only in the tooltip
   });
 
-  it("collapses three or more readers to a count and expands to the names", async () => {
-    const readers: Reader[] = [PRIYA, MARCO, ALPHA].map((p) => ({ kind: p.kind, id: p.id, name: p.name, last_read_at: iso(0) }));
-    setup({ "cb.channelMessages": () => ({ items: [message("m1", ME, "mine", 2)], next_cursor: null, directory: directory(), readers }) });
+  it("shows no status under other people's messages", async () => {
+    setup({ "cb.channelMessages": () => ({ items: [message("m1", PRIYA, "theirs", 3)], next_cursor: null, directory: directory(), readers: [] }) });
     await openThread();
-    const btn = await screen.findByRole("button", { name: /seen by priya nair, marco rossi, alpha/i });
-    expect(btn).toHaveTextContent("Seen by 3");
-    expect(btn).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(btn);
-    expect(btn).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Priya Nair, Marco Rossi, alpha")).toBeInTheDocument();
+    await screen.findByText("theirs");
+    expect(screen.queryByRole("img", { name: "Sent" })).toBeNull();
+  });
+
+  it("blinks when a message turns seen, but not when it was already seen on arrival", () => {
+    vi.useFakeTimers();
+    try {
+      const reader: Reader = { kind: "user", id: MARCO.id, name: MARCO.name, last_read_at: iso(0) };
+      const { rerender } = render(<MessageStatus readers={[]} />);
+      expect(screen.getByRole("img", { name: "Sent" })).not.toHaveAttribute("data-blink");
+      rerender(<MessageStatus readers={[reader]} />);
+      const eye = screen.getByRole("img", { name: "Seen by Marco Rossi" });
+      expect(eye).toHaveAttribute("data-blink", "true");
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(eye).not.toHaveAttribute("data-blink");
+    } finally {
+      vi.useRealTimers();
+    }
+    const { container } = render(<MessageStatus readers={[{ kind: "user", id: "u", name: "U", last_read_at: iso(0) }]} />);
+    expect(container.querySelector("[data-blink]")).toBeNull();
   });
 });
 
@@ -568,9 +582,9 @@ describe("read-only enforcement", () => {
     expect(calls("cb.scheduleMessage")).toHaveLength(0);
   });
 
-  it("a viewer can still see snippets and receipts and set reminders; manager preview cannot set them", async () => {
+  it("a viewer can still see snippets and the seen eye and set reminders; manager preview cannot set them", async () => {
     const data = () => ({
-      items: [message("m1", PRIYA, "", 3, { snippet: SNIP })],
+      items: [message("m1", ME, "", 3, { snippet: SNIP })],
       next_cursor: null,
       directory: directory(),
       readers: [{ kind: "user" as const, id: MARCO.id, name: MARCO.name, last_read_at: iso(0) }],
@@ -580,7 +594,7 @@ describe("read-only enforcement", () => {
     await userEvent.click(await screen.findByRole("tab", { name: /^Chat/i }));
     await userEvent.click(await screen.findByRole("button", { name: /^#general/ }));
     expect(await screen.findByTestId("snippet-card")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /seen by marco rossi/i })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /seen by marco rossi/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /remind me about message/i })).toBeInTheDocument();
     first.unmount();
 
