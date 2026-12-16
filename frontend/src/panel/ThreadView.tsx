@@ -13,6 +13,7 @@ import {
   type ChannelMessage,
   type Directory,
   type MessagesPage,
+  type Reaction,
   type Reader,
   type Scheduled,
   type Snippet,
@@ -21,6 +22,7 @@ import { RemindMenu, SnippetCard } from "./collab";
 import { panelClient, toPanelError, type PanelError } from "./client";
 import Composer, { type ReplyTarget } from "./Composer";
 import MessageText from "./MessageText";
+import { ReactButton, ReactionBar, ReactionChips, applyReaction, validReaction } from "./reactions";
 import { ErrorBox, Loading, SmallButton } from "./parts";
 import { Dot } from "../components/ui";
 
@@ -154,6 +156,11 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
   const [scheduled, setScheduled] = useState<Scheduled[]>([]);
   const [schedOpen, setSchedOpen] = useState(false);
   const [schedError, setSchedError] = useState<string | null>(null);
+  const [reactOpen, setReactOpen] = useState<string | null>(null);
+  const [reactError, setReactError] = useState<string | null>(null);
+  // Optimistic reaction lists by message id; the server's list replaces them once it answers or the thread refetches.
+  const [localReactions, setLocalReactions] = useState<Record<string, Reaction[]>>({});
+  const reactInflight = useRef(0);
 
   const feed = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -178,6 +185,9 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
     setTypers({});
     setScheduled([]);
     setSchedOpen(false);
+    setReactOpen(null);
+    setReactError(null);
+    setLocalReactions({});
     setAtBottom(true);
     stick.current = true;
     marked.current = null;
@@ -193,6 +203,7 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
       if (!olderLoaded.current) setCursor(page?.next_cursor ?? null);
       if (page?.directory) setDirectory(page.directory);
       setReaders(Array.isArray(page?.readers) ? page.readers : []);
+      if (reactInflight.current === 0) setLocalReactions({}); // the refetch is authoritative unless a toggle is in flight
       setError(null);
       setLoaded(true);
     } catch (e) {
@@ -388,6 +399,27 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
     }
   }
 
+  const reactionsOf = (m: ChannelMessage): Reaction[] => localReactions[m.id] ?? m.reactions ?? [];
+
+  async function react(m: ChannelMessage, emoji: string) {
+    setReactOpen(null);
+    if (!writable || !validReaction(emoji)) return;
+    const before = reactionsOf(m);
+    const on = !before.some((r) => r.emoji === emoji && r.reacted_by_me);
+    setReactError(null);
+    setLocalReactions((prev) => ({ ...prev, [m.id]: applyReaction(before, emoji, on, me?.displayName ?? "You") }));
+    reactInflight.current++;
+    try {
+      const fresh = await panelClient.request<Reaction[]>("cb.reactToMessage", { channelId, messageId: m.id, emoji, on });
+      if (Array.isArray(fresh)) setLocalReactions((prev) => ({ ...prev, [m.id]: fresh }));
+    } catch (e) {
+      setLocalReactions((prev) => ({ ...prev, [m.id]: before })); // roll back
+      setReactError(toPanelError(e).message);
+    } finally {
+      reactInflight.current--;
+    }
+  }
+
   const infos = useMemo(() => agentInfoMap(agents, directory), [agents, directory]);
   const peer = channel.kind === "dm" ? channel.dm_peer : null;
   const peerInfo = peer?.kind === "agent" ? infos.get(peer.id) : undefined;
@@ -513,7 +545,9 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                       )}
                       {m.snippet && <SnippetCard snippet={m.snippet} />}
                     </div>
-                    <div className={`flex min-w-0 max-w-full flex-wrap items-start gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${mine ? "justify-end" : "justify-start"}`}>
+                    <ReactionChips reactions={reactionsOf(m)} mine={mine} onToggle={writable ? (emoji) => void react(m, emoji) : undefined} />
+                    <div className={`flex min-w-0 max-w-full flex-wrap items-start gap-1 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${reactOpen === m.id ? "opacity-100" : "opacity-0"} ${mine ? "justify-end" : "justify-start"}`}>
+                      {writable && <ReactButton label={`message from ${m.sender.name}`} open={reactOpen === m.id} onClick={() => setReactOpen((v) => (v === m.id ? null : m.id))} />}
                       <RemindMenu
                         resourceType="channel_message"
                         resourceId={m.id}
@@ -541,6 +575,7 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                         {copied === m.id ? "Copied" : "Copy"}
                       </button>
                     </div>
+                    {writable && reactOpen === m.id && <ReactionBar mine={mine} onPick={(emoji) => void react(m, emoji)} onClose={() => setReactOpen(null)} />}
                     {mine && (
                       <div className="flex w-full min-w-0 justify-end pr-0.5">
                         <MessageStatus readers={seenBy(m, readers)} />
@@ -623,6 +658,12 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
             </p>
           )}
         </div>
+      )}
+
+      {reactError && (
+        <p role="alert" className="min-w-0 break-words px-1 text-[10.5px] text-bad">
+          {reactError}
+        </p>
       )}
 
       <Composer

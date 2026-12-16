@@ -20,6 +20,7 @@ import {
   parseMarkChannelReadInput,
   parseOpenDmInput,
   parseReviewInput,
+  parseReactInput,
   parseSendChannelMessageInput,
   parseCreateProjectInput,
   parseProvisionAgentsInput,
@@ -490,6 +491,12 @@ export function createHandlers(deps: Deps) {
         idempotency_key: r.idempotency_key,
         ...(r.in_reply_to_id ? { in_reply_to_id: r.in_reply_to_id } : {}),
       });
+    },
+
+    "cb.reactToMessage": async (input) => {
+      const r = parseReactInput(input);
+      await assertWritable("react to messages");
+      return upstream.post(`/channels/${r.channelId}/messages/${r.messageId}/react`, { emoji: r.emoji, on: r.on });
     },
 
     // Best effort: a lost typing signal is harmless, so ClaudeBridge errors are swallowed.

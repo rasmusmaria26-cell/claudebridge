@@ -2,7 +2,7 @@ import { isBlocking } from "../components/ci";
 import { mockAgents, mockApprovals, mockHosts, mockMessages, mockProjects, mockTaskDetail, mockTasks } from "../mock/data";
 import type { Overview, Project, Task } from "../types/api";
 import { toolKeyOf } from "../lib/tools";
-import { handleOfName, newIdempotencyKey, type Channel, type ChannelMessage, type Directory, type Mention, type MessagesPage, type Participant, type Reminder, type Scheduled, type Snippet } from "./chatTypes";
+import { handleOfName, newIdempotencyKey, type Channel, type ChannelMessage, type Directory, type Mention, type MessagesPage, type Participant, type Reaction, type Reminder, type Scheduled, type Snippet } from "./chatTypes";
 import { PanelError, type Session } from "./client";
 
 /** Canned answers for every worker handler, so the panel can be developed in a plain browser (`VITE_MOCK=1`). */
@@ -46,6 +46,10 @@ const chatMessages = new Map<string, ChannelMessage[]>();
 const readAt = new Map<string, number>();
 const sentKeys = new Map<string, ChannelMessage>();
 const reminderStore: Reminder[] = [];
+/** message id -> reactions in first-use order; `by` holds display names (the signed-in mock user is ME.name). */
+const reactionStore = new Map<string, { emoji: string; by: string[] }[]>();
+const reactionsFor = (messageId: string): Reaction[] =>
+  (reactionStore.get(messageId) ?? []).map((r) => ({ emoji: r.emoji, count: r.by.length, reacted_by_me: r.by.includes(ME.name), by: r.by.slice(0, 10) }));
 const scheduledStore: Scheduled[] = [];
 
 function seedChannel(c: Partial<Channel> & Pick<Channel, "id" | "kind">, msgs: [Participant, string, number, Mention[]?][], read: number): void {
@@ -98,6 +102,8 @@ seedChannel({ id: "ch-dm-alpha", kind: "dm", member_count: 2, dm_peer: ALPHA, me
   [ME, "Add retries to the webhook sender.", 100],
   [ALPHA, "Done. Retries use exponential backoff, 5 attempts.", 95],
 ], 90);
+reactionStore.set("ch-dm-alpha-m2", [{ emoji: "👍", by: [ME.name, PRIYA.name] }, { emoji: "🎉", by: [MARCO.name] }]);
+reactionStore.set("ch-dm-priya-m1", [{ emoji: "👀", by: [MARCO.name] }]);
 
 function resolveMentions(text: string): Mention[] {
   const dir = directory();
@@ -320,7 +326,7 @@ export const mockClient = {
         findChannel(channelId);
         const all = [...(chatMessages.get(channelId) ?? [])].reverse(); // newest first
         const start = cursor ? Number(cursor) || 0 : 0;
-        const items = all.slice(start, start + 30);
+        const items = all.slice(start, start + 30).map((m) => ({ ...m, reactions: reactionsFor(m.id) }));
         const next = start + 30 < all.length ? String(start + 30) : null;
         const page: MessagesPage = {
           items,
@@ -357,6 +363,24 @@ export const mockClient = {
       case "cb.setTyping":
         needWrite("show typing");
         return { ok: true };
+      case "cb.reactToMessage": {
+        needWrite("react to messages");
+        const b = input as { channelId: string; messageId: string; emoji: string; on: boolean };
+        findChannel(b.channelId);
+        if (!(chatMessages.get(b.channelId) ?? []).some((m) => m.id === b.messageId)) throw new PanelError("not_found", "Message not found");
+        const list = reactionStore.get(b.messageId) ?? [];
+        const row = list.find((r) => r.emoji === b.emoji);
+        if (b.on) {
+          if (row) {
+            if (!row.by.includes(ME.name)) row.by.push(ME.name);
+          } else list.push({ emoji: b.emoji, by: [ME.name] });
+        } else if (row) {
+          row.by = row.by.filter((n) => n !== ME.name);
+          if (row.by.length === 0) list.splice(list.indexOf(row), 1);
+        }
+        reactionStore.set(b.messageId, list);
+        return reactionsFor(b.messageId);
+      }
       case "cb.openFile":
         return { opened: false, reason: "unavailable" };
       case "cb.createReminder": {

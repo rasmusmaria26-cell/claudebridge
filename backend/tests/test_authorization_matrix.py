@@ -99,6 +99,12 @@ PROBES = [
     P("POST", "/channels/{channel_id}/typing", {"state": "typing"}, write=True),
     P(
         "POST",
+        "/channels/{channel_id}/messages/{channel_message_id}/react",
+        {"emoji": "\U0001f44d", "on": True},
+        write=True,
+    ),
+    P(
+        "POST",
         "/channels/{channel_id}/schedule",
         {"text": "queued note", "send_at": "{future_time}"},
         write=True,
@@ -319,11 +325,11 @@ def worlds(client, db):
         ).json()
         if c["name"] == "general"
     )
-    client.post(
+    chat_msg = client.post(
         f"{API}/channels/{general['id']}/messages",
         headers=h,
         json={"text": "classified-channel-text"},
-    )
+    ).json()
     future = (datetime.now(UTC) + timedelta(days=30)).isoformat()
     sched = client.post(
         f"{API}/channels/{general['id']}/schedule",
@@ -350,6 +356,7 @@ def worlds(client, db):
         "scheduled_id": sched["id"],
         "reminder_id": reminder["id"],
         "channel_id": general["id"],
+        "channel_message_id": chat_msg["id"],
         "workspace_id": a.workspace_id,
         "project_id": a.project_id,
         "alpha_id": alpha.id,

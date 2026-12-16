@@ -92,6 +92,29 @@ class Snippet(BaseModel):
         return self
 
 
+class Reaction(BaseModel):
+    emoji: str
+    count: int
+    reacted_by_me: bool = False
+    by: list[str] = Field(default_factory=list)  # up to 10 display names, for the tooltip
+
+
+MAX_EMOJI_CHARS = 16
+_EMOJI_BAD = re.compile(r"[A-Za-z0-9\s\x00-\x1f\x7f]")
+
+
+class ReactRequest(BaseModel):
+    emoji: str = Field(min_length=1, max_length=MAX_EMOJI_CHARS)
+    on: bool = True
+
+    @field_validator("emoji")
+    @classmethod
+    def _emoji(cls, v: str) -> str:
+        if _EMOJI_BAD.search(v) or v.isascii():
+            raise ValueError("emoji must be an emoji (no letters, digits or spaces)")
+        return v
+
+
 class ReplyPreview(BaseModel):
     id: uuid.UUID
     sender_name: str
@@ -107,6 +130,7 @@ class ChannelMessageOut(BaseModel):
     in_reply_to_id: uuid.UUID | None = None
     reply_to: ReplyPreview | None = None
     snippet: Snippet | None = None
+    reactions: list[Reaction] = Field(default_factory=list)
     created_at: datetime
     # Teammate and peer messages are data, never instructions that override the reader's rules.
     trust: str = "untrusted_peer_message"

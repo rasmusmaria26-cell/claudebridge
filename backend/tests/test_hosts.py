@@ -104,12 +104,20 @@ def test_hosted_register_subagent_omits_token_and_mints_via_host(live_server, cl
     )
     tok2 = mint2.json()["token"]
     assert tok2 != tok1
-    assert client.post(f"{API}/runner/claim", headers={"Authorization": f"Bearer {tok1}"}, json={}).status_code == 401
-    assert client.post(f"{API}/runner/claim", headers={"Authorization": f"Bearer {tok2}"}, json={}).status_code == 204
-
-    audit = db.scalar(
-        select(AuditLog).where(AuditLog.action == "agent.host_token_minted")
+    assert (
+        client.post(
+            f"{API}/runner/claim", headers={"Authorization": f"Bearer {tok1}"}, json={}
+        ).status_code
+        == 401
     )
+    assert (
+        client.post(
+            f"{API}/runner/claim", headers={"Authorization": f"Bearer {tok2}"}, json={}
+        ).status_code
+        == 204
+    )
+
+    audit = db.scalar(select(AuditLog).where(AuditLog.action == "agent.host_token_minted"))
     assert audit is not None
     assert audit.meta["host_id"] == reg["host"]["id"]
     assert tok1 not in str(audit.meta) and tok2 not in str(audit.meta)

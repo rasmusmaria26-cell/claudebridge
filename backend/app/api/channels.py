@@ -14,6 +14,8 @@ from app.schemas.channels import (
     ChannelOut,
     Directory,
     DmRequest,
+    Reaction,
+    ReactRequest,
     ReadReceipt,
     ScheduledOut,
     ScheduleRequest,
@@ -142,6 +144,18 @@ def list_scheduled(
     channel_id: uuid.UUID, principal: AnyPrincipal, db: DbSession
 ) -> list[ScheduledOut]:
     return scheduled_service.list_for_channel(db, principal, channel_id)
+
+
+@router.post("/{channel_id}/messages/{message_id}/react", response_model=list[Reaction])
+def react(
+    channel_id: uuid.UUID,
+    message_id: uuid.UUID,
+    body: ReactRequest,
+    principal: AnyPrincipal,
+    db: DbSession,
+) -> list[Reaction]:
+    """Adds (`on: true`) or removes (`on: false`) the caller's emoji reaction; idempotent."""
+    return channel_service.react(db, principal, channel_id, message_id, body.emoji, body.on)
 
 
 @router.post("/{channel_id}/read", response_model=ReadReceipt)

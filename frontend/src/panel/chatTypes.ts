@@ -49,6 +49,16 @@ export interface ChannelMessage {
   created_at: string;
   trust?: string;
   snippet?: Snippet | null;
+  /** Emoji reactions, ordered by first use (docs/superpowers/specs/2026-12-16-orca-reactions.md). */
+  reactions?: Reaction[];
+}
+
+export interface Reaction {
+  emoji: string;
+  count: number;
+  reacted_by_me: boolean;
+  /** Up to 10 display names, for the tooltip. */
+  by: string[];
 }
 
 /** Mirrors docs/superpowers/specs/2026-12-16-orca-collab-contract.md. */

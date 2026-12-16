@@ -77,6 +77,7 @@ describe("handlers", () => {
       "cb.provisionProjectAgents",
       "cb.pulse",
       "cb.queue",
+      "cb.reactToMessage",
       "cb.registerHost",
       "cb.reminders",
       "cb.retryTask",

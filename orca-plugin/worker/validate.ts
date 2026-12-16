@@ -283,6 +283,29 @@ export function parseRemindersInput(input: unknown): { status: (typeof REMINDER_
   return { status: o.status as (typeof REMINDER_STATUSES)[number] };
 }
 
+export const MAX_EMOJI_CHARS = 16;
+// No ASCII letters/digits, whitespace or control characters: a reaction is an emoji, never text.
+const NOT_EMOJI_RE = /[A-Za-z0-9\s\u0000-\u001f\u007f-\u009f]/;
+
+export interface ReactInput {
+  channelId: string;
+  messageId: string;
+  emoji: string;
+  on: boolean;
+}
+
+export function parseReactInput(input: unknown): ReactInput {
+  const o = requireObject(input, ["channelId", "messageId", "emoji", "on"]);
+  const channelId = requireUuid("channelId", o.channelId);
+  const messageId = requireUuid("messageId", o.messageId);
+  if (typeof o.emoji !== "string" || o.emoji.length === 0 || o.emoji.length > 64) throw invalid("emoji must be a single emoji");
+  const points = Array.from(o.emoji);
+  if (points.length > MAX_EMOJI_CHARS) throw invalid(`emoji can be at most ${MAX_EMOJI_CHARS} characters`);
+  if (NOT_EMOJI_RE.test(o.emoji)) throw invalid("emoji cannot contain letters, digits, spaces or control characters");
+  if (!points.some((c) => (c.codePointAt(0) ?? 0) > 0x7f)) throw invalid("emoji must be an emoji");
+  return { channelId, messageId, emoji: o.emoji, on: requireBool("on", o.on) };
+}
+
 export function parseIdInput(input: unknown): { id: string } {
   const o = requireObject(input, ["id"]);
   return { id: requireUuid("id", o.id) };

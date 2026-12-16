@@ -29,6 +29,7 @@ from app.models import (
     Channel,
     ChannelMember,
     Message,
+    MessageReaction,
     User,
     Workspace,
     WorkspaceMember,
@@ -43,6 +44,7 @@ from app.schemas.channels import (
     LastMessage,
     Mention,
     Participant,
+    Reaction,
     Reader,
     ReplyPreview,
     Snippet,
@@ -678,7 +680,9 @@ class PostResult:
     deduplicated: bool = False
 
 
-def _message_outs(db: Session, rows: list[Message]) -> list[ChannelMessageOut]:
+def _message_outs(
+    db: Session, rows: list[Message], actor: Actor | None = None
+) -> list[ChannelMessageOut]:
     user_ids = {m.sender_user_id for m in rows if m.sender_user_id}
     agent_ids = {m.sender_agent_id for m in rows if m.sender_agent_id}
     reply_ids = {m.in_reply_to_id for m in rows if m.in_reply_to_id}
@@ -687,6 +691,7 @@ def _message_outs(db: Session, rows: list[Message]) -> list[ChannelMessageOut]:
         replies = {m.id: m for m in db.scalars(select(Message).where(Message.id.in_(reply_ids)))}
         user_ids |= {m.sender_user_id for m in replies.values() if m.sender_user_id}
         agent_ids |= {m.sender_agent_id for m in replies.values() if m.sender_agent_id}
+    reactions_by_message = _reactions_for(db, [m.id for m in rows], actor)
     users, agents = _names(db, user_ids, agent_ids)
     out = []
     for m in rows:
@@ -709,10 +714,115 @@ def _message_outs(db: Session, rows: list[Message]) -> list[ChannelMessageOut]:
                     else None
                 ),
                 snippet=_snippet(m),
+                reactions=reactions_by_message.get(m.id, []),
                 created_at=m.created_at,
             )
         )
     return out
+
+
+MAX_REACTION_KINDS = 20
+MAX_REACTION_NAMES = 10
+
+
+def _reactions_for(
+    db: Session, message_ids: list[uuid.UUID], actor: Actor | None
+) -> dict[uuid.UUID, list[Reaction]]:
+    """Reactions grouped per message and emoji, in order of first use (one query for the whole page)."""
+    if not message_ids:
+        return {}
+    rows = list(
+        db.scalars(
+            select(MessageReaction)
+            .where(MessageReaction.message_id.in_(message_ids))
+            .order_by(MessageReaction.created_at, MessageReaction.id)
+        )
+    )
+    if not rows:
+        return {}
+    users, agents = _names(
+        db, {r.user_id for r in rows if r.user_id}, {r.agent_id for r in rows if r.agent_id}
+    )
+    me_user, me_agent = _me(actor) if actor is not None else (None, None)
+    grouped: dict[uuid.UUID, dict[str, Reaction]] = {}
+    for r in rows:
+        bucket = grouped.setdefault(r.message_id, {})
+        item = bucket.setdefault(r.emoji, Reaction(emoji=r.emoji, count=0))
+        item.count += 1
+        if (me_user and r.user_id == me_user) or (me_agent and r.agent_id == me_agent):
+            item.reacted_by_me = True
+        if len(item.by) < MAX_REACTION_NAMES:
+            item.by.append(
+                users.get(r.user_id, "Teammate") if r.user_id else agents.get(r.agent_id, "agent")
+            )
+    return {mid: list(b.values()) for mid, b in grouped.items()}
+
+
+def react(
+    db: Session,
+    actor: Actor,
+    channel_id: uuid.UUID,
+    message_id: uuid.UUID,
+    emoji: str,
+    on: bool,
+) -> list[Reaction]:
+    """Adds or removes the caller's reaction (idempotent). Writers only, like posting."""
+    channel, role = _load_visible(db, actor, channel_id)
+    _require_writer(role)
+    msg = db.get(Message, message_id)
+    if msg is None or msg.channel_id != channel.id:
+        raise NotFoundError("Message not found")
+    user_id, agent_id = _me(actor)
+    mine = and_(
+        MessageReaction.message_id == msg.id,
+        MessageReaction.emoji == emoji,
+        MessageReaction.user_id == user_id if user_id else MessageReaction.agent_id == agent_id,
+    )
+    existing = db.scalar(select(MessageReaction).where(mine))
+    changed = False
+    if on and existing is None:
+        kinds = db.scalar(
+            select(func.count(func.distinct(MessageReaction.emoji))).where(
+                MessageReaction.message_id == msg.id
+            )
+        )
+        if (kinds or 0) >= MAX_REACTION_KINDS and not db.scalar(
+            select(MessageReaction.id).where(
+                MessageReaction.message_id == msg.id, MessageReaction.emoji == emoji
+            )
+        ):
+            raise AppError("Too many different reactions on this message", code="too_many")
+        db.add(MessageReaction(message_id=msg.id, user_id=user_id, agent_id=agent_id, emoji=emoji))
+        try:
+            db.flush()
+            changed = True
+        except IntegrityError:  # a concurrent identical request won the race: same end state
+            db.rollback()
+    elif not on and existing is not None:
+        db.delete(existing)
+        changed = True
+    if changed:
+        audience = None
+        if channel.kind != "channel":
+            audience = list(
+                db.scalars(
+                    select(ChannelMember.user_id).where(
+                        ChannelMember.channel_id == channel.id, ChannelMember.user_id.is_not(None)
+                    )
+                )
+            )
+        # Ids only (no emoji text), no audit row: reactions are light and frequent.
+        event_dispatcher.notify(
+            db,
+            channel.workspace_id,
+            "channel.reaction",
+            "channel",
+            channel.id,
+            {"message_id": str(msg.id)},
+            audience=audience,
+        )
+    db.commit()
+    return _reactions_for(db, [msg.id], actor).get(msg.id, [])
 
 
 def _upsert_cursor(db: Session, actor: Actor, channel_id: uuid.UUID, when: datetime) -> None:
@@ -771,7 +881,7 @@ def post_message(
         if prior is not None:
             if prior.channel_id != channel.id:
                 raise ConflictError("idempotency_key was used in another channel", code="conflict")
-            return PostResult(_message_outs(db, [prior])[0], deduplicated=True)
+            return PostResult(_message_outs(db, [prior], actor)[0], deduplicated=True)
     if in_reply_to_id is not None:
         parent = db.get(Message, in_reply_to_id)
         if parent is None or parent.channel_id != channel.id:
@@ -804,7 +914,7 @@ def post_message(
         db.rollback()
         prior = _find_by_key(db, actor, idempotency_key) if idempotency_key else None
         if prior is not None and prior.channel_id == channel.id:
-            return PostResult(_message_outs(db, [prior])[0], deduplicated=True)
+            return PostResult(_message_outs(db, [prior], actor)[0], deduplicated=True)
         raise
     _upsert_cursor(db, actor, channel.id, msg.created_at or _now())
     # Ids only: the text is never copied into audit metadata or the event stream.
@@ -821,7 +931,7 @@ def post_message(
     )
     db.commit()
     db.refresh(msg)
-    return PostResult(_message_outs(db, [msg])[0])
+    return PostResult(_message_outs(db, [msg], actor)[0])
 
 
 def channel_messages(
@@ -899,7 +1009,7 @@ def channel_messages_with_readers(
     rows = rows[:limit]
     readers = readers_of(db, actor, channel) if with_readers else []
     return (
-        _message_outs(db, rows),
+        _message_outs(db, rows, actor),
         encode_cursor(rows[-1].created_at, rows[-1].id) if more else None,
         readers,
     )
@@ -977,7 +1087,7 @@ def new_mentions(
     pairs = db.execute(q).all()
     if not pairs:
         return []
-    outs = _message_outs(db, [m for m, _ in pairs])
+    outs = _message_outs(db, [m for m, _ in pairs], actor)
     if mark_seen:
         agent.mentions_seen_at = pairs[-1][0].created_at
         db.commit()

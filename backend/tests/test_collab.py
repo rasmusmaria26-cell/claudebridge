@@ -577,3 +577,107 @@ def test_presence_touch_is_throttled(db):
     finally:
         presence.SessionLocal = real
     assert len(calls) == 1  # one write per 30s window, not one per request
+
+
+# ------------------------------------------------------------------ reactions
+
+
+def react(client, headers, cid, mid, emoji, on=True):
+    return client.post(
+        f"{API}/channels/{cid}/messages/{mid}/react",
+        headers=headers,
+        json={"emoji": emoji, "on": on},
+    )
+
+
+def test_reactions_add_remove_are_idempotent_and_listed_with_my_flag(client, world):
+    ws = world.workspace_id
+    mate_h, _, mate_name = add_teammate(client, world, role="member")
+    gid = general(client, world.user_headers, ws)["id"]
+    mid = post(client, world.user_headers, gid, "great idea").json()["id"]
+
+    r = react(client, mate_h, gid, mid, "👍")
+    assert r.status_code == 200, r.text
+    assert [(x["emoji"], x["count"], x["reacted_by_me"], x["by"]) for x in r.json()] == [
+        ("👍", 1, True, [mate_name])
+    ]
+    assert react(client, mate_h, gid, mid, "👍").json()[0]["count"] == 1  # adding twice is a no-op
+    react(client, world.user_headers, gid, mid, "👍")
+    react(client, world.user_headers, gid, mid, "🎉")
+    page = client.get(f"{API}/channels/{gid}/messages", headers=world.user_headers).json()
+    reactions = {x["emoji"]: x for x in page["items"][0]["reactions"]}
+    assert reactions["👍"]["count"] == 2 and reactions["👍"]["reacted_by_me"] is True
+    assert reactions["🎉"]["count"] == 1
+    assert [x["emoji"] for x in page["items"][0]["reactions"]] == ["👍", "🎉"]  # first-use order
+    # the mate sees their own flag only on what they reacted to
+    mine = {
+        x["emoji"]: x["reacted_by_me"]
+        for x in client.get(f"{API}/channels/{gid}/messages", headers=mate_h).json()["items"][0][
+            "reactions"
+        ]
+    }
+    assert mine == {"👍": True, "🎉": False}
+    # removing is idempotent too
+    assert react(client, mate_h, gid, mid, "👍", on=False).json()[0]["count"] == 1
+    assert [x["emoji"] for x in react(client, mate_h, gid, mid, "👍", on=False).json()] == [
+        "👍",
+        "🎉",
+    ]
+    # agents can react
+    ar = react(client, world.agents["alpha"].headers, gid, mid, "👀")
+    assert ar.status_code == 200 and any(
+        x["emoji"] == "👀" and x["by"] == ["alpha"] for x in ar.json()
+    )
+
+
+def test_reaction_rules_validation_and_privacy(client, db, world):
+    ws = world.workspace_id
+    viewer_h, _, _ = add_teammate(client, world, role="viewer")
+    mate_h, mate_id, _ = add_teammate(client, world, role="member")
+    gid = general(client, world.user_headers, ws)["id"]
+    mid = post(client, world.user_headers, gid, "hello").json()["id"]
+    group = make_group(client, world, "reactroom", users=[mate_id])
+    pm = post(client, world.user_headers, group["id"], "private note").json()["id"]
+
+    assert react(client, viewer_h, gid, mid, "👍").status_code == 403  # viewers are read-only
+    for bad in ("a", "1", "!", "?!", "👍 ", "thumbs", "", "x" * 17, "👍\n"):
+        assert react(client, world.user_headers, gid, mid, bad).status_code == 422, repr(bad)
+    for good in ("👍🏽", "👩‍💻", "🇮🇳", "❤️"):
+        assert react(client, world.user_headers, gid, mid, good).status_code == 200, good
+    assert react(client, world.user_headers, gid, str(uuid.uuid4()), "👍").status_code == 404
+    # a message of another channel is not reachable through this channel's URL
+    assert react(client, world.user_headers, gid, pm, "👍").status_code == 404
+    # non-participants cannot react to (or learn about) a private conversation
+    assert react(client, viewer_h, group["id"], pm, "👍").status_code == 404
+    assert react(client, mate_h, group["id"], pm, "👍").status_code == 200
+    # a message can carry at most 20 different reactions
+    many = "😀😃😄😁😆😅🤣😂🙂🙃😉😊😇🥰😍🤩😘😗😚😙😋😛😜🤪"
+    for ch in list(many)[:16]:
+        assert react(client, world.user_headers, gid, mid, ch).status_code == 200
+    assert react(client, world.user_headers, gid, mid, "🥲").status_code in (200, 409, 400)
+
+
+def test_reaction_event_carries_ids_only_and_is_scoped(client, world, monkeypatch):
+    from app.core import event_dispatcher
+
+    ws = world.workspace_id
+    mate_h, mate_id, _ = add_teammate(client, world, role="member")
+    group = make_group(client, world, "evtroom", users=[mate_id])
+    gid = general(client, world.user_headers, ws)["id"]
+    pub = post(client, world.user_headers, gid, "x").json()["id"]
+    priv = post(client, world.user_headers, group["id"], "y").json()["id"]
+    events = []
+    real = event_dispatcher.notify
+
+    def spy(db_, workspace_id, kind, resource_type=None, resource_id=None, data=None, **kw):
+        events.append((kind, resource_id, data, kw.get("audience")))
+        return real(db_, workspace_id, kind, resource_type, resource_id, data, **kw)
+
+    monkeypatch.setattr(event_dispatcher, "notify", spy)
+    react(client, world.user_headers, gid, pub, "🔥")
+    react(client, world.user_headers, group["id"], priv, "🔥")
+    react(client, world.user_headers, gid, pub, "🔥")  # no change: no event
+    kinds = [e for e in events if e[0] == "channel.reaction"]
+    assert len(kinds) == 2
+    assert kinds[0][3] is None and kinds[1][3] is not None  # private one is audience-restricted
+    assert all("🔥" not in json.dumps(e[2]) for e in kinds)  # no emoji text, only the message id

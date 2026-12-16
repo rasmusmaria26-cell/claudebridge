@@ -253,3 +253,42 @@ class ScheduledMessage(Base):
     error: Mapped[str | None] = mapped_column(String(300))
     created_at: Mapped[created_ts]
     sent_at: Mapped[datetime | None] = tstz()
+
+
+class MessageReaction(Base):
+    """One participant's emoji reaction on a channel message (at most one per emoji)."""
+
+    __tablename__ = "message_reactions"
+    __table_args__ = (
+        CheckConstraint("num_nonnulls(user_id, agent_id) = 1", name="one_reactor"),
+        Index(
+            "uq_message_reactions_message_id_user_id_emoji",
+            "message_id",
+            "user_id",
+            "emoji",
+            unique=True,
+            postgresql_where=text("user_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_message_reactions_message_id_agent_id_emoji",
+            "message_id",
+            "agent_id",
+            "emoji",
+            unique=True,
+            postgresql_where=text("agent_id IS NOT NULL"),
+        ),
+        Index("ix_message_reactions_message_id", "message_id"),
+    )
+
+    id: Mapped[uuid_pk]
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE")
+    )
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE")
+    )
+    emoji: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[created_ts]
