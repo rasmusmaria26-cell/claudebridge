@@ -27,6 +27,7 @@ import TeamPulse from "./TeamPulse";
 import ThreadView, { type TypingEvent } from "./ThreadView";
 import { useViewers } from "./inchat";
 import { useRealtime } from "./useRealtime";
+import { IncomingToast, useIncomingToast } from "./IncomingToast";
 import { useResource } from "./useResource";
 import { useSession } from "./useSession";
 import WorkspacePicker from "./WorkspacePicker";
@@ -106,6 +107,13 @@ export default function PanelApp() {
   const messages = useResource<{ items: Message[] } | Message[]>("cb.messages", needMessages, key, tick);
   const approvals = useResource<Approval[]>("cb.approvals", needApprovals, key, tick);
   const hosts = useResource<Host[]>("cb.hosts", needHosts, key, tick);
+
+  const { toast, dismiss: dismissToast } = useIncomingToast(
+    Array.isArray(channels.data) ? channels.data : null,
+    signedIn && session?.workspaceId ? session.workspaceId : null,
+    session?.me?.id ?? null,
+    route?.kind === "thread" ? route.channelId : null,
+  );
 
   const { refresh } = sess;
   const { viewers, onViewing } = useViewers(session?.signedIn ? (session.me?.id ?? null) : null);
@@ -546,6 +554,18 @@ export default function PanelApp() {
       data-testid="panel-root"
       className={`panel-shell w-full min-w-0 max-w-full overflow-x-hidden text-xs ${inThread ? "flex h-dvh flex-col overflow-y-hidden p-2" : "min-h-screen p-2.5"}`}
     >
+      {toast && (
+        <IncomingToast
+          toast={toast}
+          onDismiss={dismissToast}
+          onOpen={() => {
+            setThreadSeed(null);
+            setTab("chat");
+            setRoute({ kind: "thread", channelId: toast.channelId });
+            dismissToast();
+          }}
+        />
+      )}
       <div className={inThread ? "flex min-h-0 min-w-0 flex-1 flex-col" : "min-w-0 space-y-2.5"}>
         {!inThread && (
         <header className="panel-hero min-w-0 space-y-2 rounded-xl p-2.5">

@@ -172,9 +172,26 @@ export const mockClient = {
       handler({ kind: "channel.viewing", resource_type: "channel", resource_id: "ch-dm-priya", data: { actor: { kind: "user", id: PRIYA.id, name: PRIYA.name }, state: "viewing" } });
     const first = setTimeout(send, 300);
     const timer = setInterval(send, 20_000);
+    // Demo: a teammate posts in #general a few seconds in, so the incoming-message popup can be seen.
+    const incoming = setTimeout(() => {
+      const list = chatMessages.get("ch-general") ?? [];
+      list.push({
+        id: `ch-general-m${Date.now()}`,
+        channel_id: "ch-general",
+        sender: MARCO,
+        text: "Heads up: the staging deploy is green, ship it when ready.",
+        mentions: [],
+        in_reply_to_id: null,
+        reply_to: null,
+        created_at: new Date().toISOString(),
+      });
+      chatMessages.set("ch-general", list);
+      handler({ kind: "channel.message_posted", resource_type: "channel", resource_id: "ch-general", data: {} });
+    }, 8_000);
     return () => {
       clearTimeout(first);
       clearInterval(timer);
+      clearTimeout(incoming);
     };
   },
   async request(name: string, input?: unknown): Promise<unknown> {

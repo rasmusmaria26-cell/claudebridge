@@ -113,6 +113,7 @@ const CHANNEL_RATE_MS = 10_000; // direct messages and mentions
 const GROUP_RATE_MS = 30_000; // ordinary group/channel traffic, so a busy room cannot drown out a DM
 const VIEWING_MS = 60_000;
 const TITLE_NAME_MAX = 40;
+const TITLE_MAX = 80;
 const FALLBACK_MESSAGE_BODY = "Open ClaudeBridge to read it";
 
 interface ChannelSummary {
@@ -303,12 +304,13 @@ export function createMessageNotifier(deps: MessageNotifierDeps) {
     if (!pick) return;
     const cur = pick.s;
     const who = cleanText(cur.peer, TITLE_NAME_MAX) || cleanText(cur.lastSenderName, TITLE_NAME_MAX) || "a teammate";
+    const sender = cleanText(cur.lastSenderName, TITLE_NAME_MAX) || "a teammate";
     const where = cleanText(cur.name, TITLE_NAME_MAX) || "a channel";
+    const label = cur.kind === "channel" ? `#${where}` : where; // groups keep their plain name
     const mention = cur.kind !== "dm" && pick.direct;
-    const title = cur.kind === "dm" ? `New message from ${who}` : mention ? `Mentioned in #${where}` : `New message in #${where}`;
-    const text = cleanText(cur.preview, BODY_MAX) || FALLBACK_MESSAGE_BODY;
-    const sender = cur.kind === "dm" ? "" : cleanText(cur.lastSenderName, TITLE_NAME_MAX);
-    const body = sender ? cleanText(`${sender}: ${text}`, BODY_MAX) : text;
+    // Messaging-app style: the sender is the title, the message sits directly underneath.
+    const title = cleanText(cur.kind === "dm" ? who : mention ? `${sender} mentioned you in ${label}` : `${sender} in ${label}`, TITLE_MAX);
+    const body = cleanText(cur.preview, BODY_MAX) || FALLBACK_MESSAGE_BODY;
     if (pick.direct) lastShown = t2;
     else lastShownGroup = t2;
     if (cur.lastId) notified.set(cur.id, cur.lastId);

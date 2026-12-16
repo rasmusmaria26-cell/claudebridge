@@ -63,7 +63,7 @@ describe("message notifier", () => {
     await m.n.handle(ev({ resource_id: DM }));
     expect(m.orca.notifications).toHaveLength(1);
     const { title, body } = m.orca.notifications[0];
-    expect(title).toBe("New message from Bob");
+    expect(title).toBe("Bob");
     expect(body!.startsWith("ship it now xxx")).toBe(true);
     expect(body!.length).toBeLessThanOrEqual(80);
     expect(JSON.stringify(m.orca.notifications)).not.toContain(DM);
@@ -89,16 +89,28 @@ describe("message notifier", () => {
     expect(m.orca.notifications).toHaveLength(1);
   });
 
+  it("a public channel title is `<sender> in #channel`, and a mention `<sender> mentioned you in #channel`", async () => {
+    const m = mk();
+    await m.seed([{ id: GEN, name: "general" }]);
+    m.set([{ id: GEN, name: "general", unread: 1, mentions: 0, last: "m1", preview: "lunch at one" }]);
+    await m.n.handle(ev());
+    expect(m.orca.notifications).toEqual([{ title: "x in #general", body: "lunch at one" }]);
+    m.tick(31_000);
+    m.set([{ id: GEN, name: "general", unread: 2, mentions: 1, last: "m2", preview: "@you review?" }]);
+    await m.n.handle(ev());
+    expect(m.orca.notifications.at(-1)).toEqual({ title: "x mentioned you in #general", body: "@you review?" });
+  });
+
   it("a plain unread rise in a group notifies with the sender and channel name; a mention says so in the title", async () => {
     const m = mk();
     await m.seed([{ id: GEN, name: "backend-team", kind: "group" }]);
     m.set([{ id: GEN, name: "backend-team", kind: "group", unread: 4, mentions: 0, last: "m1", preview: "standup moved" }]);
     await m.n.handle(ev());
-    expect(m.orca.notifications).toEqual([{ title: "New message in #backend-team", body: "x: standup moved" }]);
+    expect(m.orca.notifications).toEqual([{ title: "x in backend-team", body: "standup moved" }]);
     m.tick(31_000);
     m.set([{ id: GEN, name: "backend-team", kind: "group", unread: 5, mentions: 1, last: "m2", preview: "@you look" }]);
     await m.n.handle(ev());
-    expect(m.orca.notifications.at(-1)).toEqual({ title: "Mentioned in #backend-team", body: "x: @you look" });
+    expect(m.orca.notifications.at(-1)).toEqual({ title: "x mentioned you in backend-team", body: "@you look" });
   });
 
   it("notifyOnChannelMessages off keeps DMs and mentions but silences ordinary channel messages", async () => {
@@ -114,7 +126,7 @@ describe("message notifier", () => {
     m.tick(31_000);
     m.set([{ id: GEN, unread: 4, mentions: 1, last: "g2" }, { id: DM, kind: "dm", name: null, peer: "Bob", unread: 1, last: "d1" }]);
     await m.n.handle(ev());
-    expect(m.orca.notifications.at(-1)!.title).toBe("New message from Bob");
+    expect(m.orca.notifications.at(-1)!.title).toBe("Bob");
   });
 
   it("notifyOnMessages off silences everything", async () => {
@@ -139,7 +151,7 @@ describe("message notifier", () => {
     m.set([{ id: GEN, unread: 2, last: "g2" }, { id: DM, kind: "dm", name: null, peer: "Bob", unread: 1, last: "d1", preview: "ping" }]);
     await m.n.handle(ev());
     expect(m.orca.notifications).toHaveLength(2);
-    expect(m.orca.notifications[1].title).toBe("New message from Bob");
+    expect(m.orca.notifications[1].title).toBe("Bob");
     m.tick(3000);
     m.set([{ id: GEN, unread: 3, last: "g3", preview: "three" }, { id: DM, kind: "dm", name: null, peer: "Bob", unread: 1, last: "d1" }]);
     await m.n.handle(ev());
@@ -147,7 +159,7 @@ describe("message notifier", () => {
     m.tick(30_000);
     await m.n.handle(ev());
     expect(m.orca.notifications).toHaveLength(3); // the held-back channel message fires once its window opens
-    expect(m.orca.notifications[2].body).toBe("x: three");
+    expect(m.orca.notifications[2].body).toBe("three");
   });
 
   it("a DM and a channel message in the same pass: the DM is announced first", async () => {
@@ -156,7 +168,7 @@ describe("message notifier", () => {
     m.set([{ id: GEN, unread: 1, last: "g1" }, { id: DM, kind: "dm", name: null, peer: "Bob", unread: 1, last: "d1" }]);
     await m.n.handle(ev());
     expect(m.orca.notifications).toHaveLength(1);
-    expect(m.orca.notifications[0].title).toBe("New message from Bob");
+    expect(m.orca.notifications[0].title).toBe("Bob");
   });
 
   it("sanitises the sender name and body of a channel alert", async () => {
@@ -217,7 +229,7 @@ describe("message notifier", () => {
     m.tick(8000);
     await m.n.handle(ev());
     expect(m.orca.notifications).toHaveLength(2);
-    expect(m.orca.notifications[1].title).toBe("New message from Cy");
+    expect(m.orca.notifications[1].title).toBe("Cy");
   });
 
   it("the same message is never announced twice", async () => {
