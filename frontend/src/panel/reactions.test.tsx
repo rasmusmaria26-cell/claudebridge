@@ -132,6 +132,28 @@ beforeEach(() => {
 });
 
 describe("message reactions", () => {
+  it("bubble wrappers are full width so short text and emoji keep one line; bar buttons never squish", async () => {
+    setup({
+      "cb.channelMessages": () => ({
+        items: [message("m1", PRIYA, "\u{1F62D}\u{1F62D}", 5), message("m2", ME, "bimbilikabilapi", 4)],
+        next_cursor: null,
+        directory: directory(),
+        readers: [],
+      }),
+    });
+    await openThread();
+    const wraps = document.querySelectorAll('[data-bubble-wrap="true"]');
+    expect(wraps.length).toBeGreaterThanOrEqual(2);
+    wraps.forEach((w) => expect(w).toHaveClass("w-full", "min-w-0"));
+    const bubble = screen.getByText("bimbilikabilapi").closest("div.rounded-2xl") as HTMLElement;
+    expect(bubble).toHaveClass("max-w-[88%]", "break-words", "px-2.5", "py-1.5");
+    expect(bubble.className).not.toContain("overflow-wrap:anywhere");
+    const bars = await screen.findAllByTestId("reaction-bar");
+    expect(bars[0]).toHaveClass("flex-wrap", "gap-1", "max-w-full", "bottom-full");
+    within(bars[0]).getAllByRole("button").forEach((b) => expect(b).toHaveClass("shrink-0", "inline-flex", "items-center", "justify-center", "h-6", "w-6"));
+    expect(screen.getByRole("log")).toHaveClass("overflow-x-hidden");
+  });
+
   it("shows the quick emoji directly (no React button); one tap sends cb.reactToMessage on", async () => {
     setup({ "cb.reactToMessage": () => [R("👍", 1, true, ["Demo Lead"])] });
     await openThread();

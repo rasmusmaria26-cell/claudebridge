@@ -15,12 +15,18 @@ export function QuickReactBar({ mine, moreOpen, onPick, onMore }: { mine: boolea
       data-testid="reaction-bar"
       role="group"
       aria-label="React"
-      className={`absolute -top-3.5 z-10 flex max-w-full min-w-0 items-center gap-0 rounded-full border border-line2 bg-surface px-0.5 py-0.5 opacity-0 shadow-md transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${
+      className={`absolute bottom-full z-10 mb-1 flex max-w-full min-w-0 flex-wrap items-center justify-center gap-1 rounded-2xl border border-line2 bg-surface px-1.5 py-0.5 opacity-0 shadow-md transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${
         moreOpen ? "opacity-100" : ""
       } ${mine ? "right-0" : "left-0"}`}
     >
       {QUICK_REACTIONS.map((e) => (
-        <button key={e} type="button" aria-label={`React with ${e}`} onClick={() => onPick(e)} className="h-5 w-5 min-w-0 cursor-pointer rounded-full text-[12px] leading-none hover:bg-surface2">
+        <button
+          key={e}
+          type="button"
+          aria-label={`React with ${e}`}
+          onClick={() => onPick(e)}
+          className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[13px] leading-none hover:bg-surface2"
+        >
           {e}
         </button>
       ))}
@@ -29,7 +35,7 @@ export function QuickReactBar({ mine, moreOpen, onPick, onMore }: { mine: boolea
         aria-label="More emoji"
         aria-expanded={moreOpen}
         onClick={onMore}
-        className="h-5 w-5 min-w-0 cursor-pointer rounded-full text-[12px] font-semibold leading-none text-muted hover:bg-surface2 hover:text-ink"
+        className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[13px] font-semibold leading-none text-muted hover:bg-surface2 hover:text-ink"
       >
         +
       </button>

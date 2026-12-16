@@ -145,7 +145,7 @@ describe("message bubbles", () => {
     expect(within(log).getByText("You")).toBeInTheDocument();
     // The bubble can never be wider than the panel allows.
     const bubble = within(rows[2]).getByText("my reply").closest("div.rounded-2xl") as HTMLElement;
-    expect(bubble.className).toContain("max-w-[85%]");
+    expect(bubble.className).toContain("max-w-[88%]");
     expect(bubble.className).toContain("break-words");
   });
 

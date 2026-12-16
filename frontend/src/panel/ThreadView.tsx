@@ -641,7 +641,7 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                     data-message-id={m.id}
                     data-grouped={grouped ? "true" : "false"}
                     data-mine={mine ? "true" : "false"}
-                    className={`group flex min-w-0 flex-col ${mine ? "items-end" : "items-start"} ${grouped ? "mt-0.5" : "mt-2"}`}
+                    className={`group flex min-w-0 flex-col ${mine ? "items-end" : "items-start"} ${grouped ? "mt-1" : "mt-3"}`}
                   >
                     {!grouped && (
                       <div className={`flex min-w-0 max-w-full items-center gap-1.5 px-0.5 pb-0.5 ${mine ? "flex-row-reverse" : ""}`}>
@@ -654,9 +654,11 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                       </div>
                     )}
                     {m.deleted ? (
-                      <p data-deleted="true" className="min-w-0 max-w-[85%] rounded-2xl border border-line2 px-2 py-1 text-[11px] italic text-muted">
+                      <div className="flex w-full min-w-0 max-w-full">
+                        <p data-deleted="true" data-bubble-wrap="true" className={`min-w-0 max-w-[88%] break-words rounded-2xl border border-line2 px-2.5 py-1.5 text-[11px] italic text-muted ${mine ? "ml-auto" : ""}`}>
                         This message was deleted
-                      </p>
+                        </p>
+                      </div>
                     ) : (
                       <>
                         {m.pinned && (
@@ -664,10 +666,10 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                             {"\u{1F4CC}"} Pinned
                           </span>
                         )}
-                        <div className={`relative flex min-w-0 max-w-full flex-col ${mine ? "items-end" : "items-start"} ${m.snippet ? "w-full" : ""}`}>
+                        <div data-bubble-wrap="true" className={`relative flex w-full min-w-0 max-w-full flex-col ${mine ? "items-end" : "items-start"}`}>
                           {writable && <QuickReactBar mine={mine} moreOpen={reactOpen === m.id} onPick={(emoji) => void react(m, emoji)} onMore={() => setReactOpen((v) => (v === m.id ? null : m.id))} />}
                           <div
-                            className={`min-w-0 break-words rounded-2xl border px-2 py-1 [overflow-wrap:anywhere] ${m.snippet || editing === m.id ? "w-full max-w-full" : "max-w-[85%]"} ${
+                            className={`min-w-0 break-words rounded-2xl border px-2.5 py-1.5 ${m.snippet || editing === m.id ? "w-full max-w-full" : "max-w-[88%]"} ${
                               mine ? "rounded-br-md border-accent/30 bg-accent/20" : "rounded-bl-md border-line2 bg-surface2"
                             } ${mentionsMe && !mine ? "ring-1 ring-warn/40" : ""}`}
                           >
@@ -690,7 +692,7 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                           </div>
                         </div>
                         <ReactionChips reactions={reactionsOf(m)} mine={mine} onToggle={writable ? (emoji) => void react(m, emoji) : undefined} />
-                        <div className={`flex min-w-0 max-w-full flex-wrap items-start gap-1 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${reactOpen === m.id || confirmDel === m.id ? "opacity-100" : "opacity-0"} ${mine ? "justify-end" : "justify-start"}`}>
+                        <div className={`flex min-w-0 max-w-full flex-wrap items-start gap-x-1.5 gap-y-0.5 px-0.5 pt-0.5 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${reactOpen === m.id || confirmDel === m.id ? "opacity-100" : "opacity-0"} ${mine ? "justify-end" : "justify-start"}`}>
                           {writable && (
                             <button
                               type="button"
@@ -777,12 +779,12 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                 );
               })}
               {pending && (
-                <div data-pending="true" data-mine="true" className="mt-2 flex min-w-0 flex-col items-end opacity-70">
+                <div data-pending="true" data-mine="true" className="mt-3 flex w-full min-w-0 flex-col items-end opacity-70">
                   <div className="flex min-w-0 flex-row-reverse items-center gap-1.5 px-0.5 pb-0.5">
                     <span className="min-w-0 truncate text-[10.5px] font-semibold text-ink">You</span>
                     <span className="shrink-0 text-[9.5px] text-faint">sending…</span>
                   </div>
-                  <p className="min-w-0 max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-accent/30 bg-accent/20 px-2 py-1 text-[11.5px] leading-snug text-ink [overflow-wrap:anywhere]">
+                  <p data-bubble-wrap="true" className="min-w-0 max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-accent/30 bg-accent/20 px-2.5 py-1.5 text-[11.5px] leading-snug text-ink">
                     {pending.text}
                   </p>
                 </div>
