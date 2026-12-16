@@ -151,4 +151,23 @@ describe("ORCA panel workspace invites", () => {
     await userEvent.click(screen.getByRole("tab", { name: /^More/ }));
     expect(screen.queryByRole("button", { name: /Invite teammates/ })).not.toBeInTheDocument();
   });
+
+  it("keeps More workspace action buttons single-line and non-clipping with multiple workspaces", async () => {
+    setup({
+      "cb.session": () =>
+        makeSession({
+          role: "member",
+          workspaces: [
+            { id: W1, name: "Acme", role: "member" },
+            { id: W2, name: "Beta", role: "member" },
+          ],
+        }),
+    });
+    render(<PanelApp />);
+    await userEvent.click(await screen.findByRole("tab", { name: /^More/ }));
+    for (const label of ["Join by invite", "Switch workspace", "Sign out"]) {
+      const btn = screen.getByRole("button", { name: label });
+      expect(btn).toHaveClass("whitespace-nowrap", "min-h-7");
+    }
+  });
 });

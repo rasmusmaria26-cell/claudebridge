@@ -135,20 +135,22 @@ export default function MoreView({
             </SmallButton>
           </div>
         )}
-        <div className="flex flex-wrap gap-1.5">
-          {multiWorkspace && (
-            <SmallButton className="flex-1" onClick={onSwitchWorkspace}>
-              Switch workspace
-            </SmallButton>
-          )}
+        <div className="space-y-1.5">
           {onOpenJoinInvite && (
-            <SmallButton className="flex-1" onClick={onOpenJoinInvite}>
+            <SmallButton className="w-full whitespace-nowrap" onClick={onOpenJoinInvite}>
               Join by invite
             </SmallButton>
           )}
-          <SmallButton variant="danger" className="flex-1" onClick={onSignOut}>
-            Sign out
-          </SmallButton>
+          <div className="flex flex-wrap gap-1.5">
+            {multiWorkspace && (
+              <SmallButton className="min-w-[116px] flex-1 whitespace-nowrap" onClick={onSwitchWorkspace}>
+                Switch workspace
+              </SmallButton>
+            )}
+            <SmallButton variant="danger" className="min-w-[76px] flex-1 whitespace-nowrap" onClick={onSignOut}>
+              Sign out
+            </SmallButton>
+          </div>
         </div>
       </div>
     </div>

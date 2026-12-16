@@ -116,7 +116,7 @@ export function SmallButton({
       type="button"
       {...rest}
       className={cx(
-        "inline-flex h-7 max-w-full min-w-0 cursor-pointer items-center justify-center rounded-lg border px-2.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45",
+        "inline-flex min-h-7 max-w-full min-w-0 cursor-pointer items-center justify-center rounded-lg border px-2.5 py-1 text-center text-[11px] font-medium leading-tight transition-colors disabled:cursor-not-allowed disabled:opacity-45",
         BTN[variant],
         className,
       )}

@@ -119,10 +119,10 @@ export function InvitesView({
             {shareUrl}
           </p>
           <div className="flex min-w-0 flex-wrap gap-1.5">
-            <SmallButton variant="primary" className="flex-1" onClick={() => copy("link", shareUrl)}>
+            <SmallButton variant="primary" className="min-w-[84px] flex-1 whitespace-nowrap" onClick={() => copy("link", shareUrl)}>
               {copied === "link" ? "Copied link" : "Copy link"}
             </SmallButton>
-            <SmallButton className="flex-1" onClick={() => copy("token", created.token)}>
+            <SmallButton className="min-w-[84px] flex-1 whitespace-nowrap" onClick={() => copy("token", created.token)}>
               {copied === "token" ? "Copied token" : "Copy token"}
             </SmallButton>
           </div>
@@ -273,11 +273,11 @@ export function JoinInviteView({
           </div>
         )}
         {error && <ErrorBox error={error} />}
-        <div className="flex min-w-0 gap-1.5">
-          <SmallButton className="flex-1" disabled={busy || !token.trim()} onClick={() => void check()}>
+        <div className="flex min-w-0 flex-wrap gap-1.5">
+          <SmallButton className="min-w-[68px] flex-1 whitespace-nowrap" disabled={busy || !token.trim()} onClick={() => void check()}>
             Check
           </SmallButton>
-          <SmallButton type="submit" variant="primary" className="flex-1" disabled={busy || !token.trim()}>
+          <SmallButton type="submit" variant="primary" className="min-w-[104px] flex-1 whitespace-nowrap" disabled={busy || !token.trim()}>
             {busy ? "Joining…" : "Join workspace"}
           </SmallButton>
         </div>
