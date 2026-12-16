@@ -16,14 +16,21 @@ export type AllowedGet =
   | `/channels/${string}/messages?${string}`
   | `/channels/${string}/scheduled?${string}`
   | `/channels/${string}/pins`
-  | `/reminders?${string}`;
-export type AllowedDelete = `/hosts/${string}` | `/scheduled-messages/${string}` | `/channels/${string}/messages/${string}`;
+  | `/reminders?${string}`
+  | `/workspaces/${string}/invites`;
+export type AllowedDelete =
+  | `/hosts/${string}`
+  | `/scheduled-messages/${string}`
+  | `/channels/${string}/messages/${string}`
+  | `/workspaces/${string}/invites/${string}`;
 export type AllowedPatch = `/channels/${string}/messages/${string}`;
 export type AllowedPost =
   | "/auth/login"
   | "/auth/refresh"
   | "/auth/logout"
   | "/hosts/register"
+  | `/workspaces/${string}/invites`
+  | `/invites/${string}/accept`
   | "/projects"
   | `/projects/${string}/provision-agents`
   | "/tasks"
@@ -144,6 +151,23 @@ export class Upstream {
     this.clearMemory(); // new session: invalidates any refresh still in flight for the old one
     this.server = target;
     await this.adopt(t, this.epoch);
+  }
+
+  async previewInvite<T>(token: string, server?: URL): Promise<T> {
+    const target = server ?? this.server;
+    if (!target) throw new UpstreamError("no_server", "No server configured");
+    return this.raw<T>("GET", `/invites/${encodeURIComponent(token)}`, undefined, undefined, target);
+  }
+
+  async signupWithInvite(
+    body: { email: string; password: string; display_name: string; workspace_invite_token: string },
+    server?: URL,
+  ): Promise<{ workspace_id?: string }> {
+    const target = server ?? this.server;
+    if (!target) throw new UpstreamError("no_server", "No server configured");
+    const res = await this.raw<{ workspace?: { id?: string } }>("POST", "/auth/signup", body, undefined, target);
+    await this.login(body.email, body.password, target);
+    return { workspace_id: typeof res?.workspace?.id === "string" ? res.workspace.id : undefined };
   }
 
   async logout(): Promise<void> {

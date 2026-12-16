@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import BrandMark from "../components/BrandMark";
 import { Dot, Pill, toneFor } from "../components/ui";
-import type { Agent, Approval, Host, Message, Overview, Project, Task } from "../types/api";
+import type { Agent, Approval, Host, Message, Overview, Project, Task, WorkspaceInvite } from "../types/api";
 import ApprovalsView from "./ApprovalsView";
 import BotMessages from "./BotMessages";
 import { agentInfoMap, presenceMap } from "./chatParts";
@@ -10,6 +10,7 @@ import { RemindersList } from "./collab";
 import ChatView from "./ChatView";
 import ContextBadge from "./ContextBadge";
 import HostRunnersView from "./HostRunnersView";
+import { InvitesView, JoinInviteView } from "./InvitesView";
 import LiveAgents from "./LiveAgents";
 import MoreView from "./MoreView";
 import NeedsReview, { canReview } from "./NeedsReview";
@@ -42,6 +43,8 @@ type Route =
   | { kind: "new-project" }
   | { kind: "provision"; projectId: string }
   | { kind: "hosts" }
+  | { kind: "invites" }
+  | { kind: "join-invite" }
   | { kind: "messages" }
   | { kind: "approvals" }
   | { kind: "projects" }
@@ -98,6 +101,8 @@ export default function PanelApp() {
   const needMessages = active && (tab === "more" || route?.kind === "messages");
   const needApprovals = active && (tab === "pulse" || tab === "more" || route?.kind === "approvals");
   const needHosts = active && route?.kind === "hosts";
+  const canAdmin = (session?.role === "owner" || session?.role === "admin") && !session?.previewManager;
+  const needInvites = active && route?.kind === "invites" && canAdmin;
 
   const needReminders = active && (tab === "pulse" || tab === "more") && route === null;
   const reminders = useResource<Reminder[]>("cb.reminders", needReminders, key, tick + reminderTick);
@@ -107,6 +112,7 @@ export default function PanelApp() {
   const messages = useResource<{ items: Message[] } | Message[]>("cb.messages", needMessages, key, tick);
   const approvals = useResource<Approval[]>("cb.approvals", needApprovals, key, tick);
   const hosts = useResource<Host[]>("cb.hosts", needHosts, key, tick);
+  const invites = useResource<WorkspaceInvite[]>("cb.invites", needInvites, key, tick);
 
   const { toast, dismiss: dismissToast } = useIncomingToast(
     Array.isArray(channels.data) ? channels.data : null,
@@ -153,6 +159,7 @@ export default function PanelApp() {
   const presence = presenceMap(directory.data);
   const me = session?.me ?? null;
   const hostList = Array.isArray(hosts.data) ? hosts.data : [];
+  const inviteList = Array.isArray(invites.data) ? invites.data : [];
 
   const current = session?.signedIn ? session.workspaces.find((w) => w.id === session.workspaceId) : undefined;
   const showWorkspaceChrome = !!(session?.signedIn && session.workspaceId && !switching);
@@ -184,7 +191,13 @@ export default function PanelApp() {
       </div>
     );
   } else if (!session.signedIn) {
-    body = <SignIn servers={session.servers ?? { local: DEFAULT_SERVER, hosted: null, current: null }} onSignIn={sess.signIn} />;
+    body = (
+      <SignIn
+        servers={session.servers ?? { local: DEFAULT_SERVER, hosted: null, current: null }}
+        onSignIn={sess.signIn}
+        onJoinInvite={(input) => sess.joinInvite(input)}
+      />
+    );
   } else if (!session.workspaceId || switching) {
     body = (
       <WorkspacePicker
@@ -391,6 +404,30 @@ export default function PanelApp() {
         onChanged={bump}
       />
     );
+  } else if (route?.kind === "invites") {
+    body = (
+      <InvitesView
+        invites={inviteList}
+        error={invites.error}
+        role={session.role}
+        workspaceName={current?.name ?? "Workspace"}
+        serverUrl={session.servers?.current ?? DEFAULT_SERVER}
+        onBack={() => setRoute(null)}
+        onRetry={invites.reload}
+        onChanged={invites.reload}
+      />
+    );
+  } else if (route?.kind === "join-invite") {
+    body = (
+      <JoinInviteView
+        onBack={() => setRoute(null)}
+        onJoin={async (token) => {
+          await sess.joinInvite({ token, mode: "accept" });
+          setRoute(null);
+          setTab("pulse");
+        }}
+      />
+    );
   } else if (route?.kind === "messages") {
     body = (
       <div className="min-w-0 space-y-2.5">
@@ -480,6 +517,8 @@ export default function PanelApp() {
         onOpenMessages={() => setRoute({ kind: "messages" })}
         onOpenApprovals={() => setRoute({ kind: "approvals" })}
         onOpenHosts={() => setRoute({ kind: "hosts" })}
+        onOpenInvites={canAdmin ? () => setRoute({ kind: "invites" }) : undefined}
+        onOpenJoinInvite={() => setRoute({ kind: "join-invite" })}
         onTogglePreview={(on) => void sess.setPreview(on)}
         onSwitchWorkspace={() => setSwitching(true)}
         onSignOut={() => void sess.signOut()}

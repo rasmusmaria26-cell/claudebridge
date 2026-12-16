@@ -1,6 +1,6 @@
 import { isBlocking } from "../components/ci";
 import { mockAgents, mockApprovals, mockHosts, mockMessages, mockProjects, mockTaskDetail, mockTasks } from "../mock/data";
-import type { Overview, Project, Task } from "../types/api";
+import type { Overview, Project, Task, WorkspaceInvite } from "../types/api";
 import { toolKeyOf } from "../lib/tools";
 import { handleOfName, newIdempotencyKey, type Channel, type ChannelMessage, type Directory, type Mention, type MessagesPage, type Participant, type Reaction, type Reminder, type Scheduled, type Snippet } from "./chatTypes";
 import { PanelError, type Session } from "./client";
@@ -48,6 +48,7 @@ const sentKeys = new Map<string, ChannelMessage>();
 const reminderStore: Reminder[] = [];
 /** message id -> reactions in first-use order; `by` holds display names (the signed-in mock user is ME.name). */
 const reactionStore = new Map<string, { emoji: string; by: string[] }[]>();
+const inviteStore: WorkspaceInvite[] = [];
 const reactionsFor = (messageId: string): Reaction[] =>
   (reactionStore.get(messageId) ?? []).map((r) => ({ emoji: r.emoji, count: r.by.length, reacted_by_me: r.by.includes(ME.name), by: r.by.slice(0, 10) }));
 const scheduledStore: Scheduled[] = [];
@@ -582,6 +583,43 @@ export const mockClient = {
         readAt.set(id, Date.now());
         return view(created);
       }
+      case "cb.invites":
+        return [...inviteStore];
+      case "cb.createInvite": {
+        const b = input as { role?: WorkspaceInvite["role"]; expiresInHours?: number; maxUses?: number | null; label?: string; allowedDomain?: string };
+        const inv: WorkspaceInvite = {
+          id: `inv-${Date.now()}`,
+          workspace_id: WS,
+          label: b.label ?? null,
+          role: b.role ?? "member",
+          allowed_domain: b.allowedDomain ?? null,
+          token_prefix: "cbwi_demo_00",
+          max_uses: b.maxUses ?? null,
+          uses_count: 0,
+          expires_at: new Date(Date.now() + (b.expiresInHours ?? 168) * 3_600_000).toISOString(),
+          last_used_at: null,
+          revoked_at: null,
+          created_at: new Date().toISOString(),
+          created_by_name: ME.name,
+        };
+        inviteStore.unshift(inv);
+        return { invite: inv, token: "cbwi_demo_invite_token_not_real" };
+      }
+      case "cb.revokeInvite": {
+        const idx = inviteStore.findIndex((x) => x.id === (input as { id: string }).id);
+        if (idx >= 0) inviteStore[idx] = { ...inviteStore[idx], revoked_at: new Date().toISOString() };
+        return undefined;
+      }
+      case "cb.previewInvite":
+        return {
+          workspace_name: "Acme Platform Team",
+          role: "member",
+          inviter_name: ME.name,
+          allowed_domain: null,
+          expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+        };
+      case "cb.joinInvite":
+        return session;
       case "cb.setPreview":
         return (session = { ...session, previewManager: !!(input as { on: boolean }).on });
       default:

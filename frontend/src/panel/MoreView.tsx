@@ -50,6 +50,8 @@ export default function MoreView({
   onOpenMessages,
   onOpenApprovals,
   onOpenHosts,
+  onOpenInvites,
+  onOpenJoinInvite,
   onTogglePreview,
   onSwitchWorkspace,
   onSignOut,
@@ -66,6 +68,8 @@ export default function MoreView({
   onOpenMessages: () => void;
   onOpenApprovals: () => void;
   onOpenHosts?: () => void;
+  onOpenInvites?: () => void;
+  onOpenJoinInvite?: () => void;
   onTogglePreview: (on: boolean) => void;
   onSwitchWorkspace: () => void;
   onSignOut: () => void;
@@ -103,6 +107,13 @@ export default function MoreView({
             onClick={onOpenHosts}
           />
         )}
+        {onOpenInvites && (
+          <MenuRow
+            title="Invite teammates"
+            subtitle="Generate shareable workspace invite links"
+            onClick={onOpenInvites}
+          />
+        )}
       </div>
 
       <div className="panel-card min-w-0 space-y-2 rounded-xl p-2.5">
@@ -128,6 +139,11 @@ export default function MoreView({
           {multiWorkspace && (
             <SmallButton className="flex-1" onClick={onSwitchWorkspace}>
               Switch workspace
+            </SmallButton>
+          )}
+          {onOpenJoinInvite && (
+            <SmallButton className="flex-1" onClick={onOpenJoinInvite}>
+              Join by invite
             </SmallButton>
           )}
           <SmallButton variant="danger" className="flex-1" onClick={onSignOut}>

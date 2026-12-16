@@ -453,3 +453,95 @@ export function parseProvisionAgentsInput(input: unknown): ProvisionAgentsInput 
   });
   return { projectId, orchestrator_agent_id, specs };
 }
+
+// ---- workspace invite links ----
+
+const INVITE_ROLES = new Set(["admin", "member", "viewer"]);
+const INVITE_TOKEN_RE = /^[A-Za-z0-9._-]{8,256}$/;
+
+/** Accepts a raw invite token (`cbwi_...`) or a full URL ending in `/invite/<token>`. */
+export function extractInviteToken(v: unknown): string {
+  const raw = requireString("token", v, 1024, 1).trim();
+  let candidate = raw;
+  const match = /\/invite\/([A-Za-z0-9._-]+)(?:[?#].*)?$/i.exec(raw);
+  if (match) candidate = match[1];
+  if (!INVITE_TOKEN_RE.test(candidate)) throw invalid("Enter a valid invite link or token");
+  return candidate;
+}
+
+export interface CreateInviteInput {
+  role: "admin" | "member" | "viewer";
+  expires_in_hours: number;
+  max_uses: number | null;
+  label?: string;
+  allowed_domain?: string;
+}
+
+export function parseCreateInviteInput(input: unknown): CreateInviteInput {
+  const o = requireObject(input, ["role", "expiresInHours", "maxUses", "label", "allowedDomain"]);
+  const role = o.role === undefined || o.role === null || o.role === "" ? "member" : requireString("role", o.role, 16, 1);
+  if (!INVITE_ROLES.has(role)) throw invalid("role must be admin, member, or viewer");
+  const expires_in_hours = o.expiresInHours === undefined || o.expiresInHours === null ? 168 : Number(o.expiresInHours);
+  if (!Number.isInteger(expires_in_hours) || expires_in_hours < 1 || expires_in_hours > 2160) {
+    throw invalid("expiresInHours must be an integer between 1 and 2160");
+  }
+  let max_uses: number | null = null;
+  if (o.maxUses !== undefined && o.maxUses !== null && o.maxUses !== "") {
+    const n = Number(o.maxUses);
+    if (!Number.isInteger(n) || n < 1 || n > 1000) throw invalid("maxUses must be an integer between 1 and 1000");
+    max_uses = n;
+  }
+  const label = optionalString("label", o.label, 80);
+  const allowed_domain = optionalString("allowedDomain", o.allowedDomain, 253);
+  return {
+    role: role as CreateInviteInput["role"],
+    expires_in_hours,
+    max_uses,
+    ...(label ? { label: label.trim() } : {}),
+    ...(allowed_domain ? { allowed_domain: allowed_domain.trim() } : {}),
+  };
+}
+
+export interface PreviewInviteInput {
+  token: string;
+  serverUrl?: string;
+}
+
+export function parsePreviewInviteInput(input: unknown): PreviewInviteInput {
+  const o = requireObject(input, ["token", "serverUrl"]);
+  const token = extractInviteToken(o.token);
+  const serverUrl = optionalString("serverUrl", o.serverUrl, 2048);
+  return { token, ...(serverUrl ? { serverUrl } : {}) };
+}
+
+export interface JoinInviteInput {
+  token: string;
+  mode: "signup" | "login" | "accept";
+  serverUrl?: string;
+  email?: string;
+  password?: string;
+  displayName?: string;
+}
+
+export function parseJoinInviteInput(input: unknown): JoinInviteInput {
+  const o = requireObject(input, ["token", "mode", "serverUrl", "email", "password", "displayName"]);
+  const token = extractInviteToken(o.token);
+  const mode = o.mode === undefined ? "accept" : o.mode;
+  if (mode !== "signup" && mode !== "login" && mode !== "accept") {
+    throw invalid("mode must be signup, login, or accept");
+  }
+  const serverUrl = optionalString("serverUrl", o.serverUrl, 2048);
+  const email = optionalString("email", o.email, 320);
+  const password = optionalString("password", o.password, 1024);
+  const displayName = optionalString("displayName", o.displayName, 120);
+  if (mode !== "accept" && (!email || !password)) throw invalid("email and password are required");
+  if (mode === "signup" && (!displayName || !displayName.trim())) throw invalid("displayName is required");
+  return {
+    token,
+    mode,
+    ...(serverUrl ? { serverUrl } : {}),
+    ...(email ? { email: email.trim() } : {}),
+    ...(password ? { password } : {}),
+    ...(displayName ? { displayName: displayName.trim() } : {}),
+  };
+}

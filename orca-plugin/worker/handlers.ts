@@ -27,6 +27,9 @@ import {
   parsePinMessageInput,
   parseSendChannelMessageInput,
   parseCreateProjectInput,
+  parseCreateInviteInput,
+  parseJoinInviteInput,
+  parsePreviewInviteInput,
   parseProvisionAgentsInput,
   requireBool,
   requireObject,
@@ -247,6 +250,34 @@ export function createHandlers(deps: Deps) {
     return ws;
   }
 
+  async function assertAdmin(verb: string): Promise<string> {
+    const ws = await needWorkspace();
+    const role = currentRole();
+    if (role !== "owner" && role !== "admin") throw new HandlerError("forbidden", `Only owners and admins can ${verb}`);
+    if (previewManager) throw new HandlerError("preview_active", `Turn off Preview as Manager to ${verb}`);
+    return ws;
+  }
+
+  function resolveOptionalServer(raw?: string): URL | null {
+    if (raw === undefined || raw === "") return null;
+    try {
+      return validateServerUrl(raw);
+    } catch (e) {
+      if (e instanceof HandlerError) throw e;
+      throw invalid("serverUrl must be https://, or http:// for localhost only");
+    }
+  }
+
+  async function persistServer(url: URL | null): Promise<void> {
+    if (!url) return;
+    if (!(await saveServerSetting(orca, url))) {
+      await upstream.logout(); // fail closed: do not keep a session the next start cannot match to its server
+      throw new HandlerError("settings_failed", "Could not save the server setting");
+    }
+    await saveHostedSetting(orca, url);
+    hostedServer = await loadHostedSetting(orca);
+  }
+
   const handlers: Record<string, Handler> = {
     "cb.ping": async () => {
       await init();
@@ -263,28 +294,61 @@ export function createHandlers(deps: Deps) {
       const email = requireString("email", o.email, 320);
       const password = requireString("password", o.password, 1024);
       await init();
-      let url: URL | null = null;
-      if (o.serverUrl !== undefined && o.serverUrl !== "") {
-        try {
-          url = validateServerUrl(requireString("serverUrl", o.serverUrl, 2048));
-        } catch (e) {
-          if (e instanceof HandlerError) throw e;
-          throw invalid("serverUrl must be https://, or http:// for localhost only");
-        }
-      }
+      const rawUrl = o.serverUrl === undefined || o.serverUrl === null || o.serverUrl === "" ? undefined : requireString("serverUrl", o.serverUrl, 2048);
+      const url = resolveOptionalServer(rawUrl);
       if (!url && !upstream.serverUrl()) throw invalid("serverUrl is required");
       // A failed login (wrong password, unreachable server) leaves any existing session and stream alone.
       await upstream.login(email, password, url ?? undefined);
       realtime.stop();
       resetState();
-      if (url && !(await saveServerSetting(orca, url))) {
-        await upstream.logout(); // fail closed: do not keep a session the next start cannot match to its server
-        throw new HandlerError("settings_failed", "Could not save the server setting");
+      await persistServer(url);
+      return loadSession();
+    },
+
+    "cb.previewInvite": async (input) => {
+      const r = parsePreviewInviteInput(input);
+      await init();
+      const url = resolveOptionalServer(r.serverUrl);
+      if (!url && !upstream.serverUrl()) throw invalid("serverUrl is required");
+      return upstream.previewInvite(r.token, url ?? undefined);
+    },
+
+    "cb.joinInvite": async (input) => {
+      const r = parseJoinInviteInput(input);
+      await init();
+      let joinedWsId: string | null = null;
+      if (r.mode === "accept") {
+        await ensureSession();
+        const ws = await upstream.post<{ id?: string }>(`/invites/${encodeURIComponent(r.token)}/accept`, {});
+        joinedWsId = typeof ws?.id === "string" ? ws.id : null;
+      } else {
+        const url = resolveOptionalServer(r.serverUrl);
+        if (!url && !upstream.serverUrl()) throw invalid("serverUrl is required");
+        if (r.mode === "signup") {
+          const out = await upstream.signupWithInvite(
+            {
+              email: r.email!,
+              password: r.password!,
+              display_name: r.displayName!,
+              workspace_invite_token: r.token,
+            },
+            url ?? undefined,
+          );
+          joinedWsId = out.workspace_id ?? null;
+        } else {
+          await upstream.login(r.email!, r.password!, url ?? undefined);
+          const ws = await upstream.post<{ id?: string }>(`/invites/${encodeURIComponent(r.token)}/accept`, {});
+          joinedWsId = typeof ws?.id === "string" ? ws.id : null;
+        }
+        realtime.stop();
+        resetState();
+        await persistServer(url);
       }
-      if (url) {
-        await saveHostedSetting(orca, url);
-        hostedServer = await loadHostedSetting(orca);
+      if (joinedWsId) {
+        workspaceId = joinedWsId;
+        await storageSet("workspaceId", joinedWsId);
       }
+      workspaces = null;
       return loadSession();
     },
 
@@ -401,6 +465,23 @@ export function createHandlers(deps: Deps) {
       const hostId = requireUuid("hostId", o.hostId);
       await assertWritable("revoke host runners");
       return upstream.del(`/hosts/${hostId}`);
+    },
+
+    "cb.invites": async () => {
+      const ws = await assertAdmin("view invite links");
+      return upstream.get(`/workspaces/${ws}/invites`);
+    },
+
+    "cb.createInvite": async (input) => {
+      const body = parseCreateInviteInput(input);
+      const ws = await assertAdmin("create invite links");
+      return upstream.post(`/workspaces/${ws}/invites`, body);
+    },
+
+    "cb.revokeInvite": async (input) => {
+      const r = parseIdInput(input);
+      const ws = await assertAdmin("revoke invite links");
+      return upstream.delete(`/workspaces/${ws}/invites/${r.id}`);
     },
 
     "cb.createProject": async (input) => {

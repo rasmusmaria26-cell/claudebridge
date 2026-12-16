@@ -8,6 +8,14 @@ export interface SessionApi {
   loading: boolean;
   refresh: () => Promise<void>;
   signIn: (input: { email: string; password: string; serverUrl?: string }) => Promise<void>;
+  joinInvite: (input: {
+    token: string;
+    mode: "signup" | "login" | "accept";
+    serverUrl?: string;
+    email?: string;
+    password?: string;
+    displayName?: string;
+  }) => Promise<void>;
   signOut: () => Promise<void>;
   selectWorkspace: (workspaceId: string) => Promise<void>;
   setPreview: (on: boolean) => Promise<void>;
@@ -47,6 +55,9 @@ export function useSession(): SessionApi {
   const signIn = useCallback<SessionApi["signIn"]>(async (input) => {
     apply(await panelClient.request<Session>("cb.login", input));
   }, []);
+  const joinInvite = useCallback<SessionApi["joinInvite"]>(async (input) => {
+    apply(await panelClient.request<Session>("cb.joinInvite", input));
+  }, []);
   const signOut = useCallback(async () => {
     apply(await panelClient.request<Session>("cb.logout"));
   }, []);
@@ -57,5 +68,5 @@ export function useSession(): SessionApi {
     apply(await panelClient.request<Session>("cb.setPreview", { on }));
   }, []);
 
-  return { session, error, loading, refresh, signIn, signOut, selectWorkspace, setPreview };
+  return { session, error, loading, refresh, signIn, joinInvite, signOut, selectWorkspace, setPreview };
 }
