@@ -14,6 +14,8 @@ from app.schemas.channels import (
     ChannelOut,
     Directory,
     DmRequest,
+    EditRequest,
+    PinRequest,
     Reaction,
     ReactRequest,
     ReadReceipt,
@@ -172,3 +174,42 @@ def mark_read(channel_id: uuid.UUID, principal: AnyPrincipal, db: DbSession) -> 
     """Moves the caller's own read cursor to now (allowed for every role, viewers included)."""
     cid, when = channel_service.mark_read(db, principal, channel_id)
     return ReadReceipt(channel_id=cid, last_read_at=when, unread_count=0)
+
+
+@router.patch("/{channel_id}/messages/{message_id}", response_model=ChannelMessageOut)
+def edit_message(
+    channel_id: uuid.UUID,
+    message_id: uuid.UUID,
+    body: EditRequest,
+    principal: AnyPrincipal,
+    db: DbSession,
+) -> ChannelMessageOut:
+    """Edits the caller's own message (shown with an "(edited)" label)."""
+    return channel_service.edit_message(db, principal, channel_id, message_id, body.text)
+
+
+@router.delete("/{channel_id}/messages/{message_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_message(
+    channel_id: uuid.UUID, message_id: uuid.UUID, principal: AnyPrincipal, db: DbSession
+) -> None:
+    """Deletes the caller's own message (a tombstone remains so replies keep their place)."""
+    channel_service.delete_message(db, principal, channel_id, message_id)
+
+
+@router.post("/{channel_id}/messages/{message_id}/pin", response_model=ChannelMessageOut)
+def pin_message(
+    channel_id: uuid.UUID,
+    message_id: uuid.UUID,
+    body: PinRequest,
+    principal: AnyPrincipal,
+    db: DbSession,
+) -> ChannelMessageOut:
+    """Pins (`on: true`) or unpins a message for everyone in the conversation; idempotent."""
+    return channel_service.pin_message(db, principal, channel_id, message_id, body.on)
+
+
+@router.get("/{channel_id}/pins", response_model=list[ChannelMessageOut])
+def pinned_messages(
+    channel_id: uuid.UUID, principal: AnyPrincipal, db: DbSession
+) -> list[ChannelMessageOut]:
+    return channel_service.pinned_messages(db, principal, channel_id)

@@ -15,8 +15,10 @@ export type AllowedGet =
   | `/channels/directory?${string}`
   | `/channels/${string}/messages?${string}`
   | `/channels/${string}/scheduled?${string}`
+  | `/channels/${string}/pins`
   | `/reminders?${string}`;
-export type AllowedDelete = `/hosts/${string}` | `/scheduled-messages/${string}`;
+export type AllowedDelete = `/hosts/${string}` | `/scheduled-messages/${string}` | `/channels/${string}/messages/${string}`;
+export type AllowedPatch = `/channels/${string}/messages/${string}`;
 export type AllowedPost =
   | "/auth/login"
   | "/auth/refresh"
@@ -34,6 +36,7 @@ export type AllowedPost =
   | "/channels/dm"
   | `/channels/${string}/messages`
   | `/channels/${string}/messages/${string}/react`
+  | `/channels/${string}/messages/${string}/pin`
   | `/channels/${string}/read`
   | `/channels/${string}/typing`
   | `/channels/${string}/viewing`
@@ -177,6 +180,10 @@ export class Upstream {
       return this.raw<T>("POST", path, body);
     }
     return this.authed<T>("POST", path, body);
+  }
+
+  patch<T>(path: AllowedPatch, body: unknown): Promise<T> {
+    return this.authed<T>("PATCH", path, body);
   }
 
   delete<T>(path: AllowedDelete): Promise<T> {

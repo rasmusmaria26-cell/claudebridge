@@ -153,3 +153,9 @@ real UI against a real throwaway backend and database; see `scripts/e2e_backend.
 
 ### `POST /channels/{id}/viewing`
 Ephemeral "in chat" signal `{state: "viewing"|"left"}` → 204. Read-level (viewers allowed), nothing stored or audited; emits `channel.viewing` (ids only), audience-scoped for groups and DMs. The panel shows a purple **In chat** status while a peer's heartbeat (every 20s, 45s TTL) is fresh.
+
+### Edit, delete and pin messages
+- `PATCH /channels/{id}/messages/{message_id}` `{text}` → message (author only; sets `edited_at`).
+- `DELETE /channels/{id}/messages/{message_id}` → 204 (author only; a tombstone with `deleted: true` remains, content, reactions and pin are cleared).
+- `POST /channels/{id}/messages/{message_id}/pin` `{on}` → message (writers; max 20 per conversation); `GET /channels/{id}/pins` → pinned messages (read-level).
+- Events `channel.message_edited`, `channel.message_deleted`, `channel.pinned` carry ids only; audit rows hold ids, never text. Migration 0013.

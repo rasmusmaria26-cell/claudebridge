@@ -744,3 +744,89 @@ def test_viewing_signal_is_read_level_ephemeral_and_scoped(client, db, world, mo
     # nothing stored or audited
     db.expire_all()
     assert len(list(db.scalars(select(AuditLog.id)))) == audits
+
+
+# ------------------------------------------------------------------ edit / delete / pin
+
+
+def test_edit_delete_pin_lifecycle(client, db, world, monkeypatch):
+    ws = world.workspace_id
+    mate_h, mate_id, _ = add_teammate(client, world, role="member")
+    viewer_h, _, _ = add_teammate(client, world, role="viewer")
+    outsider_h, _, _ = add_teammate(client, world, role="member")
+    gid = general(client, world.user_headers, ws)["id"]
+    group = make_group(client, world, "pins", users=[mate_id])
+    events = []
+    real = event_dispatcher.notify
+
+    def spy(db_, workspace_id, kind, resource_type=None, resource_id=None, data=None, **kw):
+        events.append((kind, data, kw.get("audience")))
+        return real(db_, workspace_id, kind, resource_type, resource_id, data, **kw)
+
+    monkeypatch.setattr(event_dispatcher, "notify", spy)
+    mine = client.post(
+        f"{API}/channels/{gid}/messages", headers=world.user_headers, json={"text": "tpyo"}
+    ).json()
+    url = f"{API}/channels/{gid}/messages/{mine['id']}"
+
+    # edit: author only, (edited) timestamp, no text in events
+    r = client.patch(url, headers=world.user_headers, json={"text": "typo"})
+    assert r.status_code == 200 and r.json()["text"] == "typo" and r.json()["edited_at"]
+    assert client.patch(url, headers=mate_h, json={"text": "hijack"}).status_code == 403
+    assert client.patch(url, headers=viewer_h, json={"text": "x"}).status_code == 403
+    assert client.patch(url, headers=world.user_headers, json={"text": "  "}).status_code in (
+        400,
+        422,
+    )
+    assert [e for e in events if e[0] == "channel.message_edited"][-1][1] == {
+        "message_id": mine["id"]
+    }
+    # private conversation events are scoped to participants
+    gm = client.post(
+        f"{API}/channels/{group['id']}/messages",
+        headers=world.user_headers,
+        json={"text": "private"},
+    ).json()
+    client.patch(
+        f"{API}/channels/{group['id']}/messages/{gm['id']}",
+        headers=world.user_headers,
+        json={"text": "private2"},
+    )
+    assert events[-1][2] is not None
+    assert (
+        client.patch(
+            f"{API}/channels/{group['id']}/messages/{gm['id']}",
+            headers=outsider_h,
+            json={"text": "x"},
+        ).status_code
+        == 404
+    )
+
+    # pin: any writer, viewers read pins only, idempotent, listed newest first
+    pin = f"{url}/pin"
+    assert client.post(pin, headers=mate_h, json={"on": True}).json()["pinned"]["by"]
+    assert client.post(pin, headers=viewer_h, json={"on": True}).status_code == 403
+    assert client.post(pin, headers=mate_h, json={"on": True}).status_code == 200
+    pins = client.get(f"{API}/channels/{gid}/pins", headers=viewer_h).json()
+    assert [p["id"] for p in pins] == [mine["id"]]
+    assert client.get(f"{API}/channels/{group['id']}/pins", headers=outsider_h).status_code == 404
+
+    # delete: author only, tombstone, drops the pin, idempotent
+    assert client.delete(url, headers=mate_h).status_code == 403
+    assert client.delete(url, headers=world.user_headers).status_code == 204
+    assert client.delete(url, headers=world.user_headers).status_code == 204
+    page = client.get(f"{API}/channels/{gid}/messages", headers=world.user_headers).json()
+    tomb = next(m for m in page["items"] if m["id"] == mine["id"])
+    assert (
+        tomb["deleted"] is True
+        and tomb["text"] == ""
+        and tomb["pinned"] is None
+        and tomb["snippet"] is None
+    )
+    assert client.get(f"{API}/channels/{gid}/pins", headers=viewer_h).json() == []
+    assert client.patch(url, headers=world.user_headers, json={"text": "again"}).status_code == 404
+    assert client.post(pin, headers=mate_h, json={"on": True}).status_code == 404
+    # no message text ever reaches audit metadata
+    db.expire_all()
+    for row in db.scalars(select(AuditLog).where(AuditLog.action.like("channel.message_%"))):
+        assert "typo" not in str(row.meta) and "tpyo" not in str(row.meta)

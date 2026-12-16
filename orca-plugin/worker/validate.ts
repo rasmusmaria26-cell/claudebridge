@@ -314,6 +314,22 @@ export function parseReactInput(input: unknown): ReactInput {
   return { channelId, messageId, emoji: o.emoji, on: requireBool("on", o.on) };
 }
 
+export function parseEditMessageInput(input: unknown): { channelId: string; messageId: string; text: string } {
+  const o = requireObject(input, ["channelId", "messageId", "text"]);
+  const text = requireString("text", o.text, MAX_MESSAGE_TEXT, 0);
+  return { channelId: requireUuid("channelId", o.channelId), messageId: requireUuid("messageId", o.messageId), text };
+}
+
+export function parseMessageRefInput(input: unknown): { channelId: string; messageId: string } {
+  const o = requireObject(input, ["channelId", "messageId"]);
+  return { channelId: requireUuid("channelId", o.channelId), messageId: requireUuid("messageId", o.messageId) };
+}
+
+export function parsePinMessageInput(input: unknown): { channelId: string; messageId: string; on: boolean } {
+  const o = requireObject(input, ["channelId", "messageId", "on"]);
+  return { channelId: requireUuid("channelId", o.channelId), messageId: requireUuid("messageId", o.messageId), on: requireBool("on", o.on) };
+}
+
 export function parseIdInput(input: unknown): { id: string } {
   const o = requireObject(input, ["id"]);
   return { id: requireUuid("id", o.id) };

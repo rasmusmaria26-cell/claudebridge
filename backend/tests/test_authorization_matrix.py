@@ -106,6 +106,21 @@ PROBES = [
         write=True,
     ),
     P(
+        "PATCH",
+        "/channels/{channel_id}/messages/{channel_message_id}",
+        {"text": "edited note"},
+        write=True,
+    ),
+    P(
+        "POST",
+        "/channels/{channel_id}/messages/{channel_message_id}/pin",
+        {"on": True},
+        write=True,
+    ),
+    P("GET", "/channels/{channel_id}/pins"),
+    # last on purpose: deleting the probe message must not affect the probes above
+    P("DELETE", "/channels/{channel_id}/messages/{channel_message_id}", write=True),
+    P(
         "POST",
         "/channels/{channel_id}/schedule",
         {"text": "queued note", "send_at": "{future_time}"},

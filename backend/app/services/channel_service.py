@@ -44,6 +44,7 @@ from app.schemas.channels import (
     LastMessage,
     Mention,
     Participant,
+    Pinned,
     Reaction,
     Reader,
     ReplyPreview,
@@ -692,6 +693,8 @@ def _message_outs(
         user_ids |= {m.sender_user_id for m in replies.values() if m.sender_user_id}
         agent_ids |= {m.sender_agent_id for m in replies.values() if m.sender_agent_id}
     reactions_by_message = _reactions_for(db, [m.id for m in rows], actor)
+    user_ids |= {m.pinned_by_user_id for m in rows if m.pinned_by_user_id}
+    agent_ids |= {m.pinned_by_agent_id for m in rows if m.pinned_by_agent_id}
     users, agents = _names(db, user_ids, agent_ids)
     out = []
     for m in rows:
@@ -714,7 +717,19 @@ def _message_outs(
                     else None
                 ),
                 snippet=_snippet(m),
-                reactions=reactions_by_message.get(m.id, []),
+                reactions=[] if m.deleted_at else reactions_by_message.get(m.id, []),
+                edited_at=m.edited_at,
+                deleted=m.deleted_at is not None,
+                pinned=(
+                    Pinned(
+                        at=m.pinned_at,
+                        by=users.get(m.pinned_by_user_id)
+                        or agents.get(m.pinned_by_agent_id)
+                        or "Teammate",
+                    )
+                    if m.pinned_at and m.deleted_at is None
+                    else None
+                ),
                 created_at=m.created_at,
             )
         )
@@ -823,6 +838,156 @@ def react(
         )
     db.commit()
     return _reactions_for(db, [msg.id], actor).get(msg.id, [])
+
+
+MAX_PINS = 20
+
+
+def _audience(db: Session, channel: Channel) -> list[uuid.UUID] | None:
+    """Private conversations deliver live events to their participants only."""
+    if channel.kind == "channel":
+        return None
+    return list(
+        db.scalars(
+            select(ChannelMember.user_id).where(
+                ChannelMember.channel_id == channel.id, ChannelMember.user_id.is_not(None)
+            )
+        )
+    )
+
+
+def _load_message(db: Session, channel: Channel, message_id: uuid.UUID) -> Message:
+    msg = db.get(Message, message_id)
+    if msg is None or msg.channel_id != channel.id:
+        raise NotFoundError("Message not found")
+    return msg
+
+
+def _is_author(actor: Actor, msg: Message) -> bool:
+    user_id, agent_id = _me(actor)
+    return (user_id is not None and msg.sender_user_id == user_id) or (
+        agent_id is not None and msg.sender_agent_id == agent_id
+    )
+
+
+def _changed(db: Session, actor: Actor, channel: Channel, msg: Message, action: str) -> None:
+    """Ids-only audit row and live event; never the message text."""
+    audit_service.record(
+        db,
+        action=f"channel.{action}",
+        actor_type=actor.actor_type,
+        actor_id=actor.actor_id,
+        workspace_id=channel.workspace_id,
+        resource_type="channel",
+        resource_id=channel.id,
+        meta={"message_id": str(msg.id), "kind": channel.kind},
+        live_resource_id=False,
+    )
+    event_dispatcher.notify(
+        db,
+        channel.workspace_id,
+        f"channel.{action}",
+        "channel",
+        channel.id,
+        {"message_id": str(msg.id)},
+        audience=_audience(db, channel),
+    )
+
+
+def edit_message(
+    db: Session, actor: Actor, channel_id: uuid.UUID, message_id: uuid.UUID, text: str
+) -> ChannelMessageOut:
+    """Only the author edits their own message; no new inbox delivery or alert is created."""
+    channel, role = _load_visible(db, actor, channel_id)
+    _require_writer(role)
+    msg = _load_message(db, channel, message_id)
+    if msg.deleted_at is not None:
+        raise NotFoundError("Message not found")
+    if not _is_author(actor, msg):
+        raise PermissionDenied("You can only edit your own messages")
+    has_snippet = _snippet(msg) is not None
+    if not text.strip() and not has_snippet:
+        raise AppError("Message cannot be empty", code="empty_message")
+    content = dict(msg.content or {})
+    content["text"] = text
+    msg.content = content
+    msg.mentions = resolve_mentions(db, channel, text)
+    msg.edited_at = _now()
+    _changed(db, actor, channel, msg, "message_edited")
+    db.commit()
+    db.refresh(msg)
+    return _message_outs(db, [msg], actor)[0]
+
+
+def delete_message(db: Session, actor: Actor, channel_id: uuid.UUID, message_id: uuid.UUID) -> None:
+    """Soft delete by the author: content is wiped, the tombstone keeps ordering and replies."""
+    channel, role = _load_visible(db, actor, channel_id)
+    _require_writer(role)
+    msg = _load_message(db, channel, message_id)
+    if not _is_author(actor, msg):
+        raise PermissionDenied("You can only delete your own messages")
+    if msg.deleted_at is not None:
+        return
+    msg.content = {"text": ""}
+    msg.mentions = []
+    msg.deleted_at = _now()
+    msg.pinned_at = None
+    msg.pinned_by_user_id = None
+    msg.pinned_by_agent_id = None
+    db.execute(MessageReaction.__table__.delete().where(MessageReaction.message_id == msg.id))
+    _changed(db, actor, channel, msg, "message_deleted")
+    db.commit()
+
+
+def pin_message(
+    db: Session,
+    actor: Actor,
+    channel_id: uuid.UUID,
+    message_id: uuid.UUID,
+    on: bool,
+) -> ChannelMessageOut:
+    channel, role = _load_visible(db, actor, channel_id)
+    _require_writer(role)
+    msg = _load_message(db, channel, message_id)
+    if msg.deleted_at is not None:
+        raise NotFoundError("Message not found")
+    if on and msg.pinned_at is None:
+        pins = db.scalar(
+            select(func.count())
+            .select_from(Message)
+            .where(Message.channel_id == channel.id, Message.pinned_at.is_not(None))
+        )
+        if (pins or 0) >= MAX_PINS:
+            raise AppError("Too many pinned messages", code="too_many")
+        user_id, agent_id = _me(actor)
+        msg.pinned_at = _now()
+        msg.pinned_by_user_id = user_id
+        msg.pinned_by_agent_id = agent_id
+        _changed(db, actor, channel, msg, "pinned")
+    elif not on and msg.pinned_at is not None:
+        msg.pinned_at = None
+        msg.pinned_by_user_id = None
+        msg.pinned_by_agent_id = None
+        _changed(db, actor, channel, msg, "pinned")
+    db.commit()
+    db.refresh(msg)
+    return _message_outs(db, [msg], actor)[0]
+
+
+def pinned_messages(db: Session, actor: Actor, channel_id: uuid.UUID) -> list[ChannelMessageOut]:
+    channel, _role = _load_visible(db, actor, channel_id)
+    rows = list(
+        db.scalars(
+            select(Message)
+            .where(
+                Message.channel_id == channel.id,
+                Message.pinned_at.is_not(None),
+                Message.deleted_at.is_(None),
+            )
+            .order_by(Message.pinned_at.desc(), Message.id)
+        )
+    )
+    return _message_outs(db, rows, actor)
 
 
 def _upsert_cursor(db: Session, actor: Actor, channel_id: uuid.UUID, when: datetime) -> None:

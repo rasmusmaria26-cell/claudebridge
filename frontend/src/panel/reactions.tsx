@@ -1,7 +1,4 @@
-import { useState } from "react";
 import type { Reaction } from "./chatTypes";
-import EmojiPicker from "./emoji";
-import { SmallButton } from "./parts";
 
 /** The one-tap row, like Teams / WhatsApp. "+" opens the full emoji picker. */
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as const;
@@ -68,61 +65,5 @@ export function ReactionChips({ reactions, mine, onToggle }: { reactions: readon
         );
       })}
     </div>
-  );
-}
-
-/**
- * The picker that opens from a message's "React" button. It renders in the flow of the message (not as a floating
- * layer), so the scrolling message list can never clip it.
- */
-export function ReactionBar({ mine, onPick, onClose }: { mine: boolean; onPick: (emoji: string) => void; onClose: () => void }) {
-  const [more, setMore] = useState(false);
-  return (
-    <div data-testid="reaction-bar" className={`flex w-full min-w-0 flex-col gap-1 pt-0.5 ${mine ? "items-end" : "items-start"}`}>
-      <div role="group" aria-label="Pick a reaction" className="flex min-w-0 max-w-full flex-wrap items-center gap-0.5 rounded-full border border-line2 bg-surface px-1 py-0.5">
-        {QUICK_REACTIONS.map((e) => (
-          <button
-            key={e}
-            type="button"
-            aria-label={`React with ${e}`}
-            onClick={() => onPick(e)}
-            className="h-6 w-6 min-w-0 cursor-pointer rounded-full text-[14px] leading-none hover:bg-surface2"
-          >
-            {e}
-          </button>
-        ))}
-        <button
-          type="button"
-          aria-label="More emoji"
-          aria-expanded={more}
-          onClick={() => setMore((v) => !v)}
-          className="h-6 w-6 min-w-0 cursor-pointer rounded-full text-[13px] font-semibold leading-none text-muted hover:bg-surface2 hover:text-ink"
-        >
-          +
-        </button>
-        <button type="button" aria-label="Close reactions" onClick={onClose} className="h-6 w-5 min-w-0 cursor-pointer rounded-full text-[12px] leading-none text-faint hover:text-ink">
-          ×
-        </button>
-      </div>
-      {more && (
-        <div className="w-full min-w-0">
-          <EmojiPicker onPick={onPick} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** The hover/focus "React" button in a message's action row. */
-export function ReactButton({ label, open, onClick }: { label: string; open: boolean; onClick: () => void }) {
-  return (
-    <SmallButton
-      aria-label={`React to ${label}`}
-      aria-expanded={open}
-      onClick={onClick}
-      className="h-auto min-w-0 border-transparent bg-transparent px-1 py-0 text-[10px] font-normal text-muted hover:bg-surface2 hover:text-ink"
-    >
-      React
-    </SmallButton>
   );
 }

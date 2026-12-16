@@ -394,6 +394,43 @@ export const mockClient = {
         reactionStore.set(b.messageId, list);
         return reactionsFor(b.messageId);
       }
+      case "cb.editMessage": {
+        needWrite("edit messages");
+        const b = input as { channelId: string; messageId: string; text: string };
+        const m = (chatMessages.get(findChannel(b.channelId).id) ?? []).find((x) => x.id === b.messageId);
+        if (!m || m.deleted) throw new PanelError("not_found", "Message not found");
+        if (m.sender.id !== ME.id) throw new PanelError("forbidden", "You can only edit your own messages");
+        m.text = b.text;
+        m.mentions = resolveMentions(b.text);
+        m.edited_at = new Date().toISOString();
+        return { ...m, reactions: reactionsFor(m.id) };
+      }
+      case "cb.deleteMessage": {
+        needWrite("delete messages");
+        const b = input as { channelId: string; messageId: string };
+        const m = (chatMessages.get(findChannel(b.channelId).id) ?? []).find((x) => x.id === b.messageId);
+        if (!m) throw new PanelError("not_found", "Message not found");
+        if (m.sender.id !== ME.id) throw new PanelError("forbidden", "You can only delete your own messages");
+        Object.assign(m, { text: "", snippet: null, mentions: [], pinned: null, deleted: true });
+        reactionStore.delete(m.id);
+        return { ok: true };
+      }
+      case "cb.pinMessage": {
+        needWrite("pin messages");
+        const b = input as { channelId: string; messageId: string; on: boolean };
+        const list = chatMessages.get(findChannel(b.channelId).id) ?? [];
+        const m = list.find((x) => x.id === b.messageId);
+        if (!m || m.deleted) throw new PanelError("not_found", "Message not found");
+        m.pinned = b.on ? { at: new Date().toISOString(), by: ME.name } : null;
+        return { ...m, reactions: reactionsFor(m.id) };
+      }
+      case "cb.pinnedMessages": {
+        const { channelId } = input as { channelId: string };
+        return (chatMessages.get(findChannel(channelId).id) ?? [])
+          .filter((m) => m.pinned && !m.deleted)
+          .sort((a, b) => Date.parse(b.pinned!.at) - Date.parse(a.pinned!.at))
+          .map((m) => ({ ...m, reactions: reactionsFor(m.id) }));
+      }
       case "cb.openFile":
         return { opened: false, reason: "unavailable" };
       case "cb.createReminder": {

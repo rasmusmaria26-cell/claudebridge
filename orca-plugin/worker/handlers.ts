@@ -22,6 +22,9 @@ import {
   parseOpenDmInput,
   parseReviewInput,
   parseReactInput,
+  parseEditMessageInput,
+  parseMessageRefInput,
+  parsePinMessageInput,
   parseSendChannelMessageInput,
   parseCreateProjectInput,
   parseProvisionAgentsInput,
@@ -498,6 +501,33 @@ export function createHandlers(deps: Deps) {
       const r = parseReactInput(input);
       await assertWritable("react to messages");
       return upstream.post(`/channels/${r.channelId}/messages/${r.messageId}/react`, { emoji: r.emoji, on: r.on });
+    },
+
+    // The server only lets the author edit/delete; the worker enforces the writer role and preview here.
+    "cb.editMessage": async (input) => {
+      const r = parseEditMessageInput(input);
+      await assertWritable("edit messages");
+      return upstream.patch(`/channels/${r.channelId}/messages/${r.messageId}`, { text: r.text });
+    },
+
+    "cb.deleteMessage": async (input) => {
+      const r = parseMessageRefInput(input);
+      await assertWritable("delete messages");
+      await upstream.delete(`/channels/${r.channelId}/messages/${r.messageId}`);
+      return { ok: true };
+    },
+
+    "cb.pinMessage": async (input) => {
+      const r = parsePinMessageInput(input);
+      await assertWritable("pin messages");
+      return upstream.post(`/channels/${r.channelId}/messages/${r.messageId}/pin`, { on: r.on });
+    },
+
+    "cb.pinnedMessages": async (input) => {
+      const r = parseChannelIdInput(input);
+      await needWorkspace();
+      const pins = await upstream.get<any>(`/channels/${r.channelId}/pins`);
+      return Array.isArray(pins) ? pins.slice(0, 50) : [];
     },
 
     // Best effort: a lost typing signal is harmless, so ClaudeBridge errors are swallowed.

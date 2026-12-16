@@ -132,17 +132,26 @@ beforeEach(() => {
 });
 
 describe("message reactions", () => {
-  it("shows a React button and the quick bar; picking sends cb.reactToMessage on", async () => {
+  it("shows the quick emoji directly (no React button); one tap sends cb.reactToMessage on", async () => {
     setup({ "cb.reactToMessage": () => [R("👍", 1, true, ["Demo Lead"])] });
     await openThread();
-    await userEvent.click(await screen.findByRole("button", { name: "React to message from Priya Nair" }));
-    expect(screen.getByTestId("reaction-bar")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^React to message/ })).toBeNull();
+    expect(await screen.findByTestId("reaction-bar")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "React with 👍" }));
     await waitFor(() => expect(calls("cb.reactToMessage")).toHaveLength(1));
     expect(calls("cb.reactToMessage")[0][1]).toEqual({ channelId: "c-general", messageId: "m1", emoji: "👍", on: true });
     const chip = await screen.findByRole("button", { name: /👍 1/ });
     expect(chip).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByTestId("reaction-bar")).toBeNull();
+  });
+
+  it('"+" opens the full emoji picker under the message and picking reacts', async () => {
+    setup({ "cb.reactToMessage": () => [R("🤗", 1, true, ["Demo Lead"])] });
+    await openThread();
+    await userEvent.click(await screen.findByRole("button", { name: "More emoji" }));
+    const more = await screen.findByTestId("more-emoji");
+    await userEvent.click(within(more).getByRole("button", { name: "hug" }));
+    await waitFor(() => expect(calls("cb.reactToMessage")[0]?.[1]).toMatchObject({ emoji: "🤗", on: true }));
+    expect(screen.queryByTestId("more-emoji")).toBeNull();
   });
 
   it("renders chip counts, highlights mine, and clicking my chip turns it off", async () => {
@@ -172,7 +181,7 @@ describe("message reactions", () => {
     setup({ ...withReactions([R("👍", 1, false, ["Priya Nair"])]), "cb.session": () => session({ role: "viewer", workspaces: [{ id: W1, name: "Acme Team", role: "viewer" }] }) });
     await openThread();
     expect(await screen.findByRole("img", { name: /👍 1/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^React to message/ })).toBeNull();
+    expect(screen.queryByTestId("reaction-bar")).toBeNull();
     expect(screen.queryByRole("button", { name: /👍 1/ })).toBeNull();
   });
 
@@ -180,14 +189,14 @@ describe("message reactions", () => {
     setup({ ...withReactions([R("👍", 1, false, ["Priya Nair"])]), "cb.session": () => session({ previewManager: true }) });
     await openThread();
     expect(await screen.findByRole("img", { name: /👍 1/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^React to message/ })).toBeNull();
+    expect(screen.queryByTestId("reaction-bar")).toBeNull();
   });
 
   it("refetches messages on a channel.reaction event", async () => {
     let reactions: unknown[] = [];
     setup({ "cb.channelMessages": () => ({ items: [message("m1", PRIYA, "hello", 5, { reactions } as Partial<ChannelMessage>)], next_cursor: null, directory: directory(), readers: [] }) });
     await openThread();
-    expect(screen.queryByRole("button", { name: /😂/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /😂 \d/ })).toBeNull();
     reactions = [R("😂", 3, false, ["Priya Nair", "Marco Rossi", "x"])];
     act(() => h.event?.(reactEvent));
     expect(await screen.findByRole("button", { name: /😂 3/ }, { timeout: 3000 })).toBeInTheDocument();

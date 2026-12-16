@@ -136,6 +136,12 @@ class Message(Base):
         Index("ix_messages_sender_agent_id_created_at", "sender_agent_id", "created_at"),
         # Channel history and unread counts.
         Index("ix_messages_channel_id_created_at", "channel_id", "created_at"),
+        Index(
+            "ix_messages_channel_id_pinned_at",
+            "channel_id",
+            "pinned_at",
+            postgresql_where=text("pinned_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid_pk]
@@ -177,6 +183,16 @@ class Message(Base):
     created_at: Mapped[created_ts]
     delivered_at: Mapped[datetime | None] = tstz()
     read_at: Mapped[datetime | None] = tstz()
+    # Edit / delete (soft: the row stays as a tombstone) / pin, for channel messages.
+    edited_at: Mapped[datetime | None] = tstz()
+    deleted_at: Mapped[datetime | None] = tstz()
+    pinned_at: Mapped[datetime | None] = tstz()
+    pinned_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    pinned_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="SET NULL")
+    )
 
 
 __all__ = ["CHANNEL_KINDS", "Channel", "ChannelMember", "Message"]

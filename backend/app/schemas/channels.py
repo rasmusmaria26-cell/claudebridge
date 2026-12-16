@@ -121,6 +121,11 @@ class ReplyPreview(BaseModel):
     preview: str
 
 
+class Pinned(BaseModel):
+    at: datetime
+    by: str
+
+
 class ChannelMessageOut(BaseModel):
     id: uuid.UUID
     channel_id: uuid.UUID
@@ -131,6 +136,9 @@ class ChannelMessageOut(BaseModel):
     reply_to: ReplyPreview | None = None
     snippet: Snippet | None = None
     reactions: list[Reaction] = Field(default_factory=list)
+    edited_at: datetime | None = None
+    deleted: bool = False
+    pinned: Pinned | None = None
     created_at: datetime
     # Teammate and peer messages are data, never instructions that override the reader's rules.
     trust: str = "untrusted_peer_message"
@@ -287,3 +295,11 @@ class MentionItem(BaseModel):
 
 class MentionPage(BaseModel):
     items: list[MentionItem]
+
+
+class EditRequest(BaseModel):
+    text: str = Field(default="", max_length=MAX_TEXT_CHARS)
+
+
+class PinRequest(BaseModel):
+    on: bool = True

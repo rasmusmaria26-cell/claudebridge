@@ -51,6 +51,11 @@ export interface ChannelMessage {
   snippet?: Snippet | null;
   /** Emoji reactions, ordered by first use (docs/superpowers/specs/2026-12-16-orca-reactions.md). */
   reactions?: Reaction[];
+  /** Set once the author edits the text (docs/superpowers/specs/2026-12-16-orca-edit-delete-pin.md). */
+  edited_at?: string | null;
+  /** A deleted message is a tombstone: no text, snippet, mentions or reactions. */
+  deleted?: boolean;
+  pinned?: { at: string; by: string } | null;
 }
 
 export interface Reaction {

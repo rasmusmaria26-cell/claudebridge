@@ -22,7 +22,8 @@ import { RemindMenu, SnippetCard } from "./collab";
 import { panelClient, toPanelError, type PanelError } from "./client";
 import Composer, { type ReplyTarget } from "./Composer";
 import MessageText from "./MessageText";
-import { ReactButton, ReactionBar, ReactionChips, applyReaction, validReaction } from "./reactions";
+import { MoreEmoji, PinsList, QuickReactBar, EditBox } from "./messageActions";
+import { ReactionChips, applyReaction, validReaction } from "./reactions";
 import { ErrorBox, Loading, SmallButton } from "./parts";
 import { Dot } from "../components/ui";
 import { VIEWING_HEARTBEAT_MS } from "./inchat";
@@ -164,6 +165,10 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
   // Optimistic reaction lists by message id; the server's list replaces them once it answers or the thread refetches.
   const [localReactions, setLocalReactions] = useState<Record<string, Reaction[]>>({});
   const reactInflight = useRef(0);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [confirmDel, setConfirmDel] = useState<string | null>(null);
+  const [pins, setPins] = useState<ChannelMessage[]>([]);
+  const [pinsOpen, setPinsOpen] = useState(false);
 
   const feed = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -191,6 +196,10 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
     setReactOpen(null);
     setReactError(null);
     setLocalReactions({});
+    setEditing(null);
+    setConfirmDel(null);
+    setPins([]);
+    setPinsOpen(false);
     setAtBottom(true);
     stick.current = true;
     marked.current = null;
@@ -305,6 +314,18 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
     }, PRESENCE_REFRESH_MS);
     return () => clearInterval(timer);
   }, [channelId]);
+
+  const loadPins = useCallback(async () => {
+    try {
+      const rows = await panelClient.request<ChannelMessage[]>("cb.pinnedMessages", { channelId });
+      setPins(Array.isArray(rows) ? rows : []);
+    } catch {
+      // The pins bar is optional; a failure just leaves it hidden.
+    }
+  }, [channelId]);
+  useEffect(() => {
+    void loadPins();
+  }, [loadPins, chatTick]);
 
   async function cancelScheduled(id: string) {
     setSchedError(null);
@@ -421,6 +442,64 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
     }
   }
 
+  /** Applies a change to one loaded message (optimistic edits, tombstones, pin marks). */
+  function patchMessage(id: string, patch: (m: ChannelMessage) => ChannelMessage) {
+    const apply = (list: ChannelMessage[]) => list.map((m) => (m.id === id ? patch(m) : m));
+    setLatest(apply);
+    setOlder(apply);
+  }
+
+  async function saveEdit(m: ChannelMessage, text: string) {
+    setEditing(null);
+    if (!writable || text === m.text) return;
+    setReactError(null);
+    const before = m;
+    patchMessage(m.id, (x) => ({ ...x, text, edited_at: new Date().toISOString() }));
+    try {
+      const fresh = await panelClient.request<ChannelMessage>("cb.editMessage", { channelId, messageId: m.id, text });
+      if (fresh && typeof fresh === "object" && fresh.id === m.id) patchMessage(m.id, (x) => ({ ...x, ...fresh, reactions: fresh.reactions ?? x.reactions }));
+    } catch (e) {
+      patchMessage(m.id, () => before); // roll back
+      setReactError(toPanelError(e).message);
+    }
+  }
+
+  async function removeMessage(m: ChannelMessage) {
+    setConfirmDel(null);
+    if (!writable) return;
+    setReactError(null);
+    const before = m;
+    patchMessage(m.id, (x) => ({ ...x, text: "", snippet: null, mentions: [], reactions: [], pinned: null, deleted: true }));
+    try {
+      await panelClient.request("cb.deleteMessage", { channelId, messageId: m.id });
+      void loadPins();
+    } catch (e) {
+      patchMessage(m.id, () => before);
+      setReactError(toPanelError(e).message);
+    }
+  }
+
+  async function togglePin(m: ChannelMessage) {
+    if (!writable) return;
+    const on = !m.pinned;
+    setReactError(null);
+    const before = m;
+    patchMessage(m.id, (x) => ({ ...x, pinned: on ? { at: new Date().toISOString(), by: me?.displayName ?? "You" } : null }));
+    try {
+      const fresh = await panelClient.request<ChannelMessage>("cb.pinMessage", { channelId, messageId: m.id, on });
+      if (fresh && typeof fresh === "object" && fresh.id === m.id) patchMessage(m.id, (x) => ({ ...x, pinned: fresh.pinned ?? null }));
+      void loadPins();
+    } catch (e) {
+      patchMessage(m.id, () => before);
+      setReactError(toPanelError(e).message);
+    }
+  }
+
+  function jumpTo(id: string) {
+    const el = feed.current?.querySelector(`[data-message-id="${id}"]`) as HTMLElement | null;
+    el?.scrollIntoView?.({ block: "center" });
+  }
+
   const reactionsOf = (m: ChannelMessage): Reaction[] => localReactions[m.id] ?? m.reactions ?? [];
 
   async function react(m: ChannelMessage, emoji: string) {
@@ -511,13 +590,30 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
         </span>
       </div>
 
+      {pins.length > 0 && (
+        <div data-testid="pins" className="panel-card min-w-0 shrink-0 rounded-xl px-2 py-1.5">
+          <button
+            type="button"
+            aria-expanded={pinsOpen}
+            onClick={() => setPinsOpen((v) => !v)}
+            className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 text-left text-[11px] font-medium text-ink"
+          >
+            <span className="min-w-0 flex-1 truncate">{`\u{1F4CC} ${pins.length} pinned`}</span>
+            <span aria-hidden="true" className="shrink-0 text-faint">
+              {pinsOpen ? "▾" : "▸"}
+            </span>
+          </button>
+          {pinsOpen && <PinsList pins={pins} canUnpin={writable} onJump={jumpTo} onUnpin={(m) => void togglePin(m)} />}
+        </div>
+      )}
+
       <div className="relative min-h-0 min-w-0 flex-1">
         <div
           ref={feed}
           onScroll={onScroll}
           role="log"
           aria-label={`Messages in ${headerTitle}`}
-          className="panel-card h-full min-h-0 min-w-0 overflow-y-auto overflow-x-hidden rounded-xl p-2"
+          className="panel-card h-full min-h-0 min-w-0 overflow-y-auto overflow-x-hidden rounded-xl px-2 pb-2 pt-4"
         >
           {error && !loaded ? (
             <ErrorBox error={error} onRetry={() => void loadLatest()} />
@@ -557,55 +653,122 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                         <span className="shrink-0 text-[9.5px] tabular-nums text-faint">{relAge(m.created_at)}</span>
                       </div>
                     )}
-                    <div
-                      className={`min-w-0 break-words rounded-2xl border px-2 py-1 [overflow-wrap:anywhere] ${m.snippet ? "w-full max-w-full" : "max-w-[85%]"} ${
-                        mine ? "rounded-br-md border-accent/30 bg-accent/20" : "rounded-bl-md border-line2 bg-surface2"
-                      } ${mentionsMe && !mine ? "ring-1 ring-warn/40" : ""}`}
-                    >
-                      {m.reply_to && (
-                        <p className="mb-0.5 min-w-0 truncate border-l-2 border-line2 pl-1.5 text-[10.5px] text-muted">
-                          <span className="font-medium">{m.reply_to.sender_name}</span>: {m.reply_to.preview}
-                        </p>
-                      )}
-                      {m.text && (
-                        <p className="min-w-0 text-[11.5px] leading-snug text-ink">
-                          <MessageText text={m.text} mentions={m.mentions} meId={meId} />
-                        </p>
-                      )}
-                      {m.snippet && <SnippetCard snippet={m.snippet} />}
-                    </div>
-                    <ReactionChips reactions={reactionsOf(m)} mine={mine} onToggle={writable ? (emoji) => void react(m, emoji) : undefined} />
-                    <div className={`flex min-w-0 max-w-full flex-wrap items-start gap-1 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${reactOpen === m.id ? "opacity-100" : "opacity-0"} ${mine ? "justify-end" : "justify-start"}`}>
-                      {writable && <ReactButton label={`message from ${m.sender.name}`} open={reactOpen === m.id} onClick={() => setReactOpen((v) => (v === m.id ? null : m.id))} />}
-                      <RemindMenu
-                        resourceType="channel_message"
-                        resourceId={m.id}
-                        channelId={channelId}
-                        note={m.text ? m.text.slice(0, 80) : m.snippet ? snippetPreview(m.snippet) : undefined}
-                        label={`message from ${m.sender.name}`}
-                        allowed={canRemind}
-                      />
-                      {writable && (
-                        <button
-                          type="button"
-                          aria-label={`Reply to ${m.sender.name}`}
-                          onClick={() => setReplyTo({ id: m.id, senderName: m.sender.name, preview: m.text.slice(0, 80) })}
-                          className="cursor-pointer rounded px-1 text-[10px] text-muted hover:bg-surface2 hover:text-ink"
-                        >
-                          Reply
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        aria-label={`Copy message from ${m.sender.name}`}
-                        onClick={() => void copy(m)}
-                        className="cursor-pointer rounded px-1 text-[10px] text-muted hover:bg-surface2 hover:text-ink"
-                      >
-                        {copied === m.id ? "Copied" : "Copy"}
-                      </button>
-                    </div>
-                    {writable && reactOpen === m.id && <ReactionBar mine={mine} onPick={(emoji) => void react(m, emoji)} onClose={() => setReactOpen(null)} />}
-                    {mine && (
+                    {m.deleted ? (
+                      <p data-deleted="true" className="min-w-0 max-w-[85%] rounded-2xl border border-line2 px-2 py-1 text-[11px] italic text-muted">
+                        This message was deleted
+                      </p>
+                    ) : (
+                      <>
+                        {m.pinned && (
+                          <span data-pinned="true" className="px-0.5 pb-0.5 text-[9.5px] text-muted" title={`Pinned by ${m.pinned.by}`}>
+                            {"\u{1F4CC}"} Pinned
+                          </span>
+                        )}
+                        <div className={`relative flex min-w-0 max-w-full flex-col ${mine ? "items-end" : "items-start"} ${m.snippet ? "w-full" : ""}`}>
+                          {writable && <QuickReactBar mine={mine} moreOpen={reactOpen === m.id} onPick={(emoji) => void react(m, emoji)} onMore={() => setReactOpen((v) => (v === m.id ? null : m.id))} />}
+                          <div
+                            className={`min-w-0 break-words rounded-2xl border px-2 py-1 [overflow-wrap:anywhere] ${m.snippet || editing === m.id ? "w-full max-w-full" : "max-w-[85%]"} ${
+                              mine ? "rounded-br-md border-accent/30 bg-accent/20" : "rounded-bl-md border-line2 bg-surface2"
+                            } ${mentionsMe && !mine ? "ring-1 ring-warn/40" : ""}`}
+                          >
+                            {m.reply_to && (
+                              <p className="mb-0.5 min-w-0 truncate border-l-2 border-line2 pl-1.5 text-[10.5px] text-muted">
+                                <span className="font-medium">{m.reply_to.sender_name}</span>: {m.reply_to.preview}
+                              </p>
+                            )}
+                            {editing === m.id ? (
+                              <EditBox initial={m.text} allowEmpty={!!m.snippet} onSave={(t) => void saveEdit(m, t)} onCancel={() => setEditing(null)} />
+                            ) : (
+                              m.text && (
+                                <p className="min-w-0 text-[11.5px] leading-snug text-ink">
+                                  <MessageText text={m.text} mentions={m.mentions} meId={meId} />
+                                  {m.edited_at && <span className="text-[9.5px] text-faint"> (edited)</span>}
+                                </p>
+                              )
+                            )}
+                            {m.snippet && <SnippetCard snippet={m.snippet} />}
+                          </div>
+                        </div>
+                        <ReactionChips reactions={reactionsOf(m)} mine={mine} onToggle={writable ? (emoji) => void react(m, emoji) : undefined} />
+                        <div className={`flex min-w-0 max-w-full flex-wrap items-start gap-1 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${reactOpen === m.id || confirmDel === m.id ? "opacity-100" : "opacity-0"} ${mine ? "justify-end" : "justify-start"}`}>
+                          {writable && (
+                            <button
+                              type="button"
+                              aria-label={`Reply to ${m.sender.name}`}
+                              onClick={() => setReplyTo({ id: m.id, senderName: m.sender.name, preview: m.text.slice(0, 80) })}
+                              className="cursor-pointer rounded px-1 text-[10px] text-muted hover:bg-surface2 hover:text-ink"
+                            >
+                              Reply
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={`Copy message from ${m.sender.name}`}
+                            onClick={() => void copy(m)}
+                            className="cursor-pointer rounded px-1 text-[10px] text-muted hover:bg-surface2 hover:text-ink"
+                          >
+                            {copied === m.id ? "Copied" : "Copy"}
+                          </button>
+                          <RemindMenu
+                            resourceType="channel_message"
+                            resourceId={m.id}
+                            channelId={channelId}
+                            note={m.text ? m.text.slice(0, 80) : m.snippet ? snippetPreview(m.snippet) : undefined}
+                            label={`message from ${m.sender.name}`}
+                            allowed={canRemind}
+                          />
+                          {writable && (
+                            <button
+                              type="button"
+                              aria-label={`${m.pinned ? "Unpin" : "Pin"} message from ${m.sender.name}`}
+                              onClick={() => void togglePin(m)}
+                              className="cursor-pointer rounded px-1 text-[10px] text-muted hover:bg-surface2 hover:text-ink"
+                            >
+                              {m.pinned ? "Unpin" : "Pin"}
+                            </button>
+                          )}
+                          {writable && mine && (
+                            <>
+                              <button
+                                type="button"
+                                aria-label="Edit your message"
+                                onClick={() => {
+                                  setConfirmDel(null);
+                                  setEditing(m.id);
+                                }}
+                                className="cursor-pointer rounded px-1 text-[10px] text-muted hover:bg-surface2 hover:text-ink"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Delete your message"
+                                onClick={() => {
+                                  setEditing(null);
+                                  setConfirmDel(m.id);
+                                }}
+                                className="cursor-pointer rounded px-1 text-[10px] text-muted hover:bg-surface2 hover:text-bad"
+                              >
+                                Delete
+                              </button>
+                            </>
+                          )}
+                        </div>
+                        {confirmDel === m.id && (
+                          <div role="alertdialog" aria-label="Confirm delete" className="flex min-w-0 max-w-full flex-wrap items-center gap-1 pt-0.5">
+                            <span className="min-w-0 text-[10.5px] text-ink">Delete this message?</span>
+                            <SmallButton variant="danger" className="h-6 px-2 text-[10.5px]" onClick={() => void removeMessage(m)}>
+                              Delete
+                            </SmallButton>
+                            <SmallButton variant="ghost" className="h-6 px-2 text-[10.5px]" onClick={() => setConfirmDel(null)}>
+                              Cancel
+                            </SmallButton>
+                          </div>
+                        )}
+                        {writable && reactOpen === m.id && <MoreEmoji mine={mine} onPick={(emoji) => void react(m, emoji)} onClose={() => setReactOpen(null)} />}
+                      </>
+                    )}
+                    {mine && !m.deleted && (
                       <div className="flex w-full min-w-0 justify-end pr-0.5">
                         <MessageStatus readers={seenBy(m, readers)} />
                       </div>
