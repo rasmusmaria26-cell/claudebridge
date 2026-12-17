@@ -14,7 +14,7 @@ from .config import RunnerConfig
 from .github_sync import GitHubSync
 from .heartbeat import RunnerState
 from .permission_manager import PLATFORM_RULES, build_policy
-from .result_reporter import ResultReporter
+from .result_reporter import REJECTED, ResultReporter
 from .workspace_manager import Workspace, WorkspaceError, WorkspaceManager
 
 log = logging.getLogger("claudebridge.runner.executor")
@@ -272,6 +272,14 @@ class TaskExecutor:
         if self._state.job_lost:
             return "lost"
         outcome = self._reporter.report("complete", job_id, body)
+        if outcome == REJECTED and not self._state.job_lost:
+            return self._fail(
+                job_id,
+                "Server rejected completion payload",
+                retryable=False,
+                exit_code=result.exit_code,
+                metadata=metadata,
+            )
         log.info("task %s submitted (%s)", task["id"], outcome)
         return "success"
 

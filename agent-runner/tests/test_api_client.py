@@ -109,3 +109,50 @@ def test_reporter_reports_normally_when_online(config):
 
 def test_make_config_fixture_used(root):
     assert make_config(root).agent_name == "beta"
+
+
+def test_reporter_sanitizes_summary_on_waf_403_and_retries(config):
+    sent = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        sent.append(body["summary"])
+        if "<html>" in body["summary"]:
+            return httpx.Response(403, text="<!DOCTYPE html><title>Blocked</title>")
+        return httpx.Response(200, json={"job_id": "j1"})
+
+    api, _ = client_with(config, handler)
+    reporter = ResultReporter(api, config.state_dir)
+    assert reporter.report("complete", "j1", {"summary": "Built <html>page</html> ok"}) == REPORTED
+    assert len(sent) == 2
+    assert "<html>" not in sent[1]
+    assert "Built page ok" in sent[1]
+
+
+def test_reporter_falls_back_to_minimal_summary_and_does_not_retry_json_forbidden(config):
+    sent = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        sent.append(body["summary"])
+        if "still-blocked" in body["summary"]:
+            return httpx.Response(403, text="<!DOCTYPE html><title>Blocked</title>")
+        return httpx.Response(200, json={"job_id": "j2"})
+
+    api, _ = client_with(config, handler)
+    reporter = ResultReporter(api, config.state_dir)
+    assert reporter.report("complete", "j2", {"summary": "still-blocked CSS"}) == REPORTED
+    assert len(sent) == 3
+    assert "minimal" in sent[2] or "WAF block" in sent[2]
+
+    # Real FastAPI 403 (code == "forbidden") is not treated as WAF and is rejected immediately.
+    calls = []
+    api2, _ = client_with(
+        config,
+        lambda r: (
+            calls.append(1),
+            httpx.Response(403, json={"error": {"code": "forbidden", "message": "not yours"}}),
+        )[1],
+    )
+    assert ResultReporter(api2, config.state_dir).report("complete", "j3", {"summary": "ok"}) == REJECTED
+    assert len(calls) == 1
