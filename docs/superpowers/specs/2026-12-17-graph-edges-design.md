@@ -1,6 +1,7 @@
 # Project knowledge graph on Postgres (`graph_edges`) — design
 
-Status: draft for review. Design only; no code, migration or tests written. Not committed.
+Status: **approved** (2026-12-17; open choices 1-5 decided, choice 6 left open for implementation).
+Design only; no code, migration or tests written.
 
 ## 1. Goal and non-goals
 
@@ -240,15 +241,16 @@ If deep multi-hop analytics become necessary, a one-way job exports `graph_edges
 Postgres stays the source of truth; Neo4j holds no data that is not derivable, and its credentials are never given
 to the runner or the panel. Not planned.
 
-## 13. Open choices for review
-1. **Memory versions:** re-point edges to the new version row (recommended; reads are simple, history kept), or
-   point edges at a stable "memory family" id (needs a new column and a data migration).
-2. **Cross-project edges:** forbidden in v1 (recommended; one ACL boundary). Allowing them needs a rule that the
-   caller can read both projects and a filter on every hop.
-3. **`relates_to` and agent nodes:** keep (recommended, cheap) or drop agents as nodes until there is a UI for them.
-4. **Edge creator for backfilled/auto edges:** the triggering actor (recommended) vs a dedicated system identity.
-5. **Delete semantics:** end the edge (`is_current = false`, recommended; history is auditable) vs hard-delete the row.
-6. **Where task-result links are made:** confirm the exact completion-path call during implementation (§4.4).
+## 13. Decisions and open choices
+Decided (approved 2026-12-17, all as recommended):
+1. **Memory versions:** edges are re-pointed to the new version row on each update; old edges are ended and kept as history. (Rejected: a stable "memory family" id.)
+2. **Cross-project edges:** forbidden in v1, so every edge stays inside one ACL boundary.
+3. **Agents as nodes:** kept, used by `relates_to` and display; there is no UI for them yet.
+4. **Creator of backfilled/auto edges:** the triggering actor, not a dedicated system identity.
+5. **Delete semantics:** unlink ends the edge (`is_current = false`, `ended_at` set); rows are not hard-deleted.
+
+Still open (resolve during implementation):
+6. **Where task-result links are made:** confirm the exact service call the runner's completion path uses to save memory (see 4.4); the link must be created there, not inferred afterwards.
 
 ## 14. Build order (once approved)
 1. Migration 0015 + model + `graph_service` (`link`, `unlink`, `neighbors`, `end_edges_for`, `reconcile`,
