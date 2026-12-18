@@ -199,8 +199,11 @@ creation/assignment/transitions, runner job lifecycle, memory changes, decisions
 There is no self-service "forgot password" because the server sends no email. An operator with shell access to the API runs
 `python -m app.cli reset-password <email>`: it prints a random one-time password (nothing else), signs the account out of every
 device, and writes an `auth.password_reset_by_operator` audit row. Hand the password to the user over a trusted channel; they
-change it with `POST /api/v1/auth/change-password` (current password required, other devices are signed out, this one stays in).
-Wrong current passwords count against the same per-account throttle as login. On Render use the service Shell tab.
+change it in the dashboard (Settings, Account security), the ORCA panel (More), or `POST /api/v1/auth/change-password` (current password required, other devices are signed out, this one stays in).
+Wrong current passwords count against the same per-account throttle as login. On Render use the service Shell tab. The Shell tab is not available on the Free plan; there, run the same command on your own
+machine against the production database: set `DATABASE_URL` (the Supabase connection string, as in the Render environment) in
+that terminal only, then `python -m app.cli reset-password <email>` from `backend/`. Never put the URL on the command line or in
+a file you commit, and unset it afterwards.
 
 ## Concurrency and recovery (tested)
 Concurrent signup, agent registration, refresh-token reuse, idempotent sends/creates, approve-vs-reject races and approve-vs-cancel races

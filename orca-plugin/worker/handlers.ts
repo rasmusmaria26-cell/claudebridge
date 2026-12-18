@@ -29,6 +29,7 @@ import {
   parseCreateProjectInput,
   parseActivityInput,
   parseCreateInviteInput,
+  parseChangePasswordInput,
   parseCreateMemoryInput,
   parseDecideDecisionInput,
   parseJoinInviteInput,
@@ -361,6 +362,26 @@ export function createHandlers(deps: Deps) {
       await init();
       realtime.stop();
       await upstream.logout();
+      resetState();
+      return signedOutSession();
+    },
+
+    // Both act on the caller's own account, so any signed-in role may use them (viewers included);
+    // Preview as Manager is read-only, so it blocks them like every other write.
+    "cb.changePassword": async (input) => {
+      const r = parseChangePasswordInput(input);
+      await ensureSession();
+      if (previewManager) throw new HandlerError("preview_active", "Turn off Preview as Manager to change your password");
+      await upstream.changePassword(r.currentPassword, r.newPassword);
+      return { ok: true };
+    },
+
+    "cb.logoutAll": async (input) => {
+      requireObject(input ?? {}, []);
+      await ensureSession();
+      if (previewManager) throw new HandlerError("preview_active", "Turn off Preview as Manager to sign out all devices");
+      await upstream.logoutAll();
+      realtime.stop();
       resetState();
       return signedOutSession();
     },

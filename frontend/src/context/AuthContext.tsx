@@ -12,6 +12,10 @@ interface AuthValue {
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string, displayName: string, inviteCode?: string, workspaceInviteToken?: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Changes the password; other devices are signed out and this session keeps going on new tokens. */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  /** Signs every device out, clears local auth and caches, and returns to the login screen. */
+  logoutAll: () => Promise<void>;
   reloadMe: () => Promise<void>;
 }
 
@@ -80,6 +84,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout: async () => {
         const refresh = tokenStore.refresh;
         if (refresh) await api.logout(refresh).catch(() => undefined);
+        tokenStore.set(null);
+        clearResourceCache();
+        setMe(null);
+        setStatus("anonymous");
+      },
+      changePassword: async (currentPassword, newPassword) => {
+        // The server revoked the old tokens, so adopt the new pair immediately.
+        tokenStore.set(await api.changePassword(currentPassword, newPassword));
+      },
+      logoutAll: async () => {
+        await api.logoutAll();
         tokenStore.set(null);
         clearResourceCache();
         setMe(null);

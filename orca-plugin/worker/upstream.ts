@@ -31,6 +31,8 @@ export type AllowedPost =
   | "/auth/login"
   | "/auth/refresh"
   | "/auth/logout"
+  | "/auth/change-password"
+  | "/auth/logout-all"
   | "/hosts/register"
   | `/workspaces/${string}/invites`
   | `/invites/${string}/accept`
@@ -221,7 +223,33 @@ export class Upstream {
     if (path === "/auth/login" || path === "/auth/refresh" || path === "/auth/logout") {
       return this.raw<T>("POST", path, body);
     }
+    if (path === "/auth/change-password" || path === "/auth/logout-all") return this.authedOnce<T>(path, body);
     return this.authed<T>("POST", path, body);
+  }
+
+  /**
+   * Changes the password. The server revokes every session including this one's tokens and returns a fresh
+   * pair, which replaces them here (memory and keyring) so this session stays signed in.
+   */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    if (this.refreshing) await this.refreshing.catch(() => undefined); // never rotate a refresh token mid-change
+    const epoch = this.epoch;
+    const t = await this.authedOnce<TokenBody>("/auth/change-password", { current_password: currentPassword, new_password: newPassword });
+    await this.adopt(t, epoch);
+  }
+
+  /**
+   * Signs every device out. The local session and keyring entry are cleared only once the server has done it
+   * (or reports the session is already dead), so a network failure leaves the user able to retry.
+   */
+  async logoutAll(): Promise<void> {
+    try {
+      await this.authedOnce("/auth/logout-all", {});
+    } catch (e) {
+      const dead = e instanceof UpstreamError && (e.code === "signed_out" || e.status === 401);
+      if (!dead) throw e;
+    }
+    await this.clearSession();
   }
 
   patch<T>(path: AllowedPatch, body: unknown): Promise<T> {
@@ -249,6 +277,12 @@ export class Upstream {
       const second = await this.accessToken();
       return this.raw<T>(method, path, body, second);
     }
+  }
+
+  /** Authenticated POST without the refresh-and-retry of authed(): used where a replay would double-count (throttles) or re-run a destructive call. */
+  private async authedOnce<T>(path: string, body: unknown): Promise<T> {
+    const token = await this.accessToken();
+    return this.raw<T>("POST", path, body, token);
   }
 
   private refresh(): Promise<void> {
@@ -350,6 +384,13 @@ export class Upstream {
     }
     if (!res.ok) {
       const err = data?.error;
+      if (res.status === 429) {
+        const wait = Number(res.headers?.get?.("retry-after"));
+        if (Number.isFinite(wait) && wait > 0) {
+          const text = wait < 90 ? `${Math.ceil(wait)} seconds` : `${Math.ceil(wait / 60)} minutes`;
+          throw new UpstreamError(typeof err?.code === "string" ? err.code : "rate_limited", `Too many attempts. Try again in ${text}.`, 429);
+        }
+      }
       throw new UpstreamError(typeof err?.code === "string" ? err.code : `http_${res.status}`, typeof err?.message === "string" ? err.message : `Request failed (${res.status})`, res.status);
     }
     return data as T;

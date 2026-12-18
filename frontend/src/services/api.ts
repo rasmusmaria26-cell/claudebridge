@@ -41,6 +41,8 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     message: string,
+    /** Seconds the server asked us to wait (429 Retry-After), when it said. */
+    public retryAfter?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -112,6 +114,15 @@ function qs(query?: Query): string {
   return s ? `?${s}` : "";
 }
 
+async function isInvalidCredentials(res: Response): Promise<boolean> {
+  try {
+    const body = (await res.clone().json()) as { error?: { code?: string } };
+    return body?.error?.code === "invalid_credentials";
+  } catch {
+    return false;
+  }
+}
+
 async function request<T>(
   method: string,
   path: string,
@@ -132,7 +143,9 @@ async function request<T>(
   } catch {
     throw new ApiError(0, "network_error", "Cannot reach the ClaudeBridge server");
   }
-  if (res.status === 401 && auth && !retried) {
+  // A wrong *current password* is also a 401, but it is not a lost session: do not sign out.
+  const wrongPassword = res.status === 401 && (await isInvalidCredentials(res));
+  if (res.status === 401 && auth && !retried && !wrongPassword) {
     if (await refreshSession()) return request<T>(method, path, { ...opts, retried: true });
     tokenStore.set(null);
     onAuthLost?.();
@@ -147,7 +160,13 @@ async function request<T>(
   }
   if (!res.ok) {
     const err = (data as { error?: { code?: string; message?: string } } | null)?.error;
-    throw new ApiError(res.status, err?.code ?? `http_${res.status}`, err?.message ?? res.statusText);
+    const wait = Number(res.headers.get("retry-after"));
+    throw new ApiError(
+      res.status,
+      err?.code ?? `http_${res.status}`,
+      err?.message ?? res.statusText,
+      Number.isFinite(wait) && wait > 0 ? wait : undefined,
+    );
   }
   return data as T;
 }
@@ -164,6 +183,11 @@ export const api = {
     request<TokenResponse>("POST", "/auth/login", { body: { email, password }, auth: false }),
   logout: (refresh_token: string) => request<void>("POST", "/auth/logout", { body: { refresh_token }, auth: false }),
   me: () => get<Me>("/auth/me"),
+  /** Changes the password, signs every other device out and returns fresh tokens for this one. */
+  changePassword: (current_password: string, new_password: string) =>
+    request<TokenResponse>("POST", "/auth/change-password", { body: { current_password, new_password } }),
+  /** Signs every device (including this one) out; all tokens stop working at once. */
+  logoutAll: () => request<void>("POST", "/auth/logout-all", { body: {} }),
 
   // dashboard data
   overview: (workspace_id: string) => get<Overview>("/overview", { workspace_id }),

@@ -254,7 +254,7 @@ def test_websocket_is_closed_after_sign_out_everywhere(live_server, client, w, m
         with pytest.raises(ConnectionClosed) as closed:
             while time.monotonic() < deadline:
                 sock.recv(timeout=max(0.1, deadline - time.monotonic()))
-        assert closed.value.rcvd.code == 4403
+        assert closed.value.rcvd.code == 4401
     finally:
         sock.close()
     again = connect(url)
@@ -262,6 +262,6 @@ def test_websocket_is_closed_after_sign_out_everywhere(live_server, client, w, m
         again.send(json.dumps({"type": "auth", "token": token, "workspace_id": w.workspace_id}))
         with pytest.raises(ConnectionClosed) as closed:
             again.recv(timeout=5)
-        assert closed.value.rcvd.code == 4403
+        assert closed.value.rcvd.code == 4401
     finally:
         again.close()

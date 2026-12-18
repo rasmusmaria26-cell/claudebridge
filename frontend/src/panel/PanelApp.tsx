@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import BrandMark from "../components/BrandMark";
 import { Dot, Pill, toneFor } from "../components/ui";
 import type { Agent, Approval, Host, Message, Overview, Project, Task, WorkspaceInvite } from "../types/api";
+import AccountSecurityView from "./AccountSecurityView";
 import ActivityView from "./ActivityView";
 import ApprovalsView from "./ApprovalsView";
 import BotMessages from "./BotMessages";
@@ -47,6 +48,7 @@ type Route =
   | { kind: "hosts" }
   | { kind: "invites" }
   | { kind: "join-invite" }
+  | { kind: "account-security" }
   | { kind: "memory"; projectId?: string }
   | { kind: "activity" }
   | { kind: "messages" }
@@ -436,6 +438,8 @@ export default function PanelApp() {
         onChanged={invites.reload}
       />
     );
+  } else if (route?.kind === "account-security") {
+    body = <AccountSecurityView previewManager={session.previewManager} onBack={() => setRoute(null)} onSignOutAll={async () => { await sess.signOutAll(); setRoute(null); }} />;
   } else if (route?.kind === "join-invite") {
     body = (
       <JoinInviteView
@@ -561,6 +565,7 @@ export default function PanelApp() {
         onOpenHosts={() => setRoute({ kind: "hosts" })}
         onOpenInvites={canAdmin ? () => setRoute({ kind: "invites" }) : undefined}
         onOpenJoinInvite={() => setRoute({ kind: "join-invite" })}
+        onOpenAccountSecurity={() => setRoute({ kind: "account-security" })}
         onTogglePreview={(on) => void sess.setPreview(on)}
         onSwitchWorkspace={() => setSwitching(true)}
         onSignOut={() => void sess.signOut()}

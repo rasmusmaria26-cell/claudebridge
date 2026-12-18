@@ -623,3 +623,14 @@ export function parseActivityInput(input: unknown): ActivityInput {
     limit,
   };
 }
+
+export const MIN_PASSWORD = 12;
+export const MAX_PASSWORD = 128;
+
+export function parseChangePasswordInput(input: unknown): { currentPassword: string; newPassword: string } {
+  const o = requireObject(input, ["currentPassword", "newPassword"]);
+  const currentPassword = requireString("currentPassword", o.currentPassword, MAX_PASSWORD);
+  const newPassword = requireString("newPassword", o.newPassword, MAX_PASSWORD, MIN_PASSWORD);
+  if (newPassword === currentPassword) throw invalid("newPassword must differ from the current password");
+  return { currentPassword, newPassword };
+}

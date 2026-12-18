@@ -23,15 +23,25 @@ PING_INTERVAL = 25.0
 REVALIDATE_INTERVAL = 30.0  # seconds between checks that the account has not signed out everywhere
 
 
+class _Revoked(Exception):
+    """The token is genuine but the account signed out everywhere or changed its password."""
+
+
 def _authorize(token: str, workspace_id: uuid.UUID) -> tuple[uuid.UUID, int] | None:
-    """(user id, token version) when the token and membership are valid, else None."""
+    """(user id, token version) when the token and membership are valid, else None.
+
+    Raises _Revoked for a stale token version so the client is told to re-authenticate (4401, it
+    retries with its current token) rather than that it is forbidden (4403, it stops retrying).
+    """
     claims = decode_access_claims(token)
     if claims is None:
         return None
     with SessionLocal() as db:
         user = auth_service.get_user(db, claims.user_id)
-        if user is None or user.token_version != claims.version:
+        if user is None:
             return None
+        if user.token_version != claims.version:
+            raise _Revoked
         try:
             access.require_workspace_role(db, user, workspace_id, WorkspaceRole.VIEWER)
         except AppError:
@@ -61,7 +71,11 @@ async def dashboard_ws(ws: WebSocket) -> None:
         return
     except WebSocketDisconnect:
         return
-    authorized = await anyio.to_thread.run_sync(_authorize, token, workspace_id)
+    try:
+        authorized = await anyio.to_thread.run_sync(_authorize, token, workspace_id)
+    except _Revoked:
+        await ws.close(code=4401)
+        return
     if authorized is None:
         await ws.close(code=4403)
         return
@@ -87,12 +101,12 @@ async def dashboard_ws(ws: WebSocket) -> None:
                 event = await asyncio.wait_for(sub.queue.get(), PING_INTERVAL)
             except TimeoutError:
                 if not await still_valid():
-                    await ws.close(code=4403)
+                    await ws.close(code=4401)
                     return
                 await ws.send_json({"type": "ping"})
                 continue
             if not await still_valid():  # a busy stream never times out, so check here too
-                await ws.close(code=4403)
+                await ws.close(code=4401)
                 return
             if sub.overflowed:
                 sub.overflowed = False
@@ -105,7 +119,7 @@ async def dashboard_ws(ws: WebSocket) -> None:
             text = await ws.receive_text()  # raises on disconnect
             if text == "ping":
                 if not await still_valid():
-                    await ws.close(code=4403)
+                    await ws.close(code=4401)
                     return
                 await anyio.to_thread.run_sync(presence.touch, user_id)
                 await ws.send_json({"type": "pong"})

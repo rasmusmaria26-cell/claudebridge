@@ -54,6 +54,7 @@ export default function MoreView({
   onOpenHosts,
   onOpenInvites,
   onOpenJoinInvite,
+  onOpenAccountSecurity,
   onTogglePreview,
   onSwitchWorkspace,
   onSignOut,
@@ -74,6 +75,7 @@ export default function MoreView({
   onOpenHosts?: () => void;
   onOpenInvites?: () => void;
   onOpenJoinInvite?: () => void;
+  onOpenAccountSecurity?: () => void;
   onTogglePreview: (on: boolean) => void;
   onSwitchWorkspace: () => void;
   onSignOut: () => void;
@@ -154,6 +156,11 @@ export default function MoreView({
           </div>
         )}
         <div className="space-y-1.5">
+          {onOpenAccountSecurity && (
+            <SmallButton className="w-full whitespace-nowrap" onClick={onOpenAccountSecurity}>
+              Change password / sign out devices
+            </SmallButton>
+          )}
           {onOpenJoinInvite && (
             <SmallButton className="w-full whitespace-nowrap" onClick={onOpenJoinInvite}>
               Join by invite
