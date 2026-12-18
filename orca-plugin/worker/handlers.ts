@@ -38,6 +38,7 @@ import {
   parseProjectIdInput,
   parseProvisionAgentsInput,
   parseRegisterAgentInput,
+  parseUpdateProfileInput,
   requireBool,
   requireObject,
   requireString,
@@ -207,7 +208,8 @@ export function createHandlers(deps: Deps) {
       throw e;
     }
     const u = (meBody as any)?.user;
-    me = u && isUuid(u.id) ? { id: u.id.toLowerCase(), displayName: cleanText(u.display_name, NAME_MAX) } : null;
+    const avatar = u && typeof u.avatar === "string" ? cleanOrNull(u.avatar, 64) : null;
+    me = u && isUuid(u.id) ? { id: u.id.toLowerCase(), displayName: cleanText(u.display_name, NAME_MAX), ...(avatar ? { avatar } : {}) } : null;
     workspaces = Array.isArray(meBody.workspaces) ? meBody.workspaces.filter((w) => w && isUuid(w.id) && typeof w.name === "string" && typeof w.role === "string") : [];
     const stored = await storageGet("workspaceId");
     const keep = workspaceId ?? (typeof stored === "string" ? stored : null);
@@ -375,6 +377,23 @@ export function createHandlers(deps: Deps) {
       if (previewManager) throw new HandlerError("preview_active", "Turn off Preview as Manager to change your password");
       await upstream.changePassword(r.currentPassword, r.newPassword);
       return { ok: true };
+    },
+
+    "cb.updateProfile": async (input) => {
+      const body = parseUpdateProfileInput(input);
+      await ensureSession();
+      if (previewManager) throw new HandlerError("preview_active", "Turn off Preview as Manager to update your profile");
+      const updated = await upstream.patch<{ avatar?: string | null; display_name?: string }>("/auth/profile", body);
+      directory = null;
+      if (me) {
+        const nextAvatar = updated && typeof updated.avatar === "string" ? cleanOrNull(updated.avatar, 64) : null;
+        me = {
+          id: me.id,
+          displayName: updated && typeof updated.display_name === "string" ? cleanText(updated.display_name, NAME_MAX) : me.displayName,
+          ...(nextAvatar ? { avatar: nextAvatar } : {}),
+        };
+      }
+      return buildSession();
     },
 
     "cb.logoutAll": async (input) => {

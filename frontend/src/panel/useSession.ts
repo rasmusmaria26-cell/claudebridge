@@ -21,6 +21,7 @@ export interface SessionApi {
   signOutAll: () => Promise<void>;
   selectWorkspace: (workspaceId: string) => Promise<void>;
   setPreview: (on: boolean) => Promise<void>;
+  updateProfile: (input: { avatar?: string | null; displayName?: string }) => Promise<void>;
 }
 
 export function useSession(): SessionApi {
@@ -72,6 +73,9 @@ export function useSession(): SessionApi {
   const setPreview = useCallback(async (on: boolean) => {
     apply(await panelClient.request<Session>("cb.setPreview", { on }));
   }, []);
+  const updateProfile = useCallback<SessionApi["updateProfile"]>(async (input) => {
+    apply(await panelClient.request<Session>("cb.updateProfile", input));
+  }, []);
 
-  return { session, error, loading, refresh, signIn, joinInvite, signOut, signOutAll, selectWorkspace, setPreview };
+  return { session, error, loading, refresh, signIn, joinInvite, signOut, signOutAll, selectWorkspace, setPreview, updateProfile };
 }

@@ -16,6 +16,7 @@ class MemberOut(BaseModel):
     email: str
     display_name: str
     role: WorkspaceRole
+    avatar: str | None = None
 
 
 class MemberAdd(BaseModel):
@@ -28,7 +29,13 @@ class RoleChange(BaseModel):
 
 
 def _out(m: workspace_service.MemberView) -> MemberOut:
-    return MemberOut(user_id=m.user_id, email=m.email, display_name=m.display_name, role=m.role)
+    return MemberOut(
+        user_id=m.user_id,
+        email=m.email,
+        display_name=m.display_name,
+        role=m.role,
+        avatar=m.avatar,
+    )
 
 
 @router.get("/{workspace_id}/members", response_model=list[MemberOut])

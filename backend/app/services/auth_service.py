@@ -284,6 +284,37 @@ def get_user(db: Session, user_id: uuid.UUID) -> User | None:
     return db.get(User, user_id)
 
 
+def update_profile(
+    db: Session,
+    user: User,
+    *,
+    avatar: str | None = None,
+    update_avatar: bool = False,
+    display_name: str | None = None,
+) -> User:
+    """Updates editable profile fields (currently preset avatar and/or display name)."""
+    changed: list[str] = []
+    if update_avatar and user.avatar != avatar:
+        user.avatar = avatar
+        changed.append("avatar")
+    if display_name is not None and display_name != user.display_name:
+        user.display_name = display_name
+        changed.append("display_name")
+    if changed:
+        audit_service.record(
+            db,
+            action="auth.profile_updated",
+            actor_type=ActorType.USER,
+            actor_id=user.id,
+            resource_type="user",
+            resource_id=user.id,
+            meta={"fields": changed},
+        )
+        db.commit()
+        db.refresh(user)
+    return user
+
+
 def list_memberships(db: Session, user_id: uuid.UUID) -> list[tuple[Workspace, WorkspaceRole]]:
     rows = db.execute(
         select(Workspace, WorkspaceMember.role)

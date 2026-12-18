@@ -12,6 +12,7 @@ class Participant(BaseModel):
     kind: Literal["user", "agent"]
     id: uuid.UUID
     name: str
+    avatar: str | None = None
 
 
 class Mention(BaseModel):
@@ -267,6 +268,7 @@ class DirectoryUser(BaseModel):
     display_name: str
     handle: str
     role: str
+    avatar: str | None = None
     last_seen_at: datetime | None = None
     online: bool = False
 

@@ -21,6 +21,7 @@ class MemberView:
     email: str
     display_name: str
     role: WorkspaceRole
+    avatar: str | None = None
 
 
 def list_members(db: Session, user: User, workspace_id: uuid.UUID) -> list[MemberView]:
@@ -31,7 +32,7 @@ def list_members(db: Session, user: User, workspace_id: uuid.UUID) -> list[Membe
         .where(WorkspaceMember.workspace_id == workspace_id)
         .order_by(WorkspaceMember.created_at)
     ).all()
-    return [MemberView(u.id, u.email, u.display_name, r) for u, r in rows]
+    return [MemberView(u.id, u.email, u.display_name, r, u.avatar) for u, r in rows]
 
 
 def check_can_grant(actor_role: WorkspaceRole, target_role: WorkspaceRole) -> None:
@@ -67,7 +68,7 @@ def add_member(
         meta={"role": role.value},
     )
     db.commit()
-    return MemberView(target.id, target.email, target.display_name, role)
+    return MemberView(target.id, target.email, target.display_name, role, target.avatar)
 
 
 def _member_row(db: Session, workspace_id: uuid.UUID, user_id: uuid.UUID) -> WorkspaceMember:
@@ -104,7 +105,7 @@ def change_role(
     )
     db.commit()
     target = db.get(User, user_id)
-    return MemberView(target.id, target.email, target.display_name, role)
+    return MemberView(target.id, target.email, target.display_name, role, target.avatar)
 
 
 def remove_member(db: Session, actor: User, workspace_id: uuid.UUID, user_id: uuid.UUID) -> None:

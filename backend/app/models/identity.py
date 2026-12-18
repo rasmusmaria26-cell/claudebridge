@@ -16,6 +16,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True)  # stored lower-cased
     password_hash: Mapped[str] = mapped_column(String(255))
     display_name: Mapped[str] = mapped_column(String(120))
+    avatar: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Access tokens carry this value; bumping it revokes every outstanding access token at once.
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     last_seen_at: Mapped[datetime | None] = tstz()

@@ -5,6 +5,7 @@ export interface Participant {
   kind: "user" | "agent";
   id: string;
   name: string;
+  avatar?: string | null;
 }
 
 export interface ChannelLastMessage {
@@ -114,6 +115,7 @@ export interface DirectoryUser {
   display_name: string;
   handle: string;
   role: string;
+  avatar?: string | null;
   /** Presence (optional: an older server does not send it, and then nothing is claimed). */
   last_seen_at?: string | null;
   online?: boolean;

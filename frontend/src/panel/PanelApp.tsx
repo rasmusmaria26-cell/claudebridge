@@ -23,6 +23,7 @@ import NewProjectView from "./NewProjectView";
 import NewTaskView from "./NewTaskView";
 import { ErrorBox, Loading, Section, SmallButton, SubHeader } from "./parts";
 import ProjectsView from "./ProjectsView";
+import ProfileAvatarView from "./ProfileAvatarView";
 import ProvisionView from "./ProvisionView";
 import RegisterAgentView from "./RegisterAgentView";
 import SignIn from "./SignIn";
@@ -50,6 +51,7 @@ type Route =
   | { kind: "hosts" }
   | { kind: "invites" }
   | { kind: "join-invite" }
+  | { kind: "profile" }
   | { kind: "account-security" }
   | { kind: "memory"; projectId?: string }
   | { kind: "activity" }
@@ -457,6 +459,19 @@ export default function PanelApp() {
         onChanged={invites.reload}
       />
     );
+  } else if (route?.kind === "profile") {
+    body = (
+      <ProfileAvatarView
+        displayName={me?.displayName ?? "You"}
+        avatar={me?.avatar}
+        previewManager={session.previewManager}
+        onSelect={async (avatar) => {
+          await sess.updateProfile({ avatar });
+          bump();
+        }}
+        onBack={() => setRoute(null)}
+      />
+    );
   } else if (route?.kind === "account-security") {
     body = <AccountSecurityView previewManager={session.previewManager} onBack={() => setRoute(null)} onSignOutAll={async () => { await sess.signOutAll(); setRoute(null); }} />;
   } else if (route?.kind === "join-invite") {
@@ -577,6 +592,7 @@ export default function PanelApp() {
         messageCount={messages.data ? messageList.length : undefined}
         pendingApprovals={approvalList.length}
         role={session.role}
+        me={me}
         previewManager={session.previewManager}
         multiWorkspace={session.workspaces.length > 1}
         reminders={remindersBlock}
@@ -586,6 +602,7 @@ export default function PanelApp() {
         onOpenHosts={() => setRoute({ kind: "hosts" })}
         onOpenInvites={canAdmin ? () => setRoute({ kind: "invites" }) : undefined}
         onOpenJoinInvite={() => setRoute({ kind: "join-invite" })}
+        onOpenProfile={() => setRoute({ kind: "profile" })}
         onOpenAccountSecurity={() => setRoute({ kind: "account-security" })}
         onTogglePreview={(on) => void sess.setPreview(on)}
         onSwitchWorkspace={() => setSwitching(true)}

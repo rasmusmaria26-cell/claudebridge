@@ -74,7 +74,7 @@ export default function NewDmView({
               {users.map((u) => (
                 <li key={u.id} className="min-w-0">
                   <button type="button" disabled={busy !== null} onClick={() => void open("user", u.id)} className={rowCls}>
-                    <Avatar kind="user" name={u.display_name} />
+                    <Avatar kind="user" name={u.display_name} avatar={u.avatar} />
                     <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{u.display_name}</span>
                     <span className="shrink-0 text-[10px] capitalize text-faint">{u.role}</span>
                   </button>

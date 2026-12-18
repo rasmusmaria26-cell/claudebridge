@@ -169,18 +169,18 @@ def _principal_since(db: Session, actor: Actor, workspace_id: uuid.UUID) -> date
 # ---------------------------------------------------------------- name lookups
 
 
-def _names(
+def _actors(
     db: Session, user_ids: set[uuid.UUID], agent_ids: set[uuid.UUID]
-) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, str]]:
+) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, str | None], dict[uuid.UUID, str]]:
     users: dict[uuid.UUID, str] = {}
+    user_avatars: dict[uuid.UUID, str | None] = {}
     agents: dict[uuid.UUID, str] = {}
     if user_ids:
-        users = {
-            i: n
-            for i, n in db.execute(
-                select(User.id, User.display_name).where(User.id.in_(user_ids))
-            ).all()
-        }
+        for i, n, av in db.execute(
+            select(User.id, User.display_name, User.avatar).where(User.id.in_(user_ids))
+        ).all():
+            users[i] = n
+            user_avatars[i] = av
     if agent_ids:
         agents = {
             i: n
@@ -188,12 +188,29 @@ def _names(
                 select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids))
             ).all()
         }
+    return users, user_avatars, agents
+
+
+def _names(
+    db: Session, user_ids: set[uuid.UUID], agent_ids: set[uuid.UUID]
+) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, str]]:
+    users, _, agents = _actors(db, user_ids, agent_ids)
     return users, agents
 
 
-def _sender(m: Message, users: dict, agents: dict) -> Participant:
+def _sender(
+    m: Message,
+    users: dict,
+    agents: dict,
+    user_avatars: dict[uuid.UUID, str | None] | None = None,
+) -> Participant:
     if m.sender_user_id is not None:
-        return Participant(kind="user", id=m.sender_user_id, name=users.get(m.sender_user_id, "?"))
+        return Participant(
+            kind="user",
+            id=m.sender_user_id,
+            name=users.get(m.sender_user_id, "?"),
+            avatar=user_avatars.get(m.sender_user_id) if user_avatars else None,
+        )
     return Participant(kind="agent", id=m.sender_agent_id, name=agents.get(m.sender_agent_id, "?"))
 
 
@@ -395,11 +412,16 @@ def list_channels(db: Session, actor: Actor, workspace_id: uuid.UUID) -> list[Ch
             user_ids.add(m.sender_user_id)
         if m.sender_agent_id:
             agent_ids.add(m.sender_agent_id)
-    users, agents = _names(db, user_ids, agent_ids)
+    users, user_avatars, agents = _actors(db, user_ids, agent_ids)
 
     def participant(m: ChannelMember) -> Participant:
         if m.user_id:
-            return Participant(kind="user", id=m.user_id, name=users.get(m.user_id, "?"))
+            return Participant(
+                kind="user",
+                id=m.user_id,
+                name=users.get(m.user_id, "?"),
+                avatar=user_avatars.get(m.user_id),
+            )
         return Participant(kind="agent", id=m.agent_id, name=agents.get(m.agent_id, "?"))
 
     me_key = ("user", user_id) if user_id else ("agent", agent_id)
@@ -430,7 +452,7 @@ def list_channels(db: Session, actor: Actor, workspace_id: uuid.UUID) -> list[Ch
                     LastMessage(
                         id=lm.id,
                         created_at=lm.created_at,
-                        sender=_sender(lm, users, agents),
+                        sender=_sender(lm, users, agents, user_avatars),
                         preview=_preview(_summary(lm), PREVIEW_CHARS),
                     )
                     if lm
@@ -480,6 +502,7 @@ def directory(db: Session, actor: Actor, workspace_id: uuid.UUID) -> Directory:
                 display_name=u.display_name,
                 handle=_user_handle(u),
                 role=r.value,
+                avatar=u.avatar,
                 last_seen_at=u.last_seen_at,
                 online=presence.is_online(u.last_seen_at),
             )
@@ -695,7 +718,7 @@ def _message_outs(
     reactions_by_message = _reactions_for(db, [m.id for m in rows], actor)
     user_ids |= {m.pinned_by_user_id for m in rows if m.pinned_by_user_id}
     agent_ids |= {m.pinned_by_agent_id for m in rows if m.pinned_by_agent_id}
-    users, agents = _names(db, user_ids, agent_ids)
+    users, user_avatars, agents = _actors(db, user_ids, agent_ids)
     out = []
     for m in rows:
         reply = replies.get(m.in_reply_to_id) if m.in_reply_to_id else None
@@ -703,14 +726,14 @@ def _message_outs(
             ChannelMessageOut(
                 id=m.id,
                 channel_id=m.channel_id,
-                sender=_sender(m, users, agents),
+                sender=_sender(m, users, agents, user_avatars),
                 text=_text(m),
                 mentions=[Mention(**x) for x in (m.mentions or [])],
                 in_reply_to_id=m.in_reply_to_id,
                 reply_to=(
                     ReplyPreview(
                         id=reply.id,
-                        sender_name=_sender(reply, users, agents).name,
+                        sender_name=_sender(reply, users, agents, user_avatars).name,
                         preview=_preview(_summary(reply), REPLY_PREVIEW_CHARS),
                     )
                     if reply

@@ -53,6 +53,7 @@ export interface User {
   id: string;
   email: string;
   display_name: string;
+  avatar?: string | null;
 }
 export interface Workspace {
   id: string;
@@ -74,6 +75,7 @@ export interface Member {
   email: string;
   display_name: string;
   role: "owner" | "admin" | "member" | "viewer";
+  avatar?: string | null;
 }
 export interface WorkspaceInvite {
   id: string;

@@ -144,7 +144,7 @@ export default function NewChannelView({
                 <li key={u.id} className="min-w-0">
                   <label className="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-surface2">
                     <input type="checkbox" checked={users.has(u.id)} onChange={() => toggle(users, u.id, setUsers)} className="shrink-0" />
-                    <Avatar kind="user" name={u.display_name} size={18} />
+                    <Avatar kind="user" name={u.display_name} avatar={u.avatar} size={18} />
                     <span className="min-w-0 flex-1 truncate text-[11.5px] text-ink">{u.display_name}</span>
                   </label>
                 </li>

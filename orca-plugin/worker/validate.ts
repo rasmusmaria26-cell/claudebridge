@@ -657,3 +657,31 @@ export function parseRegisterAgentInput(input: unknown): RegisterAgentInput {
     ...(commander_id ? { commander_id } : {}),
   };
 }
+
+const HERO_AVATAR_RE = /^hero:[a-z0-9-]{2,40}$/;
+
+export interface UpdateProfileInput {
+  avatar?: string | null;
+  display_name?: string;
+}
+
+export function parseUpdateProfileInput(input: unknown): UpdateProfileInput {
+  const o = requireObject(input, ["avatar", "displayName"]);
+  const out: UpdateProfileInput = {};
+  if ("avatar" in o) {
+    if (o.avatar === null || o.avatar === "") {
+      out.avatar = null;
+    } else {
+      const av = requireString("avatar", o.avatar, 64, 1).trim();
+      if (!HERO_AVATAR_RE.test(av)) throw invalid("avatar must be a built-in hero preset or null");
+      out.avatar = av;
+    }
+  }
+  if ("displayName" in o && o.displayName !== undefined && o.displayName !== null) {
+    const dn = requireString("displayName", o.displayName, 120, 1).trim();
+    if (!dn) throw invalid("displayName cannot be blank");
+    out.display_name = dn;
+  }
+  if (Object.keys(out).length === 0) throw invalid("Provide avatar or displayName");
+  return out;
+}

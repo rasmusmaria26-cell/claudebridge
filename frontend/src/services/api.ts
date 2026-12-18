@@ -23,6 +23,7 @@ import type {
   TaskDetail,
   TaskResult,
   TokenResponse,
+  User,
   Workflow,
   WorkflowDetail,
   Workspace,
@@ -183,6 +184,8 @@ export const api = {
     request<TokenResponse>("POST", "/auth/login", { body: { email, password }, auth: false }),
   logout: (refresh_token: string) => request<void>("POST", "/auth/logout", { body: { refresh_token }, auth: false }),
   me: () => get<Me>("/auth/me"),
+  updateProfile: (b: { avatar?: string | null; display_name?: string }) =>
+    request<User>("PATCH", "/auth/profile", { body: b }),
   /** Changes the password, signs every other device out and returns fresh tokens for this one. */
   changePassword: (current_password: string, new_password: string) =>
     request<TokenResponse>("POST", "/auth/change-password", { body: { current_password, new_password } }),

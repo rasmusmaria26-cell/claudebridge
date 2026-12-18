@@ -43,7 +43,7 @@ function Row({ c, agents, presence, viewers, onOpen }: { c: Channel; agents: Map
         aria-label={`${c.kind === "channel" ? "#" : ""}${title}${unread ? `, ${c.unread_count} unread` : ""}`}
         className="panel-row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 text-left"
       >
-        {c.kind === "channel" ? HashIcon : c.kind === "group" ? GroupIcon : <Avatar kind={peer?.kind ?? "user"} name={title} tool={info?.tool} />}
+        {c.kind === "channel" ? HashIcon : c.kind === "group" ? GroupIcon : <Avatar kind={peer?.kind ?? "user"} name={title} avatar={peer?.avatar} tool={info?.tool} />}
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
             <span className={`min-w-0 truncate text-[12px] text-ink ${unread ? "font-semibold" : "font-medium"}`} title={title}>

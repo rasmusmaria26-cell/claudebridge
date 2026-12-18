@@ -26,6 +26,9 @@ function setup(opts: Opts = {}) {
     if (u.pathname.endsWith("/auth/refresh")) return json({ access_token: "acc", refresh_token: "ref2", expires_in: 900 });
     if (u.pathname.endsWith("/auth/me")) return json({ user: { id: UUID, email: "a@b.c", display_name: "A" }, workspaces });
     if (u.pathname.endsWith("/auth/logout")) return new Response(null, { status: 204 });
+    if (u.pathname.endsWith("/auth/profile")) {
+      return json({ id: UUID, email: "a@b.c", display_name: c.body?.display_name ?? "A", avatar: c.body?.avatar ?? null });
+    }
     if (u.pathname.endsWith("/review")) return json({ id: UUID, status: "completed" });
     return json({ items: [] });
   });
@@ -111,6 +114,7 @@ describe("handlers", () => {
       "cb.setWorkspace",
       "cb.task",
       "cb.tasks",
+      "cb.updateProfile",
     ]);
   });
 
@@ -502,5 +506,17 @@ describe("handlers", () => {
     const viewer = setup({ role: "viewer" });
     await viewer.login();
     expect(await code(viewer.call("cb.registerAgent", { name: "viewer-bot", role: "developer" }))).toBe("forbidden");
+  });
+
+  it("supports cb.updateProfile for any role except Preview as Manager", async () => {
+    const { call, login, reqs } = setup({ role: "viewer" });
+    await login();
+    const updated = (await call("cb.updateProfile", { avatar: "hero:crimson-visor" })) as { me?: { avatar?: string | null } };
+    expect(reqs()).toContain("PATCH /api/v1/auth/profile");
+    expect(updated.me?.avatar).toBe("hero:crimson-visor");
+
+    expect(await code(call("cb.updateProfile", { avatar: "evil:bad" }))).toBe("invalid_params");
+    await call("cb.setPreview", { on: true });
+    expect(await code(call("cb.updateProfile", { avatar: "hero:star-shield" }))).toBe("preview_active");
   });
 });

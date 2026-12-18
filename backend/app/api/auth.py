@@ -13,6 +13,7 @@ from app.schemas.auth import (
     SignupRequest,
     SignupResponse,
     TokenResponse,
+    UpdateProfileRequest,
     UserOut,
     WorkspaceOut,
 )
@@ -58,7 +59,7 @@ def signup(body: SignupRequest, db: DbSession) -> SignupResponse:
         workspace_invite_token=body.workspace_invite_token,
     )
     return SignupResponse(
-        user=UserOut(id=user.id, email=user.email, display_name=user.display_name),
+        user=UserOut(id=user.id, email=user.email, display_name=user.display_name, avatar=user.avatar),
         workspace=WorkspaceOut(id=ws.id, name=ws.name, role=role.value),
     )
 
@@ -100,6 +101,24 @@ def change_password(body: ChangePasswordRequest, user: CurrentUser, db: DbSessio
 def me(user: CurrentUser, db: DbSession) -> MeResponse:
     memberships = auth_service.list_memberships(db, user.id)
     return MeResponse(
-        user=UserOut(id=user.id, email=user.email, display_name=user.display_name),
+        user=UserOut(id=user.id, email=user.email, display_name=user.display_name, avatar=user.avatar),
         workspaces=[WorkspaceOut(id=w.id, name=w.name, role=r.value) for w, r in memberships],
+    )
+
+
+@router.patch("/profile", response_model=UserOut)
+def update_profile(body: UpdateProfileRequest, user: CurrentUser, db: DbSession) -> UserOut:
+    """Updates the signed-in user's profile avatar preset and/or display name."""
+    updated = auth_service.update_profile(
+        db,
+        user,
+        avatar=body.avatar,
+        update_avatar="avatar" in body.model_fields_set,
+        display_name=body.display_name,
+    )
+    return UserOut(
+        id=updated.id,
+        email=updated.email,
+        display_name=updated.display_name,
+        avatar=updated.avatar,
     )

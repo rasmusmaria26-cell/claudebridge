@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import ActorAvatar from "../components/ActorAvatar";
 import { SmallButton } from "./parts";
 
 const ChevronRight = (
@@ -43,6 +44,7 @@ export default function MoreView({
   messageCount,
   pendingApprovals,
   role,
+  me,
   previewManager,
   multiWorkspace,
   reminders,
@@ -55,6 +57,7 @@ export default function MoreView({
   onOpenHosts,
   onOpenInvites,
   onOpenJoinInvite,
+  onOpenProfile,
   onOpenAccountSecurity,
   onTogglePreview,
   onSwitchWorkspace,
@@ -64,6 +67,7 @@ export default function MoreView({
   messageCount?: number;
   pendingApprovals?: number;
   role?: "owner" | "admin" | "member" | "viewer" | null;
+  me?: { id: string; displayName: string; avatar?: string | null } | null;
   previewManager?: boolean;
   multiWorkspace: boolean;
   /** The reminders section, when there are reminders. */
@@ -77,6 +81,7 @@ export default function MoreView({
   onOpenHosts?: () => void;
   onOpenInvites?: () => void;
   onOpenJoinInvite?: () => void;
+  onOpenProfile?: () => void;
   onOpenAccountSecurity?: () => void;
   onTogglePreview: (on: boolean) => void;
   onSwitchWorkspace: () => void;
@@ -165,6 +170,20 @@ export default function MoreView({
           </div>
         )}
         <div className="space-y-1.5">
+          {onOpenProfile && me && (
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              className="panel-row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left"
+            >
+              <ActorAvatar kind="user" name={me.displayName} avatar={me.avatar} size={22} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[11.5px] font-medium text-ink">Profile picture</p>
+                <p className="truncate text-[10px] text-muted">Choose a hero avatar or initials</p>
+              </div>
+              {ChevronRight}
+            </button>
+          )}
           {onOpenAccountSecurity && (
             <SmallButton className="w-full whitespace-nowrap" onClick={onOpenAccountSecurity}>
               Change password / sign out devices

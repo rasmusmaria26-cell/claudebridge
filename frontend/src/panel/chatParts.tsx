@@ -1,4 +1,4 @@
-import { ToolIcon } from "../components/ToolIcon";
+import ActorAvatar from "../components/ActorAvatar";
 import { Dot, toneFor } from "../components/ui";
 import { toolKeyOf, type ToolKey } from "../lib/tools";
 import type { Agent } from "../types/api";
@@ -50,19 +50,20 @@ export function PresenceDot({ presence, inChat = false }: { presence: Presence |
   );
 }
 
-export function Avatar({ kind, name, tool, size = 22 }: { kind: "user" | "agent"; name: string; tool?: ToolKey | null; size?: number }) {
-  const letter = name.trim().charAt(0).toUpperCase() || "?";
-  return (
-    <span
-      aria-hidden="true"
-      style={{ width: size, height: size }}
-      className={`flex shrink-0 items-center justify-center rounded-md border text-[10px] font-semibold ${
-        kind === "agent" ? "border-line bg-surface2 text-muted" : "border-accent/35 bg-accent/15 text-ink"
-      }`}
-    >
-      {kind === "agent" && tool ? <ToolIcon tool={tool} size={Math.round(size * 0.65)} /> : letter}
-    </span>
-  );
+export function Avatar({
+  kind,
+  name,
+  avatar,
+  tool,
+  size = 22,
+}: {
+  kind: "user" | "agent";
+  name: string;
+  avatar?: string | null;
+  tool?: ToolKey | null;
+  size?: number;
+}) {
+  return <ActorAvatar kind={kind} name={name} avatar={avatar} tool={tool} size={size} />;
 }
 
 export function BotBadge() {

@@ -9,7 +9,7 @@ export interface IncomingToastData {
   key: string;
   channelId: string;
   kind: Channel["kind"];
-  sender: { kind: "user" | "agent"; name: string };
+  sender: { kind: "user" | "agent"; name: string; avatar?: string | null };
   where: string;
   mention: boolean;
   preview: string;
@@ -59,7 +59,7 @@ export function useIncomingToast(
       key: lm.id,
       channelId: pick.id,
       kind: pick.kind,
-      sender: { kind: lm.sender.kind, name: lm.sender.name },
+      sender: { kind: lm.sender.kind, name: lm.sender.name, avatar: lm.sender.avatar },
       where: pick.kind === "dm" ? "" : pick.kind === "channel" ? `#${pick.name ?? "channel"}` : (pick.name ?? "group"),
       mention: pick.kind !== "dm" && pick.unread_mentions > (prev.mentions.get(pick.id) ?? 0),
       preview: lm.preview,
@@ -95,7 +95,7 @@ export function IncomingToast({ toast, onOpen, onDismiss }: { toast: IncomingToa
         onClick={onOpen}
         className="flex w-full min-w-0 cursor-pointer items-start gap-2 p-2 pr-7 text-left hover:bg-surface2"
       >
-        <Avatar kind={toast.sender.kind} name={toast.sender.name} size={24} />
+        <Avatar kind={toast.sender.kind} name={toast.sender.name} avatar={toast.sender.avatar} size={24} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-baseline gap-1.5">
             <span className="min-w-0 truncate text-[11.5px] font-semibold text-ink">{toast.sender.name}</span>

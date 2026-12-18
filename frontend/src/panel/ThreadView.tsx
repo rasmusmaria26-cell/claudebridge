@@ -38,7 +38,7 @@ export interface TypingEvent {
 
 interface Props {
   channel: Channel;
-  me: { id: string; displayName: string } | null;
+  me: { id: string; displayName: string; avatar?: string | null } | null;
   writable: boolean;
   agents: Agent[];
   /** Personal reminders: allowed for viewers, not in Preview as Manager. */
@@ -645,7 +645,13 @@ export default function ThreadView({ channel, me, writable, agents, canRemind, t
                   >
                     {!grouped && (
                       <div className={`flex min-w-0 max-w-full items-center gap-1.5 px-0.5 pb-0.5 ${mine ? "flex-row-reverse" : ""}`}>
-                        {!mine && <Avatar kind={m.sender.kind} name={m.sender.name} tool={bot ? infos.get(m.sender.id)?.tool : null} size={16} />}
+                        <Avatar
+                          kind={m.sender.kind}
+                          name={m.sender.name}
+                          avatar={m.sender.avatar ?? (mine ? me?.avatar : undefined)}
+                          tool={bot ? infos.get(m.sender.id)?.tool : null}
+                          size={16}
+                        />
                         <span className="min-w-0 truncate text-[10.5px] font-semibold text-ink" title={m.sender.name}>
                           {mine ? "You" : m.sender.name}
                         </span>

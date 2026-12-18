@@ -1,5 +1,7 @@
 import { useCallback, useState, type FormEvent } from "react";
+import ActorAvatar from "../components/ActorAvatar";
 import AgentCredentialModal, { CodeSnippet } from "../components/AgentCredentialModal";
+import HeroAvatarPicker from "../components/HeroAvatarPicker";
 import { Button, CopyBox, ErrorState, Field, Input, LoadingRows, Modal, PageHeader, Panel, Select, StatusPill, Tag, Textarea, cx } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -420,9 +422,7 @@ function Team() {
         {(members.data ?? []).map((m) => (
           <li key={m.user_id} className="liquid-row flex items-center justify-between gap-3 rounded-lg px-2 py-2.5">
             <div className="flex min-w-0 items-center gap-3">
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/15 bg-white/[0.06] font-mono text-[11px] font-semibold text-ink" aria-hidden>
-                {m.display_name.slice(0, 2).toUpperCase()}
-              </span>
+              <ActorAvatar kind="user" name={m.display_name} avatar={m.avatar} size={32} />
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium text-ink">{m.display_name}</p>
                 <p className="truncate text-xs text-muted">{m.email}</p>
@@ -749,6 +749,43 @@ function AccountSecurity() {
   );
 }
 
+function ProfileAvatarSection() {
+  const { me, reloadMe } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  if (!me) return null;
+
+  async function selectAvatar(avatar: string | null) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.updateProfile({ avatar });
+      await reloadMe();
+      setNotice(avatar ? "Profile picture updated." : "Reset to default colored initials.");
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not update profile picture");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <HeroAvatarPicker
+        displayName={me.user.display_name}
+        selectedAvatar={me.user.avatar}
+        busy={busy}
+        onSelect={(avatar) => void selectAvatar(avatar)}
+      />
+      {notice && <p role="status" className="text-sm text-ok">{notice}</p>}
+      {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const { workspace } = useWorkspace();
   const agents = useAgents();
@@ -814,6 +851,8 @@ allowed_roots = ["~/projects"]`}
         </div>
 
         <div className="flex flex-col gap-6 lg:order-1 lg:col-span-5">
+          <Panel title="Profile picture"><ProfileAvatarSection /></Panel>
+
           <Panel title="Account security"><AccountSecurity /></Panel>
 
           <Panel title="Workspace">

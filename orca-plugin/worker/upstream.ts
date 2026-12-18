@@ -26,7 +26,7 @@ export type AllowedDelete =
   | `/scheduled-messages/${string}`
   | `/channels/${string}/messages/${string}`
   | `/workspaces/${string}/invites/${string}`;
-export type AllowedPatch = `/channels/${string}/messages/${string}`;
+export type AllowedPatch = `/channels/${string}/messages/${string}` | "/auth/profile";
 export type AllowedPost =
   | "/auth/login"
   | "/auth/refresh"

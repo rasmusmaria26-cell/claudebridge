@@ -19,16 +19,16 @@ let session: Session = {
 
 // ---- chat demo state (kept in memory for the life of the page) ----
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
-const ME: Participant = { kind: "user", id: "u-1", name: "Demo Lead" };
-const PRIYA: Participant = { kind: "user", id: "u-2", name: "Priya Nair" };
-const MARCO: Participant = { kind: "user", id: "u-3", name: "Marco Rossi" };
+const ME: Participant = { kind: "user", id: "u-1", name: "Demo Lead", avatar: null };
+const PRIYA: Participant = { kind: "user", id: "u-2", name: "Priya Nair", avatar: "hero:crimson-visor" };
+const MARCO: Participant = { kind: "user", id: "u-3", name: "Marco Rossi", avatar: "hero:star-shield" };
 const ALPHA: Participant = { kind: "agent", id: "a-alpha", name: "alpha" };
 
 const directory = (): Directory => ({
   users: [
-    { id: ME.id, display_name: ME.name, handle: handleOfName(ME.name), role: "owner", online: true, last_seen_at: ago(0) },
-    { id: PRIYA.id, display_name: PRIYA.name, handle: handleOfName(PRIYA.name), role: "admin", online: true, last_seen_at: ago(0) },
-    { id: MARCO.id, display_name: MARCO.name, handle: handleOfName(MARCO.name), role: "member", online: false, last_seen_at: ago(25) },
+    { id: ME.id, display_name: ME.name, handle: handleOfName(ME.name), role: "owner", avatar: ME.avatar ?? null, online: true, last_seen_at: ago(0) },
+    { id: PRIYA.id, display_name: PRIYA.name, handle: handleOfName(PRIYA.name), role: "admin", avatar: PRIYA.avatar ?? null, online: true, last_seen_at: ago(0) },
+    { id: MARCO.id, display_name: MARCO.name, handle: handleOfName(MARCO.name), role: "member", avatar: MARCO.avatar ?? null, online: false, last_seen_at: ago(25) },
   ],
   agents: mockAgents.map((a) => ({
     id: a.id,
@@ -701,6 +701,23 @@ export const mockClient = {
       }
       case "cb.setPreview":
         return (session = { ...session, previewManager: !!(input as { on: boolean }).on });
+      case "cb.updateProfile": {
+        if (session.previewManager) throw new PanelError("preview_active", "Turn off Preview as Manager to update your profile");
+        const b = input as { avatar?: string | null; displayName?: string };
+        const nextMe = session.me
+          ? {
+              ...session.me,
+              ...(b.displayName ? { displayName: b.displayName } : {}),
+              ...("avatar" in b ? { avatar: b.avatar ?? null } : {}),
+            }
+          : null;
+        if (nextMe) {
+          ME.avatar = nextMe.avatar ?? null;
+          ME.name = nextMe.displayName;
+        }
+        session = { ...session, me: nextMe };
+        return session;
+      }
       default:
         throw new PanelError("unknown_method", `No mock for ${name}`);
     }

@@ -1,6 +1,8 @@
 import { useCallback, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
+import ActorAvatar from "../components/ActorAvatar";
 import AgentCredentialModal from "../components/AgentCredentialModal";
+import { toolKeyOf } from "../lib/tools";
 import { Button, EmptyState, ErrorState, Field, Input, LoadingRows, Mono, PageHeader, Panel, StatusPill, Tag, cx } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -248,9 +250,7 @@ export default function OverviewPage() {
                 {agentList.map((a) => (
                   <li key={a.id} className="liquid-row flex items-center justify-between gap-3 px-4 py-2.5">
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-white/15 bg-white/[0.06] font-mono text-[10px] font-semibold text-accent" aria-hidden>
-                        {a.name.slice(0, 2).toUpperCase()}
-                      </span>
+                      <ActorAvatar kind="agent" name={a.name} tool={toolKeyOf(a)} size={28} />
                       <div className="min-w-0">
                         <p className="font-display truncate text-sm font-medium text-ink">{a.name}</p>
                         <p className="truncate text-xs text-muted">{a.current_task ? a.current_task.title : a.role}</p>

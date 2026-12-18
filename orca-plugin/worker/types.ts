@@ -17,14 +17,14 @@ export interface WorkspaceRef {
 }
 
 export interface Me {
-  user: { id: string; email: string; display_name: string };
+  user: { id: string; email: string; display_name: string; avatar?: string | null };
   workspaces: WorkspaceRef[];
 }
 
 export interface Session {
   signedIn: boolean;
   /** The signed-in user, so the panel can tell which messages and mentions are theirs. */
-  me: { id: string; displayName: string } | null;
+  me: { id: string; displayName: string; avatar?: string | null } | null;
   role: Role | null;
   workspaces: WorkspaceRef[];
   workspaceId: string | null;
