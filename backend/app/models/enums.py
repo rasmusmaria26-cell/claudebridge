@@ -114,3 +114,18 @@ class StepStatus(StrEnum):
 class FailurePolicy(StrEnum):
     FAIL_FAST = "fail_fast"  # one failed step cancels the rest
     CONTINUE = "continue"  # independent branches keep going; dependents are skipped
+
+
+class GraphNodeType(StrEnum):
+    TASK = "task"
+    MEMORY = "memory"
+    DECISION = "decision"
+    AGENT = "agent"
+
+
+class GraphRel(StrEnum):
+    DEPENDS_ON = "depends_on"
+    SUPERSEDES = "supersedes"
+    DERIVED_FROM = "derived_from"
+    IMPLEMENTS = "implements"
+    RELATES_TO = "relates_to"

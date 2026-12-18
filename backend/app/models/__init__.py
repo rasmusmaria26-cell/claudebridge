@@ -1,4 +1,5 @@
 from app.models.governance import Approval, AuditLog
+from app.models.graph import GraphEdge
 from app.models.identity import (
     Agent,
     AgentCredential,
@@ -30,6 +31,7 @@ __all__ = [
     "Channel",
     "ChannelMember",
     "Decision",
+    "GraphEdge",
     "Host",
     "Memory",
     "Message",

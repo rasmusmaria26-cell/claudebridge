@@ -85,8 +85,8 @@ Agents as nodes are for `link` and display (e.g. `relates_to`); `assigned_to` is
 ## 4. Edge lifecycle
 
 ### 4.1 Source of truth
-`task_dependencies`, `Decision.supersedes_id`, `Memory.supersedes_id` and `memory.meta.decision_id` remain the source
-of truth. Their services write the matching edge **in the same transaction**. The edge table is a
+`task_dependencies`, `Decision.supersedes_id` and `memory.meta.decision_id` remain the source of truth.
+(`Memory.supersedes_id` is version history, handled by re-pointing in 4.3, not by `supersedes` edges.) Their services write the matching edge **in the same transaction**. The edge table is a
 queryable projection plus the home for explicit links. `graph_service.reconcile(project_id)` recomputes the
 auto-edges from the sources and reports differences; it runs in tests and as an admin command, never
 silently in a request.
@@ -128,32 +128,36 @@ MCP tools (same service layer, same checks, matching existing naming in `app/mcp
 `save_project_memory`.
 
 ### 5.1 Traversal query
-A single recursive CTE, parameterised, never string-built:
+A single recursive CTE, parameterised, never string-built. Rows are `(node_type, node_id, depth)` combined with
+`UNION` (not `UNION ALL`), so revisiting a node at the same depth adds nothing: cycles terminate, and the work
+is bounded by nodes x depth instead of by the number of distinct paths (a path-array guard is exponential on a
+dense graph). The root is always depth 0; the result is `MIN(depth)` per node, ordered nearest-first.
 
 ```sql
-WITH RECURSIVE walk(node_type, node_id, depth, path) AS (
-  SELECT :root_type, :root_id, 0, ARRAY[:root_type || ':' || :root_id::text]
-  UNION ALL
-  SELECT n.next_type, n.next_id, w.depth + 1, w.path || (n.next_type || ':' || n.next_id::text)
+WITH RECURSIVE walk(node_type, node_id, depth) AS (
+  SELECT :root_type, :root_id, 0
+  UNION
+  SELECT n.next_type, n.next_id, w.depth + 1
   FROM walk w
-  JOIN LATERAL (
+  CROSS JOIN LATERAL (
     SELECT e.dst_type AS next_type, e.dst_id AS next_id FROM graph_edges e
-      WHERE :dir_out AND e.workspace_id = :ws AND e.project_id = :pid AND e.is_current
-        AND e.src_type = w.node_type AND e.src_id = w.node_id AND e.rel = ANY(:rels)
+     WHERE :dir_out AND e.workspace_id = :ws AND e.project_id = :pid AND e.is_current
+       AND e.rel = ANY(:rels) AND e.src_type = w.node_type AND e.src_id = w.node_id
     UNION ALL
     SELECT e.src_type, e.src_id FROM graph_edges e
-      WHERE :dir_in AND e.workspace_id = :ws AND e.project_id = :pid AND e.is_current
-        AND e.dst_type = w.node_type AND e.dst_id = w.node_id AND e.rel = ANY(:rels)
-  ) n ON true
-  WHERE w.depth < :depth                        -- depth capped at 5 in the service, again in SQL via LEAST
-    AND NOT (n.next_type || ':' || n.next_id::text) = ANY(w.path)   -- cycle guard
+     WHERE :dir_in AND e.workspace_id = :ws AND e.project_id = :pid AND e.is_current
+       AND e.rel = ANY(:rels) AND e.dst_type = w.node_type AND e.dst_id = w.node_id
+  ) n
+  WHERE w.depth < :depth
 )
-SELECT DISTINCT node_type, node_id FROM walk LIMIT :node_cap;
+SELECT node_type, node_id, MIN(depth) AS d FROM walk
+ GROUP BY node_type, node_id ORDER BY d, node_type, node_id LIMIT :node_cap_plus_one;
 ```
 
-Hard limits: `depth <= 5` (validated, 422 above), `node_cap = 200`, `edge_cap = 500`, statement timeout 2 s
-for this query (`SET LOCAL statement_timeout`). If a cap is hit, `truncated: true`; nothing else about
-what was cut is revealed. Edges returned are the current edges among the returned nodes only.
+Hard limits: `1 <= depth <= 5` (422 otherwise), `node_cap = 200`, `edge_cap = 500`, and a 2 s statement
+timeout for this query only (restored afterwards; a timeout returns 422 `graph_too_large`). If a cap is hit,
+`truncated: true`; nothing else about what was cut is revealed. Edges returned are the current edges among the
+returned nodes only.
 
 ## 6. Reads without leaking existence
 
