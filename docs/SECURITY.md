@@ -177,6 +177,9 @@ and the capability changes the plugin fingerprint, so it needs a fresh approval.
 * MCP long-polling is bounded: ≤ 30 s per call and ≤ 50 concurrent waiters per process.
 * Security headers on every response (`nosniff`, `X-Frame-Options: DENY`, `no-referrer`, `no-store` for API, HSTS in production);
   CORS limited to configured origins; interactive API docs are off in production.
+* REST JSON responses over 1 KB are gzip-compressed (the `/mcp` mount and event streams are not). Compression-side-channel
+  (BREACH) exposure is low: credentials travel in the `Authorization` header, not cookies, and responses do not echo secrets.
+  Revisit if cookie authentication is ever added.
 * Unhandled errors return a generic `500` with a request id; details go to the (redacted) log.
 * Optional token-protected Prometheus endpoint `/api/v1/metrics` (404 unless `METRICS_TOKEN` is set).
 
