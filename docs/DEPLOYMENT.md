@@ -26,6 +26,28 @@ Do not include brackets around the password. Percent-encode special password
 characters. Set `APP_ENV=production`, a generated `JWT_SECRET`,
 `TRUST_PROXY_HEADERS=true`, and `MCP_ALLOWED_HOSTS` to the Render API hostname.
 
+### Database connection settings
+
+Defaults need no configuration. All of these are optional:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `5` / `10` | API connection pool. Keep `size + overflow` below the pooler's client limit. |
+| `DB_POOL_RECYCLE` | `1800` | Seconds before a pooled connection is replaced. |
+| `DIRECT_DATABASE_URL` | unset | Session or direct (port 5432) URL for the migration advisory lock, the `LISTEN` thread and Alembic. Falls back to `DATABASE_URL`. |
+| `DB_TRANSACTION_POOLER` | `false` | Set `true` only when `DATABASE_URL` is a Supavisor **transaction** pooler (port 6543): disables psycopg prepared statements. |
+
+Stay on the Session pooler unless connections run out. If you move the API to
+port 6543, set `DB_TRANSACTION_POOLER=true` **and** `DIRECT_DATABASE_URL` to the
+5432 URL, because `pg_advisory_lock` (migrations) and `LISTEN` need a
+session-level connection. The code was audited for other session features:
+`pg_advisory_xact_lock` and `set_config(..., true)` are transaction-scoped and safe.
+`pool_pre_ping` stays on so the first request after a dropped connection still succeeds.
+
+`GET /api/v1/health/live` answers without touching the database (process
+liveness); `/api/v1/health` also checks the database. Point Render's health check
+at `/health/live` only once an uptime monitor watches `/health`.
+
 ### Region and cold starts
 
 Put the Render service and the Supabase project in the **same region**. Every

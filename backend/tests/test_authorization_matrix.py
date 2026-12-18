@@ -20,6 +20,7 @@ from tests.helpers import PW, make_world
 API = "/api/v1"
 PUBLIC = {
     ("GET", "/health"),
+    ("GET", "/health/live"),
     ("GET", "/metrics"),
     ("POST", "/auth/signup"),
     ("POST", "/auth/login"),

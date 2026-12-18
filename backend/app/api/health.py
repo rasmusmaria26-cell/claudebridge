@@ -6,6 +6,13 @@ from app.database.session import engine
 router = APIRouter(tags=["health"])
 
 
+@router.get("/health/live")
+def live() -> dict:
+    """Process liveness only (no database): for platform health checks that must not wake or
+    depend on the database. `/health` remains the readiness probe."""
+    return {"status": "ok"}
+
+
 @router.get("/health")
 def health(response: Response) -> dict:
     """Liveness plus a database connectivity probe."""

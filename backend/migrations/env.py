@@ -16,7 +16,7 @@ target_metadata = Base.metadata
 
 def _url() -> str:
     # Allow tests/tools to pass an explicit URL through the Alembic config.
-    return config.get_main_option("sqlalchemy.url") or get_settings().database_url
+    return config.get_main_option("sqlalchemy.url") or get_settings().direct_url
 
 
 def run_migrations_offline() -> None:

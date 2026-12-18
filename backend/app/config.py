@@ -15,6 +15,15 @@ class Settings(BaseSettings):
     database_url: str = Field(
         default="postgresql+psycopg://claudebridge:change-me-dev-only@127.0.0.1:5433/claudebridge"
     )
+    # Optional session-mode / direct URL for the few features a transaction pooler cannot serve
+    # (the migration advisory lock and the LISTEN thread). Unset = use DATABASE_URL for everything.
+    direct_database_url: str | None = None
+    # Set only when DATABASE_URL points at a transaction pooler (Supavisor port 6543): turns off
+    # psycopg's automatic prepared statements, which such poolers do not support.
+    db_transaction_pooler: bool = False
+    db_pool_size: int = Field(default=5, ge=1, le=100)
+    db_max_overflow: int = Field(default=10, ge=0, le=100)
+    db_pool_recycle: int = Field(default=1800, ge=-1)
     jwt_secret: str = "change-me-generate-a-long-random-string"
     access_token_ttl_minutes: int = 15
     refresh_token_ttl_days: int = 14
@@ -59,6 +68,24 @@ class Settings(BaseSettings):
         if self.app_env == "production" and not self.mcp_allowed_host_list:
             raise ValueError("MCP_ALLOWED_HOSTS must list the public host(s) in production")
         return self
+
+    @property
+    def direct_url(self) -> str:
+        """URL for session-level features (advisory lock, LISTEN, migrations)."""
+        return self.direct_database_url or self.database_url
+
+    @property
+    def db_connect_args(self) -> dict:
+        # libpq TCP keepalives drop dead connections (NAT/pooler idle cuts) instead of hanging.
+        args: dict = {
+            "keepalives": 1,
+            "keepalives_idle": 30,
+            "keepalives_interval": 10,
+            "keepalives_count": 5,
+        }
+        if self.db_transaction_pooler:
+            args["prepare_threshold"] = None
+        return args
 
     @property
     def mcp_allowed_host_list(self) -> list[str]:
