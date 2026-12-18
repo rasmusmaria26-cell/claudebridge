@@ -1,12 +1,15 @@
-import { useCallback } from "react";
-import { Link } from "react-router-dom";
-import { EmptyState, ErrorState, LoadingRows, Mono, PageHeader, Panel, StatusPill, Tag, cx } from "../components/ui";
+import { useCallback, useState, type FormEvent } from "react";
+import { Link, useLocation } from "react-router-dom";
+import AgentCredentialModal from "../components/AgentCredentialModal";
+import { Button, EmptyState, ErrorState, Field, Input, LoadingRows, Mono, PageHeader, Panel, StatusPill, Tag, cx } from "../components/ui";
+import { useAuth } from "../context/AuthContext";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { relativeTime, useNow } from "../hooks/useNow";
 import { useResource } from "../hooks/useResource";
 import { useAgents } from "../hooks/useWorkspaceData";
-import { api } from "../services/api";
-import type { ActivityItem, Message } from "../types/api";
+import { suggestedAgentName } from "../lib/agent";
+import { api, ApiError } from "../services/api";
+import type { ActivityItem, Message, Workspace } from "../types/api";
 
 function Stat({
   code,
@@ -78,6 +81,16 @@ export function describeActivity(a: ActivityItem): string {
 
 export default function OverviewPage() {
   const { workspace } = useWorkspace();
+  const { me } = useAuth();
+  const location = useLocation();
+  const navState = location.state as { inviteJoined?: boolean; joinedRole?: Workspace["role"] } | null;
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const [agentName, setAgentName] = useState(() => suggestedAgentName(me?.user.display_name, "my-claude"));
+  const [agentRole, setAgentRole] = useState("developer");
+  const [regBusy, setRegBusy] = useState(false);
+  const [regError, setRegError] = useState<string | null>(null);
+  const [reveal, setReveal] = useState<{ agent: string; token: string } | null>(null);
+
   const now = useNow();
   const agents = useAgents();
   const { nameOf } = agents;
@@ -101,10 +114,64 @@ export default function OverviewPage() {
   const agentList = agents.data ?? [];
   const taskEntries = Object.entries(o?.tasks_by_status ?? {}).filter(([, count]) => count > 0);
   const totalTasks = taskEntries.reduce((sum, [, count]) => sum + count, 0);
+  const effectiveRole = navState?.joinedRole ?? workspace.role;
+  const showPostInviteAgentCard = !!navState?.inviteJoined && !onboardingDismissed && effectiveRole !== "viewer";
+
+  async function createPersonalAgent(e: FormEvent) {
+    e.preventDefault();
+    if (regBusy || !agentName.trim() || !agentRole.trim()) return;
+    setRegBusy(true);
+    setRegError(null);
+    try {
+      const res = await api.registerAgent({
+        workspace_id: workspace.id,
+        name: agentName.trim(),
+        role: agentRole.trim(),
+      });
+      setOnboardingDismissed(true);
+      setReveal({ agent: res.agent.name, token: res.token });
+      await Promise.all([agents.refetch(), overview.refetch()]);
+    } catch (err) {
+      setRegError(err instanceof ApiError ? err.message : "Could not register your agent");
+    } finally {
+      setRegBusy(false);
+    }
+  }
 
   return (
     <>
       <PageHeader title="Overview" subtitle={`Mission control for ${workspace.name}`} />
+
+      {showPostInviteAgentCard && (
+        <div className="mb-4">
+          <Panel
+            title={`Welcome to ${workspace.name} — Connect your Claude Code agent`}
+            action={
+              <Button size="sm" variant="ghost" aria-label="Dismiss agent onboarding" onClick={() => setOnboardingDismissed(true)}>
+                Dismiss
+              </Button>
+            }
+          >
+            <p className="mb-3 text-sm text-muted">
+              Joining the workspace gives you team access, and registering a personal agent issues an MCP credential so your Claude Code runner can pick up tasks and post in channels.
+            </p>
+            <form onSubmit={createPersonalAgent} aria-label="Connect your agent" className="grid gap-3 sm:grid-cols-3">
+              <Field label="Agent name">
+                {(id) => <Input id={id} value={agentName} onChange={(e) => setAgentName(e.target.value)} placeholder="e.g. ann-claude" required />}
+              </Field>
+              <Field label="Role">
+                {(id) => <Input id={id} value={agentRole} onChange={(e) => setAgentRole(e.target.value)} placeholder="developer" required />}
+              </Field>
+              <div className="flex items-end">
+                <Button type="submit" variant="primary" className="w-full" disabled={regBusy || !agentName.trim() || !agentRole.trim()}>
+                  {regBusy ? "Creating…" : "Create my agent"}
+                </Button>
+              </div>
+              {regError && <p role="alert" className="text-sm text-bad sm:col-span-3">{regError}</p>}
+            </form>
+          </Panel>
+        </div>
+      )}
 
       {overview.loading ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" role="status" aria-label="Loading overview">
@@ -325,6 +392,7 @@ export default function OverviewPage() {
           </Panel>
         </div>
       </div>
+      {reveal && <AgentCredentialModal agent={reveal.agent} token={reveal.token} onClose={() => setReveal(null)} />}
     </>
   );
 }

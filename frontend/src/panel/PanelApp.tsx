@@ -24,6 +24,7 @@ import NewTaskView from "./NewTaskView";
 import { ErrorBox, Loading, Section, SmallButton, SubHeader } from "./parts";
 import ProjectsView from "./ProjectsView";
 import ProvisionView from "./ProvisionView";
+import RegisterAgentView from "./RegisterAgentView";
 import SignIn from "./SignIn";
 import TaskDetailView from "./TaskDetailView";
 import TasksView from "./TasksView";
@@ -45,6 +46,7 @@ type Route =
   | { kind: "new-task" }
   | { kind: "new-project" }
   | { kind: "provision"; projectId: string }
+  | { kind: "connect-agent" }
   | { kind: "hosts" }
   | { kind: "invites" }
   | { kind: "join-invite" }
@@ -94,6 +96,7 @@ export default function PanelApp() {
   const [projectFilter, setProjectFilter] = useState("");
   const [selectedBotId, setSelectedBotId] = useState("");
   const [switching, setSwitching] = useState(false);
+  const [postJoinPrompt, setPostJoinPrompt] = useState(false);
 
   const signedIn = session ? session.signedIn : null;
   const workspaceId = session?.signedIn ? session.workspaceId : null;
@@ -105,6 +108,7 @@ export default function PanelApp() {
     setThreadSeed(null);
     setTypingEvent(null);
     setAskPrefill(null);
+    if (!workspaceId) setPostJoinPrompt(false);
   }, [workspaceId]);
 
   const active = !!workspaceId && !switching;
@@ -215,7 +219,10 @@ export default function PanelApp() {
       <SignIn
         servers={session.servers ?? { local: DEFAULT_SERVER, hosted: null, current: null }}
         onSignIn={sess.signIn}
-        onJoinInvite={(input) => sess.joinInvite(input)}
+        onJoinInvite={async (input) => {
+          await sess.joinInvite(input);
+          setPostJoinPrompt(true);
+        }}
       />
     );
   } else if (!session.workspaceId || switching) {
@@ -413,6 +420,18 @@ export default function PanelApp() {
     ) : (
       <ErrorBox error={new Error("Project not found")} onRetry={() => setRoute(null)} />
     );
+  } else if (route?.kind === "connect-agent") {
+    body = (
+      <RegisterAgentView
+        agents={agentList}
+        displayName={me?.displayName}
+        serverUrl={session.servers?.current ?? DEFAULT_SERVER}
+        role={session.role}
+        previewManager={session.previewManager}
+        onBack={() => setRoute(null)}
+        onRegistered={bump}
+      />
+    );
   } else if (route?.kind === "hosts") {
     body = (
       <HostRunnersView
@@ -446,6 +465,7 @@ export default function PanelApp() {
         onBack={() => setRoute(null)}
         onJoin={async (token) => {
           await sess.joinInvite({ token, mode: "accept" });
+          setPostJoinPrompt(true);
           setRoute(null);
           setTab("pulse");
         }}
@@ -562,6 +582,7 @@ export default function PanelApp() {
         reminders={remindersBlock}
         onOpenMessages={() => setRoute({ kind: "messages" })}
         onOpenApprovals={() => setRoute({ kind: "approvals" })}
+        onOpenConnectAgent={writable ? () => setRoute({ kind: "connect-agent" }) : undefined}
         onOpenHosts={() => setRoute({ kind: "hosts" })}
         onOpenInvites={canAdmin ? () => setRoute({ kind: "invites" }) : undefined}
         onOpenJoinInvite={() => setRoute({ kind: "join-invite" })}
@@ -574,6 +595,37 @@ export default function PanelApp() {
   } else {
     body = (
       <>
+        {postJoinPrompt && writable && (
+          <div
+            className="panel-card min-w-0 space-y-2 rounded-xl border border-accent/40 p-2.5"
+            role="region"
+            aria-label="Connect your agent after joining"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11.5px] font-semibold text-ink">Welcome to {current?.name ?? "the workspace"}</p>
+                <p className="mt-0.5 text-[10.5px] text-muted">
+                  Next step: register your personal agent to run tasks and reply in channels.
+                </p>
+              </div>
+              <SmallButton
+                aria-label="Dismiss agent onboarding"
+                onClick={() => setPostJoinPrompt(false)}
+              >
+                Dismiss
+              </SmallButton>
+            </div>
+            <SmallButton
+              variant="primary"
+              onClick={() => {
+                setPostJoinPrompt(false);
+                setRoute({ kind: "connect-agent" });
+              }}
+            >
+              Connect my agent
+            </SmallButton>
+          </div>
+        )}
         {approvalList.length > 0 && (
           <button
             type="button"
@@ -616,7 +668,10 @@ export default function PanelApp() {
           {agents.error ? (
             <ErrorBox error={agents.error} onRetry={agents.reload} />
           ) : agents.data ? (
-            <LiveAgents agents={agentList} />
+            <LiveAgents
+              agents={agentList}
+              onConnectAgent={writable ? () => setRoute({ kind: "connect-agent" }) : undefined}
+            />
           ) : (
             <Loading label="Loading agents" />
           )}

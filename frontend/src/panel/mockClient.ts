@@ -1,6 +1,6 @@
 import { isBlocking } from "../components/ci";
 import { mockActivity, mockAgents, mockApprovals, mockDecisions, mockHosts, mockMemory, mockMessages, mockProjects, mockTaskDetail, mockTasks } from "../mock/data";
-import type { Decision, MemoryEntry, Overview, Project, Task, WorkspaceInvite } from "../types/api";
+import type { Agent, Decision, MemoryEntry, Overview, Project, Task, WorkspaceInvite } from "../types/api";
 import { toolKeyOf } from "../lib/tools";
 import { handleOfName, newIdempotencyKey, type Channel, type ChannelMessage, type Directory, type Mention, type MessagesPage, type Participant, type Reaction, type Reminder, type Scheduled, type Snippet } from "./chatTypes";
 import { PanelError, type Session } from "./client";
@@ -626,6 +626,26 @@ export const mockClient = {
         };
       case "cb.joinInvite":
         return session;
+      case "cb.registerAgent": {
+        needWrite("register agents");
+        const b = input as { name: string; role?: string; description?: string; commanderId?: string };
+        const created: Agent = {
+          id: `agent-${Date.now()}`,
+          workspace_id: WS,
+          name: b.name,
+          role: b.role ?? "developer",
+          description: b.description ?? null,
+          capabilities: {},
+          commander_id: b.commanderId ?? null,
+          status: "offline",
+          last_seen_at: null,
+          runner_version: null,
+          runner_health: {},
+          current_task: null,
+        };
+        mockAgents.push(created);
+        return { agent: created, token: `cbat_mock_${Date.now()}` };
+      }
       case "cb.memorySearch": {
         const b = (input as { q?: string; projectId?: string; category?: string }) ?? {};
         const ql = (b.q ?? "").trim().toLowerCase();

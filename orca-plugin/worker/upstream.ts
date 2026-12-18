@@ -34,6 +34,7 @@ export type AllowedPost =
   | "/auth/change-password"
   | "/auth/logout-all"
   | "/hosts/register"
+  | "/agents/register"
   | `/workspaces/${string}/invites`
   | `/invites/${string}/accept`
   | "/projects"

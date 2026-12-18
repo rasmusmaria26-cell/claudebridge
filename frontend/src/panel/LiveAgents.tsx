@@ -2,7 +2,7 @@ import { StatusPill } from "../components/ui";
 import { ToolIcon } from "../components/ToolIcon";
 import { toolKeyOf } from "../lib/tools";
 import type { Agent } from "../types/api";
-import { Empty } from "./parts";
+import { Empty, SmallButton } from "./parts";
 
 const ORDER: Record<string, number> = { busy: 0, error: 1, online: 2, idle: 3, offline: 4 };
 
@@ -15,8 +15,21 @@ function AgentAvatar({ name, tool }: { name: string; tool: ReturnType<typeof too
   );
 }
 
-export default function LiveAgents({ agents }: { agents: Agent[] }) {
-  if (agents.length === 0) return <Empty>No agents registered in this workspace yet.</Empty>;
+export default function LiveAgents({ agents, onConnectAgent }: { agents: Agent[]; onConnectAgent?: () => void }) {
+  if (agents.length === 0) {
+    return (
+      <div className="space-y-2">
+        <Empty>No agents registered in this workspace yet.</Empty>
+        {onConnectAgent && (
+          <div className="flex justify-center">
+            <SmallButton variant="primary" onClick={onConnectAgent}>
+              Connect my agent
+            </SmallButton>
+          </div>
+        )}
+      </div>
+    );
+  }
   const sorted = [...agents].sort((a, b) => (ORDER[a.status] ?? 5) - (ORDER[b.status] ?? 5) || a.name.localeCompare(b.name));
   return (
     <ul className="min-w-0 space-y-1.5">

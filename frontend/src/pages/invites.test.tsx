@@ -221,6 +221,23 @@ describe("Invite landing page (/invite/:token)", () => {
         "GET /overview": () => OVERVIEW,
         "GET /agents": () => [],
         "GET /tasks": () => ({ items: [], next_cursor: null }),
+        "POST /agents/register": () => ({
+          agent: {
+            id: "ag-invite-1",
+            workspace_id: "ws-2",
+            name: "ann-claude",
+            role: "developer",
+            description: null,
+            capabilities: {},
+            commander_id: null,
+            status: "offline",
+            last_seen_at: null,
+            runner_version: null,
+            runner_health: {},
+            current_task: null,
+          },
+          token: "cbat_web_invite_01",
+        }),
       },
       true,
     );
@@ -230,6 +247,12 @@ describe("Invite landing page (/invite/:token)", () => {
     await waitFor(() => expect(api.count("POST", "/invites/cbwi_validtoken/accept")).toBe(1));
     await waitFor(() => expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument());
     expect(localStorage.getItem("claudebridge.workspace")).toBe("ws-2");
+
+    const onboardingForm = await screen.findByRole("form", { name: "Connect your agent" });
+    expect(within(onboardingForm).getByLabelText("Agent name")).toHaveValue("ann-claude");
+    await userEvent.click(within(onboardingForm).getByRole("button", { name: "Create my agent" }));
+    expect(await screen.findByText(/Credential for ann-claude/)).toBeInTheDocument();
+    expect(screen.getByText("cbat_web_invite_01")).toBeInTheDocument();
   });
 
   it("shows a clean unavailable state for expired or invalid invite links", async () => {

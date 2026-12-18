@@ -634,3 +634,26 @@ export function parseChangePasswordInput(input: unknown): { currentPassword: str
   if (newPassword === currentPassword) throw invalid("newPassword must differ from the current password");
   return { currentPassword, newPassword };
 }
+
+export interface RegisterAgentInput {
+  name: string;
+  role: string;
+  description?: string;
+  commander_id?: string;
+}
+
+export function parseRegisterAgentInput(input: unknown): RegisterAgentInput {
+  const o = requireObject(input, ["name", "role", "description", "commanderId"]);
+  const name = requireString("name", o.name, 120, 1).trim();
+  const role = o.role === undefined || o.role === null || o.role === "" ? "developer" : requireString("role", o.role, 120, 1).trim();
+  if (!name) throw invalid("name cannot be blank");
+  if (!role) throw invalid("role cannot be blank");
+  const description = optionalString("description", o.description, 2000)?.trim();
+  const commander_id = optionalUuid("commanderId", o.commanderId);
+  return {
+    name,
+    role,
+    ...(description ? { description } : {}),
+    ...(commander_id ? { commander_id } : {}),
+  };
+}

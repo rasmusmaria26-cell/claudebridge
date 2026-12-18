@@ -94,6 +94,7 @@ describe("handlers", () => {
       "cb.pulse",
       "cb.queue",
       "cb.reactToMessage",
+      "cb.registerAgent",
       "cb.registerHost",
       "cb.reminders",
       "cb.retryTask",
@@ -483,5 +484,23 @@ describe("handlers", () => {
     expect(await code(viewer.call("cb.revokeHost", { hostId: UUID }))).toBe("forbidden");
     expect(await code(viewer.call("cb.createProject", { name: "x" }))).toBe("forbidden");
     expect(await code(viewer.call("cb.provisionProjectAgents", { projectId: UUID, orchestratorAgentId: UUID2, specs: [] }))).toBe("forbidden");
+  });
+
+  it("supports cb.registerAgent for writable roles and rejects blank or viewer requests", async () => {
+    const member = setup({ role: "member" });
+    await member.login();
+    await member.call("cb.registerAgent", {
+      name: "ann-claude",
+      role: "developer",
+      description: "Works on frontend tasks",
+      commanderId: UUID,
+    });
+    expect(member.reqs()).toContain("POST /api/v1/agents/register");
+    expect(await code(member.call("cb.registerAgent", { name: "   ", role: "developer" }))).toBe("invalid_params");
+    expect(await code(member.call("cb.registerAgent", { name: "ann-claude", role: "   " }))).toBe("invalid_params");
+
+    const viewer = setup({ role: "viewer" });
+    await viewer.login();
+    expect(await code(viewer.call("cb.registerAgent", { name: "viewer-bot", role: "developer" }))).toBe("forbidden");
   });
 });

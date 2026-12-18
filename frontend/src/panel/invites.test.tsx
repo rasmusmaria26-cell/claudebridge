@@ -148,8 +148,62 @@ describe("ORCA panel workspace invites", () => {
     await userEvent.click(screen.getByRole("button", { name: "Create account & join" }));
 
     await waitFor(() => expect(screen.getByText("New Team")).toBeInTheDocument());
+    const banner = screen.getByRole("region", { name: "Connect your agent after joining" });
+    expect(within(banner).getByText(/Welcome to New Team/)).toBeInTheDocument();
+    expect(within(banner).getByRole("button", { name: "Connect my agent" })).toBeInTheDocument();
+
     await userEvent.click(screen.getByRole("tab", { name: /^More/ }));
     expect(screen.queryByRole("button", { name: /Invite teammates/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Connect my agent/ })).toBeInTheDocument();
+  });
+
+  it("lets a member register a personal agent from More -> Connect my agent and hides it from viewers", async () => {
+    const calls: unknown[] = [];
+    setup({
+      "cb.session": () => makeSession({ role: "member", me: { id: "u-2", displayName: "Priya Nair" } }),
+      "cb.registerAgent": (input) => {
+        calls.push(input);
+        const b = input as { name: string; role: string; description?: string };
+        return {
+          agent: {
+            id: "ag-1",
+            workspace_id: W1,
+            name: b.name,
+            role: b.role,
+            description: b.description ?? null,
+            capabilities: {},
+            commander_id: null,
+            status: "offline",
+            last_seen_at: null,
+            runner_version: null,
+            runner_health: {},
+            current_task: null,
+          },
+          token: "cbat_member_secret_01",
+        };
+      },
+    });
+
+    const view = render(<PanelApp />);
+    await userEvent.click(await screen.findByRole("tab", { name: /^More/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Connect my agent/ }));
+
+    const form = await screen.findByRole("form", { name: "Register my agent" });
+    expect(within(form).getByLabelText("Agent name")).toHaveValue("priya-nair-claude");
+    await userEvent.type(within(form).getByLabelText(/Scope/), "Frontend UI fixes");
+    await userEvent.click(within(form).getByRole("button", { name: "Register agent" }));
+
+    expect(await screen.findByText(/Agent priya-nair-claude ready/)).toBeInTheDocument();
+    expect(screen.getByText(/claude mcp add --transport http claudebridge http:\/\/127\.0\.0\.1:8010\/mcp --header "Authorization: Bearer cbat_member_secret_01"/)).toBeInTheDocument();
+    expect(calls).toEqual([{ name: "priya-nair-claude", role: "developer", description: "Frontend UI fixes" }]);
+
+    view.unmount();
+    setup({ "cb.session": () => makeSession({ role: "viewer" }) });
+    render(<PanelApp />);
+    expect(await screen.findByText(/No agents registered/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Connect my agent/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /^More/ }));
+    expect(screen.queryByRole("button", { name: /Connect my agent/ })).not.toBeInTheDocument();
   });
 
   it("keeps More workspace action buttons single-line and non-clipping with multiple workspaces", async () => {

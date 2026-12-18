@@ -37,6 +37,7 @@ import {
   parsePreviewInviteInput,
   parseProjectIdInput,
   parseProvisionAgentsInput,
+  parseRegisterAgentInput,
   requireBool,
   requireObject,
   requireString,
@@ -528,6 +529,12 @@ export function createHandlers(deps: Deps) {
       if (!name) throw invalid("name cannot be blank");
       const ws = await assertWritable("register host runners");
       return upstream.post("/hosts/register", { workspace_id: ws, name });
+    },
+
+    "cb.registerAgent": async (input) => {
+      const body = parseRegisterAgentInput(input);
+      const ws = await assertWritable("register agents");
+      return upstream.post("/agents/register", { workspace_id: ws, ...body });
     },
 
     "cb.revokeHost": async (input) => {

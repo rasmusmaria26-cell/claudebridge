@@ -85,7 +85,7 @@ export default function InvitePage() {
       const ws = await api.acceptInvite(inviteToken);
       saveSelectedWorkspace(ws.id);
       await reloadMe();
-      navigate("/", { replace: true });
+      navigate("/", { replace: true, state: { inviteJoined: true, joinedRole: ws.role } });
     } catch (err) {
       const apiErr = err as ApiError;
       setError(apiErr.message || "Could not join this workspace.");
@@ -99,15 +99,17 @@ export default function InvitePage() {
     setError(null);
     setBusy(true);
     try {
+      let joinedRole = preview?.role;
       if (mode === "signup") {
         await signup(email, password, name, undefined, inviteToken);
       } else {
         await login(email, password);
         const ws = await api.acceptInvite(inviteToken);
+        joinedRole = ws.role;
         saveSelectedWorkspace(ws.id);
         await reloadMe();
       }
-      navigate("/", { replace: true });
+      navigate("/", { replace: true, state: { inviteJoined: true, joinedRole } });
     } catch (err) {
       const apiErr = err as ApiError;
       if (apiErr.status === 0) setError("Can't reach the server. Check your connection and try again.");

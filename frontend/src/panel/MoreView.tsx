@@ -51,6 +51,7 @@ export default function MoreView({
   onOpenActivity,
   onOpenMessages,
   onOpenApprovals,
+  onOpenConnectAgent,
   onOpenHosts,
   onOpenInvites,
   onOpenJoinInvite,
@@ -72,6 +73,7 @@ export default function MoreView({
   onOpenActivity?: () => void;
   onOpenMessages: () => void;
   onOpenApprovals: () => void;
+  onOpenConnectAgent?: () => void;
   onOpenHosts?: () => void;
   onOpenInvites?: () => void;
   onOpenJoinInvite?: () => void;
@@ -120,6 +122,13 @@ export default function MoreView({
           badge={pendingApprovals}
           onClick={onOpenApprovals}
         />
+        {onOpenConnectAgent && (
+          <MenuRow
+            title="Connect my agent"
+            subtitle="Register your personal agent & get MCP command"
+            onClick={onOpenConnectAgent}
+          />
+        )}
         {onOpenHosts && (
           <MenuRow
             title="Host runners"
