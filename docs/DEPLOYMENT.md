@@ -26,6 +26,29 @@ Do not include brackets around the password. Percent-encode special password
 characters. Set `APP_ENV=production`, a generated `JWT_SECRET`,
 `TRUST_PROXY_HEADERS=true`, and `MCP_ALLOWED_HOSTS` to the Render API hostname.
 
+### Security headers (CSP)
+
+- **API (FastAPI):** every `/api/` and `/mcp` response carries
+  `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` automatically.
+- **Docker Compose dashboard:** `frontend/nginx.conf` sets the dashboard CSP.
+- **Render Static Site:** Render does not read `nginx.conf`. In the static site's
+  **Settings > Headers** add these (path `/*`), replacing the API host if yours differs:
+
+  | Header | Value |
+  |---|---|
+  | `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://claudebridge-backend-sg.onrender.com wss://claudebridge-backend-sg.onrender.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'` |
+  | `X-Content-Type-Options` | `nosniff` |
+  | `X-Frame-Options` | `DENY` |
+  | `Referrer-Policy` | `no-referrer` |
+  | `Permissions-Policy` | `camera=(), microphone=(), geolocation=()` |
+
+  `'unsafe-inline'` is for styles only (Framer Motion writes inline `style` attributes); scripts
+  are same-origin only. The two Google origins exist because `index.html` loads Google Fonts;
+  self-hosting the fonts would let you drop them.
+- Verify after deploy: `curl -sI https://<dashboard>.onrender.com/ | grep -i content-security`,
+  then open the site with the browser console visible and confirm there are no CSP violations
+  (sign-in, WebSocket status and fonts all working).
+
 ### Database connection settings
 
 Defaults need no configuration. All of these are optional:

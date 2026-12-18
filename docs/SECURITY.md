@@ -201,5 +201,5 @@ each have exactly one winner and consistent state. Killing every database connec
 3. Symlinks committed inside a repository may point outside it; Claude Code's own path rules apply there, the runner cannot police them.
 4. Rate limits and the in-process event hub are per process (see above).
 5. Access JWTs cannot be revoked before expiry.
-6. The refresh token lives in `localStorage`; an XSS bug would expose it (none known; React escapes output and CSP is set at the proxy, see DEPLOYMENT.md).
+6. The refresh token lives in `localStorage`; an XSS bug would expose it (none known; React escapes output and a CSP is sent by nginx (Compose) or the Render Static Site headers for the dashboard and by the API itself for `/api/` and `/mcp`; see DEPLOYMENT.md).
 7. No MFA, SSO or per-user API tokens yet.

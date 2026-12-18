@@ -149,6 +149,10 @@ class SecurityMiddleware:
             ]
             if path.startswith(("/api/", "/mcp")):
                 headers.append((b"cache-control", b"no-store"))
+                # API and MCP answers are data, never documents: nothing may load or frame them.
+                headers.append(
+                    (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'")
+                )
             if self.hsts:
                 headers.append(
                     (b"strict-transport-security", b"max-age=63072000; includeSubDomains")
