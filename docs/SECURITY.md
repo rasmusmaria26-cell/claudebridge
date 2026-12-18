@@ -174,6 +174,12 @@ and the capability changes the plugin fingerprint, so it needs a fresh approval.
 * **Rate limiting** (per process): login/signup/refresh 20/min per IP; agent registration 30/min; everything else 600/min per
   credential and 1200/min per IP. `429` with `Retry-After`. With several replicas the limits multiply; put a shared limiter
   at the proxy for strict global limits. `X-Forwarded-For` is honoured only with `TRUST_PROXY_HEADERS=true` (right-most hop).
+* **Per-account login throttle:** 10 sign-in attempts per 10 minutes per account (keyed by a hash of the normalized email, so
+  guessing spread across many IPs is also slowed, and unknown emails behave identically). A determined attacker can therefore
+  delay a victim's own sign-in for up to 10 minutes; that trade-off favours resisting password guessing. Tunable with
+  `RATE_LIMIT_LOGIN_PER_ACCOUNT` / `RATE_LIMIT_LOGIN_WINDOW_SECONDS`.
+* **Chat anti-flood:** 15 messages per 10 seconds per sender per channel (agents included), `429` with `Retry-After`;
+  idempotent replays do not count. Tunable with `RATE_LIMIT_CHAT_PER_CHANNEL` / `RATE_LIMIT_CHAT_WINDOW_SECONDS`.
 * Request bodies are capped at 2 MB (declared and streamed). Message/memory/approval payloads have their own caps.
 * MCP long-polling is bounded: ≤ 30 s per call and ≤ 50 concurrent waiters per process.
 * Security headers on every response (`nosniff`, `X-Frame-Options: DENY`, `no-referrer`, `no-store` for API, HSTS in production);

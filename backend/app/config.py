@@ -47,6 +47,12 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool | None = None  # None: on, except when APP_ENV=test
     rate_limit_auth_per_minute: int = 20  # login/signup/refresh per client IP
     rate_limit_register_per_minute: int = 30
+    # Per-account login attempts (hash of the email), so guessing spread over many IPs is throttled too.
+    rate_limit_login_per_account: int = Field(default=10, ge=1)
+    rate_limit_login_window_seconds: int = Field(default=600, ge=1)
+    # Chat anti-flood: messages per sender per channel inside the window (agents included).
+    rate_limit_chat_per_channel: int = Field(default=15, ge=1)
+    rate_limit_chat_window_seconds: int = Field(default=10, ge=1)
     rate_limit_default_per_minute: int = 600  # per credential (or IP when anonymous)
     max_request_bytes: int = 2_000_000
     trust_proxy_headers: bool = False  # honour X-Forwarded-For (only behind one trusted proxy)

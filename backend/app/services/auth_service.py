@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models import RefreshToken, User, Workspace, WorkspaceMember
 from app.models.enums import ActorType, WorkspaceRole
-from app.services import audit_service, channel_service, invite_service
+from app.services import audit_service, channel_service, invite_service, throttle
 from app.utils.errors import AuthenticationError, ConflictError
 from app.utils.security import (
     create_access_token,
@@ -100,6 +100,7 @@ def signup(
 
 
 def login(db: Session, *, email: str, password: str) -> TokenPair:
+    throttle.check_login_attempt(email)
     user = db.scalar(select(User).where(User.email == _normalize_email(email)))
     # verify_password does equal work whether or not the user exists (timing safety).
     ok = verify_password(password, user.password_hash if user else None)
