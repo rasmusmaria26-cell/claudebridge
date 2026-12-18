@@ -1,22 +1,25 @@
+import { lazy } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { RealtimeProvider } from "./context/RealtimeContext";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
 import { useAuth } from "./context/AuthContext";
 import AppShell from "./layouts/AppShell";
-import ActivityPage from "./pages/ActivityPage";
-import AgentsPage from "./pages/AgentsPage";
-import ApprovalsPage from "./pages/ApprovalsPage";
 import InvitePage from "./pages/InvitePage";
 import LoginPage from "./pages/LoginPage";
-import MessagesPage from "./pages/MessagesPage";
-import OverviewPage from "./pages/OverviewPage";
-import ProjectsPage from "./pages/ProjectsPage";
-import SettingsPage from "./pages/SettingsPage";
-import TasksPage from "./pages/TasksPage";
 import LiquidBackdrop from "./components/LiquidBackdrop";
 import LiquidGlassDefs from "./components/LiquidGlassDefs";
 import { LoadingRows } from "./components/ui";
 import type { RealtimeOptions } from "./services/realtime";
+
+// Pages load on demand so the first paint (login or shell) ships far less JavaScript.
+const ActivityPage = lazy(() => import("./pages/ActivityPage"));
+const AgentsPage = lazy(() => import("./pages/AgentsPage"));
+const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage"));
+const MessagesPage = lazy(() => import("./pages/MessagesPage"));
+const OverviewPage = lazy(() => import("./pages/OverviewPage"));
+const ProjectsPage = lazy(() => import("./pages/ProjectsPage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const TasksPage = lazy(() => import("./pages/TasksPage"));
 
 function Protected({ socketOptions }: { socketOptions?: Partial<RealtimeOptions> }) {
   const { status } = useAuth();

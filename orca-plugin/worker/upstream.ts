@@ -90,6 +90,11 @@ export class Upstream {
   private persist = false;
   private epoch = 0; // bumped whenever the session is cleared or replaced; stale async results are dropped
   private refreshing: Promise<void> | null = null;
+  // Identical GETs issued while one is already in flight share its response. Keyed by session
+  // epoch + origin + full path (workspace id is in the path), removed as soon as it settles, so a
+  // failure is never replayed, nothing is cached for later, and a sign-out or server change starts
+  // a new key. Writes are never coalesced.
+  private readonly inflightGets = new Map<string, Promise<unknown>>();
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
   private readonly orca: WorkerHost;
@@ -202,7 +207,14 @@ export class Upstream {
   }
 
   get<T>(path: AllowedGet): Promise<T> {
-    return this.authed<T>("GET", path);
+    const key = `${this.epoch}|${this.server?.origin ?? ""}|${path}`;
+    const existing = this.inflightGets.get(key) as Promise<T> | undefined;
+    if (existing) return existing;
+    const p = this.authed<T>("GET", path).finally(() => {
+      if (this.inflightGets.get(key) === p) this.inflightGets.delete(key);
+    });
+    this.inflightGets.set(key, p);
+    return p;
   }
 
   post<T>(path: AllowedPost, body: unknown): Promise<T> {

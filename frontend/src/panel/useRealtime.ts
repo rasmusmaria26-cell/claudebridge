@@ -5,12 +5,38 @@ export const PING_MS = 20_000;
 const EVENT_DEBOUNCE_MS = 1500;
 /** Chat should feel instant, so channel events refresh on a much shorter debounce. */
 export const CHANNEL_DEBOUNCE_MS = 300;
+/** Random extra delay so many open panels do not all refetch in the same millisecond. */
+export const EVENT_JITTER_MS = 250;
+
+/** What a live event can make stale. Each domain feeds one or more panel lists. */
+export type Domain = "queue" | "tasks" | "agents" | "pulse" | "projects" | "messages" | "approvals" | "hosts" | "invites" | "context";
+export const ALL_DOMAINS: Domain[] = ["queue", "tasks", "agents", "pulse", "projects", "messages", "approvals", "hosts", "invites", "context"];
+
+const DOMAINS_BY_RESOURCE: Record<string, Domain[]> = {
+  task: ["queue", "tasks", "pulse"],
+  runner_job: ["queue", "tasks", "agents", "pulse"],
+  approval: ["approvals", "pulse", "queue", "tasks"],
+  workflow: ["approvals", "pulse", "queue", "tasks"],
+  agent: ["agents", "pulse"],
+  host: ["hosts", "agents"],
+  project: ["projects", "agents", "tasks", "context"],
+  message: ["messages", "pulse"],
+  workspace_invite: ["invites"],
+  memory: ["context"],
+  decision: ["context"],
+  graph_edge: ["context"],
+};
+
+/** Domains a `resource_type` affects. Unknown or missing types refresh everything (safe default). */
+export function domainsFor(resourceType: unknown): Domain[] | "all" {
+  return (typeof resourceType === "string" && DOMAINS_BY_RESOURCE[resourceType]) || "all";
+}
 
 interface Options {
   /** The worker asked for a refetch (cb.resync). */
   onResync: () => void;
-  /** Live events arrived; lists may be stale (debounced). */
-  onEvents: () => void;
+  /** Live events arrived; these lists may be stale (debounced, merged across events). */
+  onEvents: (domains: Domain[] | "all") => void;
   /** A chat channel changed (new message, new channel): refresh chat only. */
   onChannelEvents?: () => void;
   /** A `channel.typing` event (ephemeral; never refetches anything). */
@@ -38,6 +64,8 @@ export function useRealtime(opts: Options): { connected: boolean } {
 
   useEffect(() => {
     let debounce: ReturnType<typeof setTimeout> | undefined;
+    const pending = new Set<Domain>();
+    let pendingAll = false;
     let chatDebounce: ReturnType<typeof setTimeout> | undefined;
     const offResync = panelClient.onResync(() => ref.current.onResync());
     const offEvent = panelClient.onEvent((event) => {
@@ -76,8 +104,16 @@ export function useRealtime(opts: Options): { connected: boolean } {
         chatDebounce = setTimeout(() => ref.current.onChannelEvents?.(), CHANNEL_DEBOUNCE_MS);
         return;
       }
+      const domains = domainsFor(rt);
+      if (domains === "all") pendingAll = true;
+      else domains.forEach((d) => pending.add(d));
       clearTimeout(debounce);
-      debounce = setTimeout(() => ref.current.onEvents(), EVENT_DEBOUNCE_MS);
+      debounce = setTimeout(() => {
+        const out: Domain[] | "all" = pendingAll ? "all" : [...pending];
+        pending.clear();
+        pendingAll = false;
+        ref.current.onEvents(out);
+      }, EVENT_DEBOUNCE_MS + Math.random() * EVENT_JITTER_MS);
     });
 
     let busy = false;

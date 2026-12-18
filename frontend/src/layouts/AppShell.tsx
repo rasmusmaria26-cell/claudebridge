@@ -1,8 +1,8 @@
 import { motion, useMotionValue, useSpring } from "framer-motion";
 import { NavLink, Outlet } from "react-router-dom";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import BrandMark from "../components/BrandMark";
-import { Dot, Select, cx } from "../components/ui";
+import { Dot, LoadingRows, Select, cx } from "../components/ui";
 import {
   IconActivity,
   IconAgents,
@@ -321,7 +321,9 @@ export default function AppShell() {
 
       <main className="relative flex-1 px-4 py-5 md:px-6 md:py-5">
         <div className="mx-auto max-w-[1720px]">
-          <Outlet />
+          <Suspense fallback={<LoadingRows rows={4} label="Loading page" />}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
     </div>

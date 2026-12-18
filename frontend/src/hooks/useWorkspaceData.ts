@@ -10,6 +10,8 @@ export function useAgents() {
     useCallback(() => api.agents(workspace.id), [workspace.id]),
     [workspace.id],
     ["agent.", "task."],
+    250,
+    `agents:${workspace.id}`,
   );
   const names = useMemo(() => new Map((res.data ?? []).map((a) => [a.id, a.name])), [res.data]);
   const nameOf = useCallback((id: string | null | undefined) => (id ? (names.get(id) ?? id.slice(0, 8)) : "—"), [names]);
@@ -31,6 +33,8 @@ export function useProjects() {
     useCallback(() => api.projects(workspace.id), [workspace.id]),
     [workspace.id],
     ["project."],
+    250,
+    `projects:${workspace.id}`,
   );
   const names = useMemo(() => new Map((res.data ?? []).map((p) => [p.id, p.name])), [res.data]);
   const nameOf = useCallback((id: string | null | undefined) => (id ? (names.get(id) ?? id.slice(0, 8)) : "—"), [names]);

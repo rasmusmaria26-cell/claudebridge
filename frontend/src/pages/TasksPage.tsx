@@ -340,6 +340,8 @@ export default function TasksPage() {
     useCallback(() => api.tasks(workspace.id, { project_id: projectFilter || undefined }), [workspace.id, projectFilter]),
     [workspace.id, projectFilter],
     ["task."],
+    250,
+    `tasks:${workspace.id}:${projectFilter || "all"}`,
   );
   const grouped = useMemo(() => {
     const items = tasks.data?.items ?? [];
