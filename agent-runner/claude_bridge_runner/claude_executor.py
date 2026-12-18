@@ -15,6 +15,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -70,14 +71,17 @@ def claude_supports_isolation(command: tuple[str, ...]) -> bool:
     """
     if command not in _isolation_cache:
         try:
-            out = subprocess.run(
-                [*command, "--help"],
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-                env=child_env(),
-            )
+            # An empty scratch directory as cwd: this probe must never run inside a repository.
+            with tempfile.TemporaryDirectory(prefix="cb-probe-") as scratch:
+                out = subprocess.run(
+                    [*command, "--help"],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                    env=child_env(),
+                    cwd=scratch,
+                )
             text = (out.stdout or "") + (out.stderr or "")
             _isolation_cache[command] = all(flag in text for flag in _ISOLATION_FLAGS)
         except (OSError, subprocess.SubprocessError):

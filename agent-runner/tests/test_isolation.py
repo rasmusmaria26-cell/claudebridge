@@ -152,13 +152,18 @@ def test_executor_skips_flags_and_warns_when_cli_lacks_support(
 def test_capability_probe_reads_help_output(monkeypatch):
     claude_executor._isolation_cache.clear()
 
-    def fake_run(argv, **_kw):
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen["cwd"] = kw.get("cwd")
         return subprocess.CompletedProcess(
             argv, 0, stdout="--setting-sources <s>\n--strict-mcp-config", stderr=""
         )
 
     monkeypatch.setattr(claude_executor.subprocess, "run", fake_run)
     assert claude_supports_isolation(("claude-x",)) is True
+    # Never inside a repository: the probe runs in an empty scratch directory.
+    assert seen["cwd"] and "cb-probe-" in str(seen["cwd"])
     claude_executor._isolation_cache.clear()
     monkeypatch.setattr(
         claude_executor.subprocess,

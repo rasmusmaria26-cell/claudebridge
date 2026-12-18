@@ -114,3 +114,13 @@ def live_server():
     yield f"http://127.0.0.1:{port}"
     server.should_exit = True
     thread.join(timeout=10)
+
+
+@pytest.fixture(autouse=True)
+def _runner_capability_probe_never_runs_the_fake_cli(monkeypatch):
+    """The runner probes `claude --help`; here "claude" is a fake that would act on any invocation."""
+    try:
+        from claude_bridge_runner import claude_executor
+    except ImportError:  # the runner package is only on the path for the integration tests
+        return
+    monkeypatch.setattr(claude_executor, "claude_supports_isolation", lambda command: True)
