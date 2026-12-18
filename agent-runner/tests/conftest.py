@@ -58,6 +58,14 @@ def root(tmp_path: Path) -> Path:
     return base.resolve()
 
 
+@pytest.fixture(autouse=True)
+def _claude_supports_isolation(monkeypatch):
+    """The fake `claude` has no --help; pretend it has the isolation flags (probe tested separately)."""
+    monkeypatch.setattr(
+        "claude_bridge_runner.claude_executor.claude_supports_isolation", lambda command: True
+    )
+
+
 @pytest.fixture
 def repo(root: Path) -> Path:
     return init_repo(root / "repo")

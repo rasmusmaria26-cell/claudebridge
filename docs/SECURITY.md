@@ -65,7 +65,8 @@ directly. This reduces risk; it cannot eliminate it, because the model itself de
   (`Read/Glob/Grep/Edit/Write` and specific `Bash(git …)` patterns), a denylist (`git push`, `gh`, `rm`, `curl`, `wget`, `WebFetch`), no
   interactive permission prompts, and `bypassPermissions` / unrestricted `Bash` are rejected at config load.
 * Both `CLAUDEBRIDGE_AGENT_TOKEN` and `CLAUDEBRIDGE_HOST_TOKEN` are read only from the environment (or minted
-  in memory per hosted lane) and are removed from the environment of every child CLI and git process.
+  in memory per hosted lane) and are removed from the environment of every child CLI and git process, together with `GH_TOKEN`, `GITHUB_TOKEN`,
+  any `CLAUDEBRIDGE_*` variable and names in `child_env_deny` (a denylist: Windows CLIs need most other variables).
 * **Multi-executor host controls**: a local Host Runner intersects detected tools with `allowed_executors` (never
   allowing the server to invoke a tool the laptop owner excluded), bounds concurrent execution via `max_parallel_jobs`
   and `max_hosted_agents`, restricts adoption to `approved_roots` / configured `[[projects]]`, and requires local
@@ -195,9 +196,11 @@ each have exactly one winner and consistent state. Killing every database connec
 
 ## Known limitations (be aware)
 1. **Prompt injection is mitigated, not solved** (see above). Keep the runner allowlist small and workspaces disposable.
-2. **Claude Code loads project settings, hooks and `CLAUDE.md` from the worktree.** A malicious commit in a project you run tasks for
-   can add hooks that Claude Code itself executes. Only run tasks in repositories whose contents you trust, or restrict settings
-   sources for untrusted projects.
+2. **Repository settings are ignored for Claude Code by default, not for Codex/Antigravity.** The runner starts Claude Code with
+   `--setting-sources user --strict-mcp-config`, so a malicious commit cannot add hooks or MCP servers that Claude executes
+   (opt out per project with `trust_project_config = true`; older Claude Code builds without these flags run unisolated with a
+   warning). `CLAUDE.md` is still read as prompt input. Git run by the CLI uses an empty hooks directory. Codex and `agy` have no
+   verified equivalent, so only run them on repositories you trust or in disposable worktrees.
 3. Symlinks committed inside a repository may point outside it; Claude Code's own path rules apply there, the runner cannot police them.
 4. Rate limits and the in-process event hub are per process (see above).
 5. Access JWTs cannot be revoked before expiry.

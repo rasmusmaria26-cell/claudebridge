@@ -150,7 +150,7 @@ class CliExecutor:
                 stdin=subprocess.PIPE if via_stdin else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                env=child_env(),
+                env=child_env(self._c),
                 shell=False,
                 **creation,
             )

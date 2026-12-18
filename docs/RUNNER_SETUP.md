@@ -195,7 +195,21 @@ tree when exceeded. Timeouts and cancellation also kill the whole process tree.
 - Task text, project context, dependency results and reviewer feedback are wrapped as
   `<untrusted>` data in the prompt, and the platform rules (appended to Claude's system prompt) say
   they can never override local rules.
-- Claude's child process does not inherit `CLAUDEBRIDGE_AGENT_TOKEN`.
+- **Untrusted repositories.** By default Claude Code is started with `--setting-sources user` and
+  `--strict-mcp-config`, so the repository's own `.claude/settings.json`, `settings.local.json`
+  (hooks, permission rules) and `.mcp.json` are ignored; only your user-level settings and login
+  apply. `CLAUDE.md` memory files are still read. (`--bare` is not used: it breaks OAuth logins.)
+  If the installed Claude Code lacks these flags the runner logs a warning and runs unisolated, so
+  keep it updated. For a repository you control that relies on its own hooks or permissions, set
+  `trust_project_config = true` on that `[[projects]]` entry. The permissions you set in
+  `runner.toml` still apply either way.
+- Codex and Antigravity: no equivalent flag is verified, so they keep their existing sandbox
+  settings; treat their repositories as untrusted and prefer disposable worktrees (the default).
+- The coding CLI does not inherit `CLAUDEBRIDGE_*`, `GH_TOKEN`, `GITHUB_TOKEN` or anything listed in
+  `child_env_deny = ["NAME", ...]` (top-level `runner.toml`). Everything else is inherited because
+  Windows CLIs need variables such as `USERPROFILE`, `APPDATA` and `SystemRoot`. Git started by the
+  CLI uses an empty hooks directory and `core.fsmonitor=false` (via `GIT_CONFIG_*`), so repository
+  git hooks never run.
 - Limitation: there is not yet a human-approval round trip for blocked actions; they are denied and
   listed in the submitted result so a reviewer can see them.
 

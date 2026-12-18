@@ -193,6 +193,7 @@ class TaskExecutor:
             max_turns=turns,
             max_budget_usd=budget,
             policy=policy,
+            trust_project_config=project.trust_project_config,
         )
         self._state.set(claude_active=True)
         log.info(

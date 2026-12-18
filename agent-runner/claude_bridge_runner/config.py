@@ -56,6 +56,10 @@ class ProjectConfig:
     github: bool = False
     # After a human approves in ClaudeBridge, also merge the PR (the approved commit only).
     github_merge_on_approve: bool = False
+    # By default Claude Code ignores the repository's own `.claude/settings*.json` (hooks, permission
+    # rules) and `.mcp.json`, because a task repository is untrusted input. Set true for a repository
+    # you control that relies on them.
+    trust_project_config: bool = False
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,8 @@ class RunnerConfig:
     max_hosted_agents: int = 10
     max_parallel_jobs: int = 1
     host_new_agents: str = "ask"
+    # Extra environment variable names to hide from the coding CLI (on top of the built-in secrets).
+    child_env_deny: tuple[str, ...] = ()
 
     def effective_allowed_executors(self) -> tuple[str, ...]:
         if self.allowed_executors is not None:
@@ -199,6 +205,7 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
             extra_allowed_tools=tuple(p.get("extra_allowed_tools", ())),
             github=bool(p.get("github", False)),
             github_merge_on_approve=bool(p.get("github_merge_on_approve", False)),
+            trust_project_config=bool(p.get("trust_project_config", False)),
         )
 
     cmd = raw.get("claude_command", ["claude"])
@@ -288,6 +295,7 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
         backoff_max_seconds=float(raw.get("backoff_max_seconds", 60.0)),
         require_git=bool(raw.get("require_git", True)),
         auto_commit=bool(raw.get("auto_commit", True)),
+        child_env_deny=tuple(str(n) for n in raw.get("child_env_deny", ())),
         kill_grace_seconds=float(raw.get("kill_grace_seconds", 5.0)),
         gh_command=tuple(gh_cmd),
         host_token=host_token,
