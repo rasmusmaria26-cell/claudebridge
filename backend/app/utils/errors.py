@@ -24,6 +24,15 @@ class AuthenticationError(AppError):
     code = "unauthenticated"
 
 
+class RateLimitedError(AppError):
+    status_code = 429
+    code = "rate_limited"
+
+    def __init__(self, message: str, *, retry_after: float = 1.0) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 class PermissionDenied(AppError):
     status_code = 403
     code = "forbidden"
@@ -50,6 +59,8 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError):
         headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
+        if isinstance(exc, RateLimitedError):
+            headers = {"Retry-After": str(int(exc.retry_after) + 1)}
         return JSONResponse(_body(exc.code, exc.message), exc.status_code, headers=headers)
 
     @app.exception_handler(StarletteHTTPException)

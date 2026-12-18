@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import BrandMark from "../components/BrandMark";
 import { Dot, Pill, toneFor } from "../components/ui";
 import type { Agent, Approval, Host, Message, Overview, Project, Task, WorkspaceInvite } from "../types/api";
+import AccountSecurityView from "./AccountSecurityView";
 import ActivityView from "./ActivityView";
 import ApprovalsView from "./ApprovalsView";
 import BotMessages from "./BotMessages";
@@ -29,7 +30,7 @@ import TasksView from "./TasksView";
 import TeamPulse from "./TeamPulse";
 import ThreadView, { type TypingEvent } from "./ThreadView";
 import { useViewers } from "./inchat";
-import { useRealtime } from "./useRealtime";
+import { ALL_DOMAINS, useRealtime, type Domain } from "./useRealtime";
 import { IncomingToast, useIncomingToast } from "./IncomingToast";
 import { useResource } from "./useResource";
 import { useSession } from "./useSession";
@@ -47,6 +48,7 @@ type Route =
   | { kind: "hosts" }
   | { kind: "invites" }
   | { kind: "join-invite" }
+  | { kind: "account-security" }
   | { kind: "memory"; projectId?: string }
   | { kind: "activity" }
   | { kind: "messages" }
@@ -62,6 +64,20 @@ export default function PanelApp() {
   const { session } = sess;
   const [tick, setTick] = useState(0);
   const bump = useCallback(() => setTick((n) => n + 1), []);
+  // Per-domain refresh counters: a live event refetches only the lists it can have changed.
+  // `tick` stays the "everything" counter (resync, reconnect, unknown event types, local mutations).
+  const [ticks, setTicks] = useState<Record<Domain, number>>(() => Object.fromEntries(ALL_DOMAINS.map((d) => [d, 0])) as Record<Domain, number>);
+  const bumpDomains = useCallback((domains: Domain[] | "all") => {
+    if (domains === "all") {
+      setTick((n) => n + 1);
+      return;
+    }
+    setTicks((prev) => {
+      const next = { ...prev };
+      for (const d of domains) next[d] += 1;
+      return next;
+    });
+  }, []);
   // Live channel events refresh chat alone, much faster than the general debounce.
   const [chatTick, setChatTick] = useState(0);
   const bumpChat = useCallback(() => setChatTick((n) => n + 1), []);
@@ -93,9 +109,9 @@ export default function PanelApp() {
 
   const active = !!workspaceId && !switching;
   const key = `${signedIn}:${workspaceId}`;
-  const queue = useResource<{ items: Task[] } | Task[]>("cb.queue", active, key, tick);
-  const agents = useResource<Agent[]>("cb.agents", active, key, tick);
-  const pulse = useResource<Overview>("cb.pulse", active, key, tick);
+  const queue = useResource<{ items: Task[] } | Task[]>("cb.queue", active, key, tick + ticks.queue);
+  const agents = useResource<Agent[]>("cb.agents", active, key, tick + ticks.agents);
+  const pulse = useResource<Overview>("cb.pulse", active, key, tick + ticks.pulse);
   const channels = useResource<Channel[]>("cb.channels", active, key, tick + chatTick);
   const needDirectory = active && (route?.kind === "chat-new" || route?.kind === "chat-new-dm" || (tab === "chat" && route === null));
   const directory = useResource<Directory>("cb.directory", needDirectory, key, 0);
@@ -111,12 +127,12 @@ export default function PanelApp() {
   const needReminders = active && (tab === "pulse" || tab === "more") && route === null;
   const reminders = useResource<Reminder[]>("cb.reminders", needReminders, key, tick + reminderTick);
 
-  const allTasks = useResource<{ items: Task[] } | Task[]>("cb.tasks", needTasks, key, tick);
-  const projects = useResource<Project[]>("cb.projects", needProjects, key, tick);
-  const messages = useResource<{ items: Message[] } | Message[]>("cb.messages", needMessages, key, tick);
-  const approvals = useResource<Approval[]>("cb.approvals", needApprovals, key, tick);
-  const hosts = useResource<Host[]>("cb.hosts", needHosts, key, tick);
-  const invites = useResource<WorkspaceInvite[]>("cb.invites", needInvites, key, tick);
+  const allTasks = useResource<{ items: Task[] } | Task[]>("cb.tasks", needTasks, key, tick + ticks.tasks);
+  const projects = useResource<Project[]>("cb.projects", needProjects, key, tick + ticks.projects);
+  const messages = useResource<{ items: Message[] } | Message[]>("cb.messages", needMessages, key, tick + ticks.messages);
+  const approvals = useResource<Approval[]>("cb.approvals", needApprovals, key, tick + ticks.approvals);
+  const hosts = useResource<Host[]>("cb.hosts", needHosts, key, tick + ticks.hosts);
+  const invites = useResource<WorkspaceInvite[]>("cb.invites", needInvites, key, tick + ticks.invites);
 
   const { toast, dismiss: dismissToast } = useIncomingToast(
     Array.isArray(channels.data) ? channels.data : null,
@@ -133,7 +149,7 @@ export default function PanelApp() {
       void refresh();
       bump();
     },
-    onEvents: bump,
+    onEvents: bumpDomains,
     onChannelEvents: bumpChat,
     onViewing,
     onTyping: (e) => setTypingEvent({ seq: ++typingSeq.current, ...e }),
@@ -422,6 +438,8 @@ export default function PanelApp() {
         onChanged={invites.reload}
       />
     );
+  } else if (route?.kind === "account-security") {
+    body = <AccountSecurityView previewManager={session.previewManager} onBack={() => setRoute(null)} onSignOutAll={async () => { await sess.signOutAll(); setRoute(null); }} />;
   } else if (route?.kind === "join-invite") {
     body = (
       <JoinInviteView
@@ -441,7 +459,7 @@ export default function PanelApp() {
         role={session.role}
         previewManager={session.previewManager}
         initialProjectId={route.projectId}
-        refreshKey={tick}
+        refreshKey={tick + ticks.context + ticks.projects}
         onBack={() => setRoute(null)}
         onChanged={bump}
       />
@@ -450,7 +468,7 @@ export default function PanelApp() {
     body = (
       <ActivityView
         agents={agentList}
-        refreshKey={tick}
+        refreshKey={tick + Object.values(ticks).reduce((a, b) => a + b, 0)}
         onBack={() => setRoute(null)}
       />
     );
@@ -547,6 +565,7 @@ export default function PanelApp() {
         onOpenHosts={() => setRoute({ kind: "hosts" })}
         onOpenInvites={canAdmin ? () => setRoute({ kind: "invites" }) : undefined}
         onOpenJoinInvite={() => setRoute({ kind: "join-invite" })}
+        onOpenAccountSecurity={() => setRoute({ kind: "account-security" })}
         onTogglePreview={(on) => void sess.setPreview(on)}
         onSwitchWorkspace={() => setSwitching(true)}
         onSignOut={() => void sess.signOut()}

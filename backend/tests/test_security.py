@@ -179,6 +179,7 @@ def test_request_ids_and_security_headers(mini):
         h = resp.headers
         assert h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY"
         assert h["referrer-policy"] == "no-referrer" and h["cache-control"] == "no-store"
+        assert h["content-security-policy"] == "default-src 'none'; frame-ancestors 'none'"
         assert "strict-transport-security" not in h  # development: HSTS off
     assert (
         "max-age" in mini(hsts_enabled=True).get(f"{API}/ping").headers["strict-transport-security"]

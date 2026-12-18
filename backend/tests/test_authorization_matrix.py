@@ -20,6 +20,7 @@ from tests.helpers import PW, make_world
 API = "/api/v1"
 PUBLIC = {
     ("GET", "/health"),
+    ("GET", "/health/live"),
     ("GET", "/metrics"),
     ("POST", "/auth/signup"),
     ("POST", "/auth/login"),
@@ -28,6 +29,11 @@ PUBLIC = {
     ("GET", "/auth/config"),
     ("GET", "/invites/{token}"),
 }
+
+
+# Revoke the caller's own tokens, which would break every later probe that shares them; their
+# authorization (401 anonymous, 403 agent, viewers allowed) is tested in test_session_revocation.py.
+SELF_SESSION_ROUTES = {("POST", "/auth/logout-all"), ("POST", "/auth/change-password")}
 
 
 def P(
@@ -458,7 +464,7 @@ def test_every_route_has_an_authorization_probe():
         if method.upper() not in ("HEAD", "OPTIONS")
     }
     probed = {(p["method"], norm(p["path"])) for p in PROBES}
-    public = {(m, norm(p)) for m, p in PUBLIC}
+    public = {(m, norm(p)) for m, p in PUBLIC} | {(m, norm(p)) for m, p in SELF_SESSION_ROUTES}
     assert routes - probed - public == set(), (
         f"routes without an authorization probe: {sorted(routes - probed - public)}"
     )

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { clearResourceCache } from "../hooks/resourceCache";
 import { api, refreshSession, setAuthLostHandler, tokenStore } from "../services/api";
 import { isMock } from "../services/endpoints";
 import type { Me } from "../types/api";
@@ -11,6 +12,10 @@ interface AuthValue {
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string, displayName: string, inviteCode?: string, workspaceInviteToken?: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Changes the password; other devices are signed out and this session keeps going on new tokens. */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  /** Signs every device out, clears local auth and caches, and returns to the login screen. */
+  logoutAll: () => Promise<void>;
   reloadMe: () => Promise<void>;
 }
 
@@ -27,6 +32,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setAuthLostHandler(() => {
+      clearResourceCache();
       setMe(null);
       setStatus("anonymous");
     });
@@ -65,10 +71,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       status,
       me,
       login: async (email, password) => {
+        clearResourceCache();
         tokenStore.set(await api.login(email, password));
         await loadMe();
       },
       signup: async (email, password, displayName, inviteCode, workspaceInviteToken) => {
+        clearResourceCache();
         await api.signup(email, password, displayName, inviteCode, workspaceInviteToken);
         tokenStore.set(await api.login(email, password));
         await loadMe();
@@ -77,6 +85,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const refresh = tokenStore.refresh;
         if (refresh) await api.logout(refresh).catch(() => undefined);
         tokenStore.set(null);
+        clearResourceCache();
+        setMe(null);
+        setStatus("anonymous");
+      },
+      changePassword: async (currentPassword, newPassword) => {
+        // The server revoked the old tokens, so adopt the new pair immediately.
+        tokenStore.set(await api.changePassword(currentPassword, newPassword));
+      },
+      logoutAll: async () => {
+        await api.logoutAll();
+        tokenStore.set(null);
+        clearResourceCache();
         setMe(null);
         setStatus("anonymous");
       },

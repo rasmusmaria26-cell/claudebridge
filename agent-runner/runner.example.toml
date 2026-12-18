@@ -50,5 +50,7 @@ path = "C:/Users/me/work/my-repo"               # must be inside approved_roots
 base_branch = "main"
 extra_allowed_tools = ["Bash(pytest *)", "Bash(npm test *)"]
 # Optional GitHub delivery by the runner (needs `gh auth login`; origin must match the project's repository_url).
+# trust_project_config = false       # default: Claude ignores the repo's own .claude settings/hooks and .mcp.json.
+#                                    # Set true only for a repository you control that relies on them.
 # github = true                      # push the task branch, open a PR, read CI checks
 # github_merge_on_approve = false    # squash-merge the approved commit after a human approves

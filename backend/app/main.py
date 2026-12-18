@@ -27,6 +27,7 @@ from app.api import (
 from app.config import get_settings
 from app.core import event_dispatcher
 from app.mcp.server import build_http_app
+from app.middleware.compression import ApiGZipMiddleware
 from app.middleware.security import SecurityMiddleware
 from app.services import reminder_tick, sweeper, workflow_tick
 from app.utils.errors import install_error_handlers
@@ -62,6 +63,7 @@ def create_app() -> FastAPI:
         redoc_url=None,
         openapi_url="/openapi.json" if docs else None,
     )
+    app.add_middleware(ApiGZipMiddleware, minimum_size=1000)  # innermost
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,

@@ -7,6 +7,7 @@ outcome), so retrying after a network failure is always safe.
 import json
 import logging
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -17,6 +18,33 @@ log = logging.getLogger("claudebridge.runner.reporter")
 REPORTED = "reported"
 SPOOLED = "spooled"
 REJECTED = "rejected"  # the server refused it (job stale/unknown): never retry
+
+_WAF_HTML_RE = re.compile(r"<[^>]{0,200}>")
+
+
+def _is_waf_block(exc: ApiError) -> bool:
+    """Edge/Cloudflare WAF blocks HTML/CSS in summaries with non-JSON 403 pages."""
+    return exc.status == 403 and exc.code != "forbidden"
+
+
+def _strip_markup(text: str) -> str:
+    cleaned = _WAF_HTML_RE.sub(" ", text).replace("<", "").replace(">", "")
+    return re.sub(r"[ \t]+", " ", cleaned).strip() or "Completed (summary sanitized)."
+
+
+def _sanitize_complete_body(body: dict, *, minimal: bool = False) -> dict:
+    out = dict(body)
+    if minimal:
+        out["summary"] = (
+            "Task completed (summary omitted because upstream WAF blocked its content; "
+            "inspect the branch diff for details)."
+        )
+    elif isinstance(out.get("summary"), str):
+        out["summary"] = (
+            _strip_markup(out["summary"])
+            + "\n\n(Note: HTML/markup stripped from summary after upstream WAF block.)"
+        )[:5000]
+    return out
 
 
 class ResultReporter:
@@ -29,9 +57,30 @@ class ResultReporter:
             return self._api.job_complete(job_id, body)
         return self._api.job_fail(job_id, body)
 
+    def _send_with_waf_fallback(self, kind: str, job_id: str, body: dict) -> dict:
+        try:
+            return self._send(kind, job_id, body)
+        except ApiError as exc:
+            if kind != "complete" or not _is_waf_block(exc):
+                raise
+            log.warning(
+                "complete for job %s hit upstream 403 WAF block; retrying with stripped summary",
+                job_id,
+            )
+            try:
+                return self._send(kind, job_id, _sanitize_complete_body(body))
+            except ApiError as exc2:
+                if not _is_waf_block(exc2):
+                    raise
+                log.warning(
+                    "stripped summary still blocked for job %s; retrying with minimal summary",
+                    job_id,
+                )
+                return self._send(kind, job_id, _sanitize_complete_body(body, minimal=True))
+
     def report(self, kind: str, job_id: str, body: dict) -> str:
         try:
-            self._send(kind, job_id, body)
+            self._send_with_waf_fallback(kind, job_id, body)
             return REPORTED
         except ApiError as exc:
             log.warning("server rejected %s for job %s: %s", kind, job_id, exc)
@@ -56,7 +105,7 @@ class ResultReporter:
         for path in sorted(self._dir.glob("*.json")):
             try:
                 item = json.loads(path.read_text(encoding="utf-8"))
-                self._send(item["kind"], item["job_id"], item["body"])
+                self._send_with_waf_fallback(item["kind"], item["job_id"], item["body"])
             except NetworkError:
                 break
             except (ApiError, ValueError, KeyError) as exc:

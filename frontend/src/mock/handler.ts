@@ -19,6 +19,8 @@ export async function mockRequest(method: string, path: string, query?: Q, body?
 
   if (method !== "GET") {
     // Pretend every write succeeded so the UI can be clicked through during a demo.
+    if (p === "/auth/change-password") return { access_token: "demo", refresh_token: "demo", token_type: "bearer", expires_in: 3600 };
+    if (p === "/auth/logout-all") return undefined;
     if (p === "/auth/login") return { access_token: "demo", refresh_token: "demo", token_type: "bearer", expires_in: 3600 };
     if (p === "/agents/register") return { agent: mockAgents[0], token: "cbat_demo_token_not_real" };
     if (p === "/hosts/register") return { host: mockHosts[0], token: "cbht_demo_host_token_not_real" };

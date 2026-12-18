@@ -18,7 +18,7 @@ from app.middleware.rate_limit import RateLimiter, Rule
 log = logging.getLogger("claudebridge.http")
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._\-]{8,64}$")
 _AUTH_PATHS = {"/api/v1/auth/login", "/api/v1/auth/signup", "/api/v1/auth/refresh"}
-_EXEMPT_PATHS = {"/api/v1/health"}
+_EXEMPT_PATHS = {"/api/v1/health", "/api/v1/health/live"}
 
 
 class Metrics:
@@ -149,6 +149,10 @@ class SecurityMiddleware:
             ]
             if path.startswith(("/api/", "/mcp")):
                 headers.append((b"cache-control", b"no-store"))
+                # API and MCP answers are data, never documents: nothing may load or frame them.
+                headers.append(
+                    (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'")
+                )
             if self.hsts:
                 headers.append(
                     (b"strict-transport-security", b"max-age=63072000; includeSubDomains")

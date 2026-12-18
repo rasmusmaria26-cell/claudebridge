@@ -1,3 +1,4 @@
+import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -9,8 +10,8 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models import RefreshToken, User, Workspace, WorkspaceMember
 from app.models.enums import ActorType, WorkspaceRole
-from app.services import audit_service, channel_service, invite_service
-from app.utils.errors import AuthenticationError, ConflictError
+from app.services import audit_service, channel_service, invite_service, throttle
+from app.utils.errors import AppError, AuthenticationError, ConflictError
 from app.utils.security import (
     create_access_token,
     generate_opaque_token,
@@ -37,7 +38,7 @@ def _normalize_email(email: str) -> str:
 
 def _issue_tokens(db: Session, user: User, family_id: uuid.UUID | None = None) -> TokenPair:
     settings = get_settings()
-    access, expires_in = create_access_token(user.id)
+    access, expires_in = create_access_token(user.id, user.token_version)
     refresh = generate_opaque_token("cbrt")
     db.add(
         RefreshToken(
@@ -100,6 +101,7 @@ def signup(
 
 
 def login(db: Session, *, email: str, password: str) -> TokenPair:
+    throttle.check_login_attempt(email)
     user = db.scalar(select(User).where(User.email == _normalize_email(email)))
     # verify_password does equal work whether or not the user exists (timing safety).
     ok = verify_password(password, user.password_hash if user else None)
@@ -179,6 +181,95 @@ def logout(db: Session, *, refresh_token: str) -> None:
             resource_id=row.user_id,
         )
         db.commit()
+
+
+def _revoke_all_sessions(db: Session, user: User) -> None:
+    """Kills every session of a user: all refresh tokens, and (via token_version) all access tokens.
+
+    The bump is a single atomic `token_version + 1` so concurrent calls never lose an increment.
+    Caller commits.
+    """
+    db.execute(update(User).where(User.id == user.id).values(token_version=User.token_version + 1))
+    db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=_now())
+    )
+    db.refresh(user)
+
+
+def logout_all(db: Session, user: User) -> None:
+    """Sign out everywhere: every device must sign in again."""
+    _revoke_all_sessions(db, user)
+    audit_service.record(
+        db,
+        action="auth.logout_all",
+        actor_type=ActorType.USER,
+        actor_id=user.id,
+        resource_type="user",
+        resource_id=user.id,
+    )
+    db.commit()
+
+
+def change_password(
+    db: Session, user: User, *, current_password: str, new_password: str
+) -> TokenPair:
+    """Verifies the current password, sets the new one and signs every other device out.
+
+    The caller gets a fresh token pair so this device stays signed in. Wrong guesses count against
+    the same per-account throttle as login.
+    """
+    throttle.check_login_attempt(user.email)
+    if not verify_password(current_password, user.password_hash):
+        audit_service.record(
+            db,
+            action="auth.change_password_failed",
+            actor_type=ActorType.USER,
+            actor_id=user.id,
+            resource_type="user",
+            resource_id=user.id,
+        )
+        db.commit()
+        raise AuthenticationError("Current password is incorrect", code="invalid_credentials")
+    if verify_password(new_password, user.password_hash):
+        raise AppError("Choose a password different from the current one", code="password_reused")
+    user.password_hash = hash_password(new_password)
+    _revoke_all_sessions(db, user)
+    tokens = _issue_tokens(db, user)
+    audit_service.record(
+        db,
+        action="auth.password_changed",
+        actor_type=ActorType.USER,
+        actor_id=user.id,
+        resource_type="user",
+        resource_id=user.id,
+    )
+    db.commit()
+    return tokens
+
+
+def operator_reset_password(db: Session, email: str) -> str | None:
+    """Operator-only (CLI): sets a random one-time password and signs the account out everywhere.
+
+    Returns the new password, or None when the account does not exist. Never reachable over HTTP.
+    """
+    user = db.scalar(select(User).where(User.email == _normalize_email(email)))
+    if user is None:
+        return None
+    password = secrets.token_urlsafe(18)
+    user.password_hash = hash_password(password)
+    _revoke_all_sessions(db, user)
+    audit_service.record(
+        db,
+        action="auth.password_reset_by_operator",
+        actor_type=ActorType.SYSTEM,
+        actor_id=user.id,
+        resource_type="user",
+        resource_id=user.id,
+    )
+    db.commit()
+    return password
 
 
 def _revoke_family(db: Session, family_id: uuid.UUID) -> None:

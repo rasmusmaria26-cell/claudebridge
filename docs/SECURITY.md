@@ -65,7 +65,8 @@ directly. This reduces risk; it cannot eliminate it, because the model itself de
   (`Read/Glob/Grep/Edit/Write` and specific `Bash(git …)` patterns), a denylist (`git push`, `gh`, `rm`, `curl`, `wget`, `WebFetch`), no
   interactive permission prompts, and `bypassPermissions` / unrestricted `Bash` are rejected at config load.
 * Both `CLAUDEBRIDGE_AGENT_TOKEN` and `CLAUDEBRIDGE_HOST_TOKEN` are read only from the environment (or minted
-  in memory per hosted lane) and are removed from the environment of every child CLI and git process.
+  in memory per hosted lane) and are removed from the environment of every child CLI and git process, together with `GH_TOKEN`, `GITHUB_TOKEN`,
+  any `CLAUDEBRIDGE_*` variable and names in `child_env_deny` (a denylist: Windows CLIs need most other variables).
 * **Multi-executor host controls**: a local Host Runner intersects detected tools with `allowed_executors` (never
   allowing the server to invoke a tool the laptop owner excluded), bounds concurrent execution via `max_parallel_jobs`
   and `max_hosted_agents`, restricts adoption to `approved_roots` / configured `[[projects]]`, and requires local
@@ -173,10 +174,19 @@ and the capability changes the plugin fingerprint, so it needs a fresh approval.
 * **Rate limiting** (per process): login/signup/refresh 20/min per IP; agent registration 30/min; everything else 600/min per
   credential and 1200/min per IP. `429` with `Retry-After`. With several replicas the limits multiply; put a shared limiter
   at the proxy for strict global limits. `X-Forwarded-For` is honoured only with `TRUST_PROXY_HEADERS=true` (right-most hop).
+* **Per-account login throttle:** 10 sign-in attempts per 10 minutes per account (keyed by a hash of the normalized email, so
+  guessing spread across many IPs is also slowed, and unknown emails behave identically). A determined attacker can therefore
+  delay a victim's own sign-in for up to 10 minutes; that trade-off favours resisting password guessing. Tunable with
+  `RATE_LIMIT_LOGIN_PER_ACCOUNT` / `RATE_LIMIT_LOGIN_WINDOW_SECONDS`.
+* **Chat anti-flood:** 15 messages per 10 seconds per sender per channel (agents included), `429` with `Retry-After`;
+  idempotent replays do not count. Tunable with `RATE_LIMIT_CHAT_PER_CHANNEL` / `RATE_LIMIT_CHAT_WINDOW_SECONDS`.
 * Request bodies are capped at 2 MB (declared and streamed). Message/memory/approval payloads have their own caps.
 * MCP long-polling is bounded: ≤ 30 s per call and ≤ 50 concurrent waiters per process.
 * Security headers on every response (`nosniff`, `X-Frame-Options: DENY`, `no-referrer`, `no-store` for API, HSTS in production);
   CORS limited to configured origins; interactive API docs are off in production.
+* REST JSON responses over 1 KB are gzip-compressed (the `/mcp` mount and event streams are not). Compression-side-channel
+  (BREACH) exposure is low: credentials travel in the `Authorization` header, not cookies, and responses do not echo secrets.
+  Revisit if cookie authentication is ever added.
 * Unhandled errors return a generic `500` with a request id; details go to the (redacted) log.
 * Optional token-protected Prometheus endpoint `/api/v1/metrics` (404 unless `METRICS_TOKEN` is set).
 
@@ -185,6 +195,16 @@ Registration, login/failed login/refresh/logout, credential rotation and revocat
 creation/assignment/transitions, runner job lifecycle, memory changes, decisions, approvals and workflow transitions write an
 `audit_logs` row in the same transaction as the change. `tests/test_security.py::test_every_important_action_is_audited` asserts the set.
 
+## Account recovery (no email delivery)
+There is no self-service "forgot password" because the server sends no email. An operator with shell access to the API runs
+`python -m app.cli reset-password <email>`: it prints a random one-time password (nothing else), signs the account out of every
+device, and writes an `auth.password_reset_by_operator` audit row. Hand the password to the user over a trusted channel; they
+change it in the dashboard (Settings, Account security), the ORCA panel (More), or `POST /api/v1/auth/change-password` (current password required, other devices are signed out, this one stays in).
+Wrong current passwords count against the same per-account throttle as login. On Render use the service Shell tab. The Shell tab is not available on the Free plan; there, run the same command on your own
+machine against the production database: set `DATABASE_URL` (the Supabase connection string, as in the Render environment) in
+that terminal only, then `python -m app.cli reset-password <email>` from `backend/`. Never put the URL on the command line or in
+a file you commit, and unset it afterwards.
+
 ## Concurrency and recovery (tested)
 Concurrent signup, agent registration, refresh-token reuse, idempotent sends/creates, approve-vs-reject races and approve-vs-cancel races
 each have exactly one winner and consistent state. Killing every database connection mid-run does not break the next request
@@ -192,11 +212,16 @@ each have exactly one winner and consistent state. Killing every database connec
 
 ## Known limitations (be aware)
 1. **Prompt injection is mitigated, not solved** (see above). Keep the runner allowlist small and workspaces disposable.
-2. **Claude Code loads project settings, hooks and `CLAUDE.md` from the worktree.** A malicious commit in a project you run tasks for
-   can add hooks that Claude Code itself executes. Only run tasks in repositories whose contents you trust, or restrict settings
-   sources for untrusted projects.
+2. **Repository settings are ignored for Claude Code by default, not for Codex/Antigravity.** The runner starts Claude Code with
+   `--setting-sources user --strict-mcp-config`, so a malicious commit cannot add hooks or MCP servers that Claude executes
+   (opt out per project with `trust_project_config = true`; older Claude Code builds without these flags run unisolated with a
+   warning). `CLAUDE.md` is still read as prompt input. Git run by the CLI uses an empty hooks directory. Codex and `agy` have no
+   verified equivalent, so only run them on repositories you trust or in disposable worktrees.
 3. Symlinks committed inside a repository may point outside it; Claude Code's own path rules apply there, the runner cannot police them.
 4. Rate limits and the in-process event hub are per process (see above).
-5. Access JWTs cannot be revoked before expiry.
-6. The refresh token lives in `localStorage`; an XSS bug would expose it (none known; React escapes output and CSP is set at the proxy, see DEPLOYMENT.md).
+5. Access JWTs are short-lived (15 minutes) and are revoked immediately by `users.token_version`: `POST /auth/logout-all`,
+   `POST /auth/change-password` and the operator reset bump it, so every outstanding access token fails on its next request and
+   open dashboard WebSockets are closed within about 30 seconds. Tokens issued before the version claim existed are read as
+   version 0 and stay valid until their normal expiry. A normal single-device logout still ends only that session.
+6. The refresh token lives in `localStorage`; an XSS bug would expose it (none known; React escapes output and a CSP is sent by nginx (Compose) or the Render Static Site headers for the dashboard and by the API itself for `/api/` and `/mcp`; see DEPLOYMENT.md).
 7. No MFA, SSO or per-user API tokens yet.

@@ -17,6 +17,8 @@ export interface SessionApi {
     displayName?: string;
   }) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Signs every device out (the worker clears its tokens and keyring) and applies the signed-out session. */
+  signOutAll: () => Promise<void>;
   selectWorkspace: (workspaceId: string) => Promise<void>;
   setPreview: (on: boolean) => Promise<void>;
 }
@@ -61,6 +63,9 @@ export function useSession(): SessionApi {
   const signOut = useCallback(async () => {
     apply(await panelClient.request<Session>("cb.logout"));
   }, []);
+  const signOutAll = useCallback(async () => {
+    apply(await panelClient.request<Session>("cb.logoutAll"));
+  }, []);
   const selectWorkspace = useCallback(async (workspaceId: string) => {
     apply(await panelClient.request<Session>("cb.setWorkspace", { workspaceId }));
   }, []);
@@ -68,5 +73,5 @@ export function useSession(): SessionApi {
     apply(await panelClient.request<Session>("cb.setPreview", { on }));
   }, []);
 
-  return { session, error, loading, refresh, signIn, joinInvite, signOut, selectWorkspace, setPreview };
+  return { session, error, loading, refresh, signIn, joinInvite, signOut, signOutAll, selectWorkspace, setPreview };
 }

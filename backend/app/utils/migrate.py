@@ -31,7 +31,7 @@ def alembic_config(url: str | None = None) -> Config:
 
 
 def migrate(url: str | None = None) -> None:
-    url = url or get_settings().database_url
+    url = url or get_settings().direct_url
     engine = create_engine(url, isolation_level="AUTOCOMMIT")
     try:
         with engine.connect() as lock_conn:

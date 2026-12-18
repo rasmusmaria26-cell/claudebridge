@@ -10,10 +10,12 @@ Notes on the CLI contract (verified against Claude Code 2.1.x `claude --help`):
 """
 
 import json
+import logging
 import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -23,6 +25,8 @@ from pathlib import Path
 
 from .config import HOST_TOKEN_ENV, TOKEN_ENV, RunnerConfig
 from .permission_manager import PermissionPolicy, cli_permission_args, summarize_denials
+
+log = logging.getLogger(__name__)
 
 STDERR_TAIL_CHARS = 8000
 
@@ -36,6 +40,8 @@ class ExecRequest:
     max_turns: int
     max_budget_usd: float | None
     policy: PermissionPolicy
+    # False (default): Claude ignores the repository's own settings/hooks/.mcp.json (untrusted input).
+    trust_project_config: bool = False
 
 
 @dataclass
@@ -53,7 +59,37 @@ class ExecResult:
     retryable: bool = True
 
 
-def build_argv(config: RunnerConfig, req: ExecRequest) -> list[str]:
+_ISOLATION_FLAGS = ("--setting-sources", "--strict-mcp-config")
+_isolation_cache: dict[tuple[str, ...], bool] = {}
+
+
+def claude_supports_isolation(command: tuple[str, ...]) -> bool:
+    """Whether this Claude Code build has the flags that let us skip repository settings.
+
+    Probed once per command with `--help`. `--bare` is deliberately not used: it disables OAuth and
+    keychain reads, which would break logged-in users.
+    """
+    if command not in _isolation_cache:
+        try:
+            # An empty scratch directory as cwd: this probe must never run inside a repository.
+            with tempfile.TemporaryDirectory(prefix="cb-probe-") as scratch:
+                out = subprocess.run(
+                    [*command, "--help"],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                    env=child_env(),
+                    cwd=scratch,
+                )
+            text = (out.stdout or "") + (out.stderr or "")
+            _isolation_cache[command] = all(flag in text for flag in _ISOLATION_FLAGS)
+        except (OSError, subprocess.SubprocessError):
+            _isolation_cache[command] = False
+    return _isolation_cache[command]
+
+
+def build_argv(config: RunnerConfig, req: ExecRequest, isolate: bool = True) -> list[str]:
     argv = [
         *(config.command_for("claude") or ("claude",)),
         "-p",
@@ -67,12 +103,43 @@ def build_argv(config: RunnerConfig, req: ExecRequest) -> list[str]:
     ]
     if req.max_budget_usd is not None:
         argv += ["--max-budget-usd", f"{req.max_budget_usd:.2f}"]
+    if isolate and not req.trust_project_config:
+        # Load only the user's own settings (login, global permissions); never the repository's
+        # hooks/settings or its .mcp.json. CLAUDE.md memory files are still read.
+        argv += ["--setting-sources", "user", "--strict-mcp-config"]
     return argv
 
 
-def child_env() -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in (TOKEN_ENV, HOST_TOKEN_ENV)}
+# Secrets the coding CLI must never inherit. A denylist, not a whitelist: Windows CLIs need
+# USERPROFILE, APPDATA, SystemRoot, COMSPEC, PATHEXT and more.
+_DENY_EXACT = {TOKEN_ENV, HOST_TOKEN_ENV, "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"}
+_DENY_PREFIXES = ("CLAUDEBRIDGE_",)
+
+
+def child_env(config: RunnerConfig | None = None) -> dict[str, str]:
+    extra = {n.upper() for n in (config.child_env_deny if config else ())}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() not in _DENY_EXACT
+        and k.upper() not in extra
+        and not k.upper().startswith(_DENY_PREFIXES)
+    }
     env["GIT_TERMINAL_PROMPT"] = "0"
+    if config is not None:
+        # Git run by the CLI must not execute repository hooks or fsmonitor programs. An empty real
+        # directory works on Windows too (unlike /dev/null). Appended to any GIT_CONFIG_* already set.
+        hooks = config.state_dir / "no-hooks"
+        hooks.mkdir(parents=True, exist_ok=True)
+        try:
+            n = int(env.get("GIT_CONFIG_COUNT") or 0)
+        except ValueError:
+            n = 0
+        env["GIT_CONFIG_COUNT"] = str(n + 2)
+        env[f"GIT_CONFIG_KEY_{n}"] = "core.hooksPath"
+        env[f"GIT_CONFIG_VALUE_{n}"] = str(hooks)
+        env[f"GIT_CONFIG_KEY_{n + 1}"] = "core.fsmonitor"
+        env[f"GIT_CONFIG_VALUE_{n + 1}"] = "false"
     return env
 
 
@@ -117,7 +184,14 @@ class ClaudeExecutor:
 
     def run(self, req: ExecRequest, cancel: threading.Event) -> ExecResult:
         started = self._clock()
-        argv = build_argv(self._c, req)
+        isolate = not req.trust_project_config
+        if isolate and not claude_supports_isolation(self._c.command_for("claude") or ("claude",)):
+            log.warning(
+                "this Claude Code build lacks --setting-sources/--strict-mcp-config; "
+                "repository settings and hooks are NOT isolated (update Claude Code)"
+            )
+            isolate = False
+        argv = build_argv(self._c, req, isolate=isolate)
         creation = {}
         if sys.platform == "win32":
             creation["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -130,7 +204,7 @@ class ClaudeExecutor:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                env=child_env(),
+                env=child_env(self._c),
                 shell=False,
                 **creation,
             )

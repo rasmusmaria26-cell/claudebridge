@@ -6,6 +6,7 @@ from app.api.deps import CurrentUser, DbSession
 from app.config import get_settings
 from app.schemas.auth import (
     AuthConfig,
+    ChangePasswordRequest,
     LoginRequest,
     MeResponse,
     RefreshRequest,
@@ -76,6 +77,23 @@ def refresh(body: RefreshRequest, db: DbSession) -> TokenResponse:
 def logout(body: RefreshRequest, db: DbSession) -> Response:
     auth_service.logout(db, refresh_token=body.refresh_token)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+def logout_all(user: CurrentUser, db: DbSession) -> Response:
+    """Signs this account out of every device: all refresh and access tokens stop working."""
+    auth_service.logout_all(db, user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/change-password", response_model=TokenResponse)
+def change_password(body: ChangePasswordRequest, user: CurrentUser, db: DbSession) -> TokenResponse:
+    """Changes the password, signs out every other device and returns fresh tokens for this one."""
+    return _tokens(
+        auth_service.change_password(
+            db, user, current_password=body.current_password, new_password=body.new_password
+        )
+    )
 
 
 @router.get("/me", response_model=MeResponse)

@@ -1,5 +1,6 @@
 import { useCallback, useState, type FormEvent } from "react";
 import { Button, CopyBox, ErrorState, Field, Input, LoadingRows, Modal, PageHeader, Panel, Select, StatusPill, Tag, Textarea, cx } from "../components/ui";
+import { useAuth } from "../context/AuthContext";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useResource } from "../hooks/useResource";
 import { useAgents, useProjects } from "../hooks/useWorkspaceData";
@@ -684,6 +685,116 @@ function HostRunners({ onHostToken }: { onHostToken: (host: string, token: strin
   );
 }
 
+const MIN_PASSWORD = 12;
+
+/** "Try again in 30 seconds / 2 minutes" for a 429 with Retry-After. */
+function waitText(seconds?: number): string {
+  if (!seconds) return "a little while";
+  return seconds < 90 ? `${Math.ceil(seconds)} seconds` : `${Math.ceil(seconds / 60)} minutes`;
+}
+
+function passwordError(err: unknown): string {
+  if (!(err instanceof ApiError)) return "Could not change the password. Try again.";
+  if (err.status === 429) return `Too many attempts. Try again in ${waitText(err.retryAfter)}.`;
+  if (err.code === "invalid_credentials") return "Your current password is incorrect.";
+  if (err.code === "password_reused") return "Choose a password different from your current one.";
+  if (err.status === 422) return `The new password must be ${MIN_PASSWORD}-128 characters.`;
+  return err.message;
+}
+
+function AccountSecurity() {
+  const { changePassword, logoutAll } = useAuth();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [allError, setAllError] = useState<string | null>(null);
+
+  const tooShort = next.length > 0 && next.length < MIN_PASSWORD;
+  const mismatch = confirm.length > 0 && confirm !== next;
+  const canSubmit = !busy && current.length > 0 && next.length >= MIN_PASSWORD && next === confirm;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!canSubmit) return;
+    setBusy(true);
+    setError(null);
+    setDone(false);
+    try {
+      await changePassword(current, next);
+      setCurrent("");
+      setNext("");
+      setConfirm("");
+      setDone(true);
+    } catch (err) {
+      setError(passwordError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signOutEverywhere() {
+    setSigningOut(true);
+    setAllError(null);
+    try {
+      await logoutAll(); // clears local auth and caches; the router then shows the login screen
+    } catch (err) {
+      setAllError(err instanceof ApiError ? err.message : "Could not sign out of all devices. Try again.");
+      setSigningOut(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <form onSubmit={submit} aria-label="Change password" className="space-y-3">
+        <Field label="Current password">
+          {(id) => <Input id={id} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />}
+        </Field>
+        <Field label="New password" hint={`At least ${MIN_PASSWORD} characters.`}>
+          {(id) => <Input id={id} type="password" autoComplete="new-password" minLength={MIN_PASSWORD} maxLength={128} value={next} onChange={(e) => setNext(e.target.value)} required />}
+        </Field>
+        <Field label="Confirm new password">
+          {(id) => <Input id={id} type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />}
+        </Field>
+        {tooShort && <p className="text-xs text-warn">The new password needs at least {MIN_PASSWORD} characters.</p>}
+        {mismatch && <p className="text-xs text-warn">The two new passwords do not match.</p>}
+        {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+        {done && (
+          <p role="status" className="text-sm text-ok">
+            Password changed. Your other devices were signed out; this one stays signed in.
+          </p>
+        )}
+        <Button type="submit" variant="primary" disabled={!canSubmit}>{busy ? "Changing…" : "Change password"}</Button>
+      </form>
+
+      <div className="space-y-2 border-t border-white/10 pt-4">
+        <p className="text-sm font-medium text-ink">Sign out of all devices</p>
+        <p className="text-xs text-faint">Ends every session on every device, including this one, immediately. Use it if a device is lost or you think someone else has access.</p>
+        <Button variant="danger" onClick={() => setConfirmAll(true)}>Sign out all devices</Button>
+      </div>
+
+      <Modal
+        open={confirmAll}
+        title="Sign out of all devices?"
+        onClose={() => !signingOut && setConfirmAll(false)}
+        footer={
+          <>
+            <Button onClick={() => setConfirmAll(false)} disabled={signingOut}>Cancel</Button>
+            <Button variant="danger" onClick={() => void signOutEverywhere()} disabled={signingOut}>{signingOut ? "Signing out…" : "Sign out everywhere"}</Button>
+          </>
+        }
+      >
+        <p className="text-sm text-muted">Every device, including this one, will be signed out right away and will need your password to sign in again.</p>
+        {allError && <p role="alert" className="text-sm text-bad">{allError}</p>}
+      </Modal>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const { workspace } = useWorkspace();
   const agents = useAgents();
@@ -749,6 +860,8 @@ allowed_roots = ["~/projects"]`}
         </div>
 
         <div className="flex flex-col gap-6 lg:order-1 lg:col-span-5">
+          <Panel title="Account security"><AccountSecurity /></Panel>
+
           <Panel title="Workspace">
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3">

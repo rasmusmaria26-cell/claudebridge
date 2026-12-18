@@ -208,6 +208,10 @@ export const mockClient = {
         return (session = { ...session, signedIn: true });
       case "cb.logout":
         return (session = { ...session, signedIn: false, role: null, workspaces: [], workspaceId: null });
+      case "cb.changePassword":
+        return { ok: true };
+      case "cb.logoutAll":
+        return (session = { ...session, signedIn: false, role: null, workspaces: [], workspaceId: null });
       case "cb.setWorkspace":
         return (session = { ...session, workspaceId: (input as { workspaceId: string }).workspaceId });
       case "cb.queue":

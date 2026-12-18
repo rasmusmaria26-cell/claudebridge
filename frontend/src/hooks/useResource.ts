@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLiveEvents } from "../context/RealtimeContext";
 import { ApiError } from "../services/api";
+import { cacheGeneration, cacheGet, cacheSet, dedupe } from "./resourceCache";
 
 export interface Resource<T> {
   data: T | null;
@@ -15,12 +16,20 @@ export interface Resource<T> {
 /**
  * Fetches data, keeps it fresh from live events whose kind starts with one of `live`, and
  * refetches after a reconnect. Previous data stays on screen while revalidating.
+ *
+ * Optional `cacheKey` (must include the workspace id) turns on stale-while-revalidate: re-entering
+ * a page shows the last response immediately and refreshes it in the background, and concurrent
+ * initial loads of the same key share one request. Data younger than `STALE_MS` is not refetched
+ * on remount; live events always revalidate.
  */
+const STALE_MS = 15_000;
+
 export function useResource<T>(
   fetcher: () => Promise<T>,
   deps: unknown[],
   live: string[] = [],
   debounceMs = 250,
+  cacheKey?: string,
 ): Resource<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -31,11 +40,19 @@ export function useResource<T>(
   const seq = useRef(0);
   const mounted = useRef(true);
 
+  const keyRef = useRef(cacheKey);
+  keyRef.current = cacheKey;
+
   const run = useCallback(async (initial: boolean) => {
     const mine = ++seq.current;
     if (!initial) setRefreshing(true);
+    const key = keyRef.current;
+    const gen = cacheGeneration();
     try {
-      const result = await fetcherRef.current();
+      // Live-event refetches always hit the network; only initial loads share a request.
+      const result =
+        key && initial ? await dedupe(key, () => fetcherRef.current()) : await fetcherRef.current();
+      if (key) cacheSet(key, result, gen);
       if (mounted.current && mine === seq.current) {
         setData(result);
         setError(null);
@@ -54,9 +71,23 @@ export function useResource<T>(
 
   useEffect(() => {
     mounted.current = true;
-    setLoading(true);
-    setData(null);
     setError(null);
+    const hit = cacheKey ? cacheGet(cacheKey) : undefined;
+    if (hit) {
+      // Show the cached response straight away; revalidate unless it is still fresh.
+      setData(hit.data as T);
+      setLoading(false);
+      if (Date.now() - hit.at < STALE_MS) {
+        setRefreshing(false);
+        return () => {
+          mounted.current = false;
+        };
+      }
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+      setData(null);
+    }
     void run(true);
     return () => {
       mounted.current = false;

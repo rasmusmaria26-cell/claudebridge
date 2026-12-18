@@ -76,9 +76,9 @@ export function installApi(routes: Record<string, Handler>) {
     calls.push({ method, path, body });
     const handler = all[`${method} ${path}`];
     if (!handler) return new Response(JSON.stringify({ error: { code: "not_found", message: `no route ${method} ${path}` } }), { status: 404 });
-    const out = handler({ url, method, body }) as { __status?: number; body?: unknown } | undefined;
+    const out = handler({ url, method, body }) as { __status?: number; body?: unknown; __headers?: Record<string, string> } | undefined;
     if (out && typeof out === "object" && "__status" in out) {
-      return new Response(out.body === undefined ? null : JSON.stringify(out.body), { status: out.__status });
+      return new Response(out.body === undefined ? null : JSON.stringify(out.body), { status: out.__status, headers: out.__headers });
     }
     return new Response(JSON.stringify(out ?? {}), { status: 200 });
   });

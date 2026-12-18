@@ -122,3 +122,82 @@ def test_startup_migrate_applies_head_idempotently_and_can_be_skipped(monkeypatc
         assert startup.main() == 0  # skipped without touching any database
     finally:
         drop_database(name)
+
+
+def test_graph_edges_migration_backfills_implied_edges_and_survives_bad_data():
+    from sqlalchemy import text
+
+    name = f"claudebridge_migedges_{os.getpid()}"
+    url = recreate_database(name)
+    cfg = alembic_config(url)
+    engine = create_engine(url)
+    U = "00000000-0000-0000-0000-000000000001"
+    W = "00000000-0000-0000-0000-0000000000a1"
+    P1, P2 = "00000000-0000-0000-0000-0000000000c1", "00000000-0000-0000-0000-0000000000c2"
+    T = [f"00000000-0000-0000-0000-0000000000d{i}" for i in range(4)]  # T0,T1,T2 in P1; T3 in P2
+    D = [f"00000000-0000-0000-0000-0000000000e{i}" for i in range(2)]
+    M = [f"00000000-0000-0000-0000-0000000000f{i}" for i in range(4)]
+    try:
+        command.upgrade(cfg, "0014")
+        with engine.begin() as conn:
+            run = conn.execute
+            run(
+                text(
+                    f"INSERT INTO users (id, email, password_hash, display_name) VALUES ('{U}', 'a@example.com', 'x', 'A')"
+                )
+            )
+            run(text(f"INSERT INTO workspaces (id, name, owner_id) VALUES ('{W}', 'W', '{U}')"))
+            for p in (P1, P2):
+                run(
+                    text(
+                        f"INSERT INTO projects (id, workspace_id, name) VALUES ('{p}', '{W}', 'p{p[-1]}')"
+                    )
+                )
+            for t, p in zip(T, (P1, P1, P1, P2), strict=True):
+                run(
+                    text(
+                        f"INSERT INTO tasks (id, project_id, title, created_by_user_id) VALUES ('{t}', '{p}', 'task', '{U}')"
+                    )
+                )
+            # T0 depends on T1 (same project: edge) and on T3 (other project: skipped)
+            run(
+                text(
+                    f"INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES ('{T[0]}', '{T[1]}'), ('{T[0]}', '{T[3]}')"
+                )
+            )
+            for d in D:
+                run(
+                    text(
+                        f"INSERT INTO decisions (id, project_id, title, description) VALUES ('{d}', '{P1}', 'dec', 'd')"
+                    )
+                )
+            run(text(f"UPDATE decisions SET supersedes_id = '{D[0]}' WHERE id = '{D[1]}'"))
+            mem = "INSERT INTO memory (id, workspace_id, project_id, created_by_user_id, category, title, content, metadata, is_current) VALUES "
+            run(
+                text(
+                    mem
+                    + f"('{M[0]}', '{W}', '{P1}', '{U}', 'architecture', 'ok', 'c', '{{\"decision_id\": \"{D[1]}\"}}', true), "
+                    + f"('{M[1]}', '{W}', '{P1}', '{U}', 'architecture', 'garbage id', 'c', '{{\"decision_id\": \"not-a-uuid\"}}', true), "
+                    + f"('{M[2]}', '{W}', '{P1}', '{U}', 'architecture', 'old version', 'c', '{{\"decision_id\": \"{D[1]}\"}}', false), "
+                    + f"('{M[3]}', '{W}', '{P1}', '{U}', 'architecture', 'no decision', 'c', '{{}}', true)"
+                )
+            )
+
+        command.upgrade(cfg, "0015")  # a malformed decision_id must not abort the migration
+        with engine.begin() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT src_type, src_id::text, rel, dst_type, dst_id::text, created_by_user_id::text, metadata->>'source' FROM graph_edges ORDER BY rel"
+                )
+            ).all()
+        assert rows == [
+            ("task", T[0], "depends_on", "task", T[1], U, "auto"),
+            ("memory", M[0], "implements", "decision", D[1], U, "auto"),
+            ("decision", D[1], "supersedes", "decision", D[0], U, "auto"),
+        ]
+        command.downgrade(cfg, "0014")
+        with engine.connect() as conn:
+            assert "graph_edges" not in inspect(conn).get_table_names()
+    finally:
+        engine.dispose()
+        drop_database(name)

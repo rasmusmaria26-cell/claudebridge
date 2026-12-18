@@ -81,16 +81,20 @@ export default function OverviewPage() {
   const now = useNow();
   const agents = useAgents();
   const { nameOf } = agents;
-  const overview = useResource(useCallback(() => api.overview(workspace.id), [workspace.id]), [workspace.id], [""]);
+  const overview = useResource(useCallback(() => api.overview(workspace.id), [workspace.id]), [workspace.id], [""], 250, `overview:${workspace.id}`);
   const messages = useResource(
     useCallback(() => api.messages(workspace.id, { limit: 8 }), [workspace.id]),
     [workspace.id],
     ["message."],
+    250,
+    `overview-messages:${workspace.id}`,
   );
   const activity = useResource(
     useCallback(() => api.activity(workspace.id, { limit: 12 }), [workspace.id]),
     [workspace.id],
     [""],
+    250,
+    `overview-activity:${workspace.id}`,
   );
 
   const o = overview.data;

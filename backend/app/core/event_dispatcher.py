@@ -115,7 +115,7 @@ hub = Hub()
 
 
 def _dsn() -> str:
-    url = make_url(get_settings().database_url).set(drivername="postgresql")
+    url = make_url(get_settings().direct_url).set(drivername="postgresql")
     return url.render_as_string(hide_password=False)
 
 

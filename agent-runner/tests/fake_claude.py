@@ -25,6 +25,12 @@ if log_path:
                     "stdin": stdin_text,
                     "token_in_env": "CLAUDEBRIDGE_AGENT_TOKEN" in os.environ,
                     "mode": mode,
+                    "env": {
+                        k: v
+                        for k, v in os.environ.items()
+                        if k.startswith(("GIT_CONFIG", "CLAUDEBRIDGE_"))
+                        or k in ("GH_TOKEN", "GITHUB_TOKEN", "MY_CUSTOM_SECRET")
+                    },
                 }
             )
             + "\n"

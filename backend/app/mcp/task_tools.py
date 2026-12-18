@@ -10,7 +10,7 @@ from app.models.enums import Priority, TaskStatus
 from app.schemas.tasks import TaskPage, TaskSubmitRequest
 from app.services import task_service
 from app.services.actor import Actor
-from app.services.presenters import task_detail, task_out
+from app.services.presenters import task_detail, task_out, task_out_many
 
 
 def _dump(model) -> dict:
@@ -197,7 +197,7 @@ def register(mcp: MCPServer) -> None:
                 cursor=cursor,
             )
             return _dump(
-                TaskPage(items=[task_out(db, t) for t in page.items], next_cursor=page.next_cursor)
+                TaskPage(items=task_out_many(db, page.items), next_cursor=page.next_cursor)
             )
 
         return await with_agent(run)

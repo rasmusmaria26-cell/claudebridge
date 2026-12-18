@@ -50,7 +50,7 @@ from app.schemas.channels import (
     ReplyPreview,
     Snippet,
 )
-from app.services import access, agent_service, audit_service, presence
+from app.services import access, agent_service, audit_service, presence, throttle
 from app.services.actor import Actor
 from app.utils.errors import AppError, ConflictError, NotFoundError, PermissionDenied
 from app.utils.pagination import decode_cursor, encode_cursor
@@ -1052,6 +1052,7 @@ def post_message(
         if parent is None or parent.channel_id != channel.id:
             raise NotFoundError("Message not found")
     user_id, agent_id = _me(actor)
+    throttle.check_chat_send("user" if user_id else "agent", user_id or agent_id, channel.id)
     receiver_user_id = None
     if channel.kind == "dm":
         q = select(ChannelMember.user_id).where(

@@ -3,6 +3,7 @@
 import hashlib
 import secrets
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -31,13 +32,22 @@ def verify_password(password: str, password_hash: str | None) -> bool:
         return False
 
 
-def create_access_token(user_id: uuid.UUID) -> tuple[str, int]:
+@dataclass(frozen=True)
+class AccessClaims:
+    user_id: uuid.UUID
+    version: (
+        int  # the user's token_version when issued; a missing claim means 0 (pre-revocation tokens)
+    )
+
+
+def create_access_token(user_id: uuid.UUID, token_version: int = 0) -> tuple[str, int]:
     """Returns (token, expires_in_seconds)."""
     settings = get_settings()
     now = datetime.now(UTC)
     ttl = timedelta(minutes=settings.access_token_ttl_minutes)
     payload = {
         "sub": str(user_id),
+        "ver": int(token_version),
         "type": ACCESS_TOKEN_TYPE,
         "iss": JWT_ISSUER,
         "jti": uuid.uuid4().hex,
@@ -50,7 +60,16 @@ def create_access_token(user_id: uuid.UUID) -> tuple[str, int]:
 
 
 def decode_access_token(token: str) -> uuid.UUID | None:
-    """Returns the user id, or None for any invalid/expired/wrong-type token."""
+    """Returns the user id, or None for any invalid/expired/wrong-type token.
+
+    Does not check revocation; callers that authenticate requests use `decode_access_claims` and
+    compare `version` with the stored `users.token_version`.
+    """
+    claims = decode_access_claims(token)
+    return claims.user_id if claims else None
+
+
+def decode_access_claims(token: str) -> AccessClaims | None:
     try:
         payload = jwt.decode(
             token,
@@ -61,7 +80,10 @@ def decode_access_token(token: str) -> uuid.UUID | None:
         )
         if payload.get("type") != ACCESS_TOKEN_TYPE:
             return None
-        return uuid.UUID(payload["sub"])
+        ver = payload.get("ver", 0)
+        if isinstance(ver, bool) or not isinstance(ver, int):
+            return None
+        return AccessClaims(uuid.UUID(payload["sub"]), ver)
     except (jwt.PyJWTError, ValueError):
         return None
 
