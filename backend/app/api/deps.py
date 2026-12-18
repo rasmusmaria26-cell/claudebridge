@@ -11,7 +11,7 @@ from app.models import Agent, Host, User
 from app.services import access, agent_service, auth_service, host_service, presence
 from app.services.actor import Actor
 from app.utils.errors import AuthenticationError, PermissionDenied
-from app.utils.security import decode_access_token
+from app.utils.security import decode_access_claims
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -40,9 +40,10 @@ def get_principal(
         if agent is None:
             raise AuthenticationError("Invalid, expired or revoked agent token")
         return Principal(agent=agent)
-    user_id = decode_access_token(token)
-    user = auth_service.get_user(db, user_id) if user_id else None
-    if user is None:
+    claims = decode_access_claims(token)
+    user = auth_service.get_user(db, claims.user_id) if claims else None
+    # The user row is loaded anyway, so checking the version costs no extra query.
+    if user is None or claims.version != user.token_version:
         raise AuthenticationError("Invalid or expired token")
     presence.touch(user.id)
     return Principal(user=user)
@@ -84,9 +85,9 @@ def get_current_host(
         if agent is None:
             raise AuthenticationError("Invalid, expired or revoked agent token")
         raise PermissionDenied("This endpoint requires a host credential")
-    user_id = decode_access_token(token)
-    user = auth_service.get_user(db, user_id) if user_id else None
-    if user is None:
+    claims = decode_access_claims(token)
+    user = auth_service.get_user(db, claims.user_id) if claims else None
+    if user is None or claims.version != user.token_version:
         raise AuthenticationError("Invalid or expired token")
     raise PermissionDenied("This endpoint requires a host credential")
 

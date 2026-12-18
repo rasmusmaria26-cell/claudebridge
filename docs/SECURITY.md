@@ -195,6 +195,13 @@ Registration, login/failed login/refresh/logout, credential rotation and revocat
 creation/assignment/transitions, runner job lifecycle, memory changes, decisions, approvals and workflow transitions write an
 `audit_logs` row in the same transaction as the change. `tests/test_security.py::test_every_important_action_is_audited` asserts the set.
 
+## Account recovery (no email delivery)
+There is no self-service "forgot password" because the server sends no email. An operator with shell access to the API runs
+`python -m app.cli reset-password <email>`: it prints a random one-time password (nothing else), signs the account out of every
+device, and writes an `auth.password_reset_by_operator` audit row. Hand the password to the user over a trusted channel; they
+change it with `POST /api/v1/auth/change-password` (current password required, other devices are signed out, this one stays in).
+Wrong current passwords count against the same per-account throttle as login. On Render use the service Shell tab.
+
 ## Concurrency and recovery (tested)
 Concurrent signup, agent registration, refresh-token reuse, idempotent sends/creates, approve-vs-reject races and approve-vs-cancel races
 each have exactly one winner and consistent state. Killing every database connection mid-run does not break the next request
@@ -209,6 +216,9 @@ each have exactly one winner and consistent state. Killing every database connec
    verified equivalent, so only run them on repositories you trust or in disposable worktrees.
 3. Symlinks committed inside a repository may point outside it; Claude Code's own path rules apply there, the runner cannot police them.
 4. Rate limits and the in-process event hub are per process (see above).
-5. Access JWTs cannot be revoked before expiry.
+5. Access JWTs are short-lived (15 minutes) and are revoked immediately by `users.token_version`: `POST /auth/logout-all`,
+   `POST /auth/change-password` and the operator reset bump it, so every outstanding access token fails on its next request and
+   open dashboard WebSockets are closed within about 30 seconds. Tokens issued before the version claim existed are read as
+   version 0 and stay valid until their normal expiry. A normal single-device logout still ends only that session.
 6. The refresh token lives in `localStorage`; an XSS bug would expose it (none known; React escapes output and a CSP is sent by nginx (Compose) or the Render Static Site headers for the dashboard and by the API itself for `/api/` and `/mcp`; see DEPLOYMENT.md).
 7. No MFA, SSO or per-user API tokens yet.

@@ -4,6 +4,7 @@ so the access token never appears in a URL or access log."""
 import asyncio
 import contextlib
 import json
+import time
 import uuid
 
 import anyio.to_thread
@@ -14,27 +15,35 @@ from app.database.session import SessionLocal
 from app.models.enums import WorkspaceRole
 from app.services import access, auth_service, presence
 from app.utils.errors import AppError
-from app.utils.security import decode_access_token
+from app.utils.security import decode_access_claims
 
 router = APIRouter(tags=["realtime"])
 AUTH_TIMEOUT = 10.0
 PING_INTERVAL = 25.0
+REVALIDATE_INTERVAL = 30.0  # seconds between checks that the account has not signed out everywhere
 
 
-def _authorize(token: str, workspace_id: uuid.UUID) -> uuid.UUID | None:
-    """The authenticated user's id, or None when the token or membership is not valid."""
-    user_id = decode_access_token(token)
-    if user_id is None:
+def _authorize(token: str, workspace_id: uuid.UUID) -> tuple[uuid.UUID, int] | None:
+    """(user id, token version) when the token and membership are valid, else None."""
+    claims = decode_access_claims(token)
+    if claims is None:
         return None
     with SessionLocal() as db:
-        user = auth_service.get_user(db, user_id)
-        if user is None:
+        user = auth_service.get_user(db, claims.user_id)
+        if user is None or user.token_version != claims.version:
             return None
         try:
             access.require_workspace_role(db, user, workspace_id, WorkspaceRole.VIEWER)
         except AppError:
             return None
-        return user.id
+        return user.id, claims.version
+
+
+def _session_still_valid(user_id: uuid.UUID, version: int) -> bool:
+    """One indexed read: false once the account signed out everywhere or changed its password."""
+    with SessionLocal() as db:
+        user = auth_service.get_user(db, user_id)
+        return user is not None and user.token_version == version
 
 
 @router.websocket("/ws")
@@ -52,22 +61,39 @@ async def dashboard_ws(ws: WebSocket) -> None:
         return
     except WebSocketDisconnect:
         return
-    user_id = await anyio.to_thread.run_sync(_authorize, token, workspace_id)
-    if user_id is None:
+    authorized = await anyio.to_thread.run_sync(_authorize, token, workspace_id)
+    if authorized is None:
         await ws.close(code=4403)
         return
+    user_id, version = authorized
 
     await anyio.to_thread.run_sync(presence.touch, user_id)
     sub = hub.subscribe(workspace_id, user_id)
     await ws.send_json({"type": "ready", "workspace_id": str(workspace_id)})
+
+    last_check = time.monotonic()
+
+    async def still_valid() -> bool:
+        """Re-checks the stored token version at most every REVALIDATE_INTERVAL seconds."""
+        nonlocal last_check
+        if time.monotonic() - last_check < REVALIDATE_INTERVAL:
+            return True
+        last_check = time.monotonic()
+        return await anyio.to_thread.run_sync(_session_still_valid, user_id, version)
 
     async def pump() -> None:
         while True:
             try:
                 event = await asyncio.wait_for(sub.queue.get(), PING_INTERVAL)
             except TimeoutError:
+                if not await still_valid():
+                    await ws.close(code=4403)
+                    return
                 await ws.send_json({"type": "ping"})
                 continue
+            if not await still_valid():  # a busy stream never times out, so check here too
+                await ws.close(code=4403)
+                return
             if sub.overflowed:
                 sub.overflowed = False
                 await ws.send_json({"type": "resync"})
@@ -78,6 +104,9 @@ async def dashboard_ws(ws: WebSocket) -> None:
         while True:
             text = await ws.receive_text()  # raises on disconnect
             if text == "ping":
+                if not await still_valid():
+                    await ws.close(code=4403)
+                    return
                 await anyio.to_thread.run_sync(presence.touch, user_id)
                 await ws.send_json({"type": "pong"})
 

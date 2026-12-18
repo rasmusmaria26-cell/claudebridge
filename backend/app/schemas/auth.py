@@ -20,6 +20,11 @@ class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=10, max_length=256)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
 class AuthConfig(BaseModel):
     signup_enabled: bool
     invite_code_required: bool
