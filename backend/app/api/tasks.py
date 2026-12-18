@@ -19,7 +19,7 @@ from app.schemas.tasks import (
 )
 from app.services import task_service
 from app.services.actor import Actor
-from app.services.presenters import task_detail, task_out
+from app.services.presenters import task_detail, task_out, task_out_many
 from app.utils.errors import AppError
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -57,7 +57,7 @@ def list_tasks(
         limit=limit,
         cursor=cursor,
     )
-    return TaskPage(items=[task_out(db, t) for t in page.items], next_cursor=page.next_cursor)
+    return TaskPage(items=task_out_many(db, page.items), next_cursor=page.next_cursor)
 
 
 @router.get("/{task_id}", response_model=TaskDetail)

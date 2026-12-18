@@ -26,6 +26,30 @@ Do not include brackets around the password. Percent-encode special password
 characters. Set `APP_ENV=production`, a generated `JWT_SECRET`,
 `TRUST_PROXY_HEADERS=true`, and `MCP_ALLOWED_HOSTS` to the Render API hostname.
 
+### Region and cold starts
+
+Put the Render service and the Supabase project in the **same region**. Every
+request makes several sequential database round trips, so a cross-region gap
+(for example Tokyo to Singapore, about 70 ms each way) is multiplied by the
+query count and dominates latency more than any code. The current deployment
+runs both in Singapore (Render Singapore, Supabase `ap-southeast-1`).
+
+Render's free tier spins a service down after about 15 minutes idle; the next
+request then waits for a cold start (tens of seconds). To avoid it, add a free
+external monitor (for example UptimeRobot or cron-job.org) that requests
+`https://claudebridge-backend-sg.onrender.com/api/v1/health` every 5 minutes.
+The monitor must not send credentials. This keeps the service warm; it does not
+add capacity.
+
+Measure before and after any change with the stdlib probe (the access token is
+read from the environment, never from arguments):
+
+```sh
+python scripts/latency_probe.py --base-url https://claudebridge-backend-sg.onrender.com
+CLAUDEBRIDGE_TOKEN=<access token> python scripts/latency_probe.py --base-url ... --workspace-id <uuid>
+python scripts/latency_probe.py --base-url ... --cold   # idles 16 min, then times one cold start
+```
+
 ### Dashboard Static Site
 
 Create a separate Render Static Site from the same repository:
@@ -40,8 +64,8 @@ Set these build-time environment variables, replacing the hostname if the API
 service uses another name:
 
 ```text
-VITE_API_BASE_URL=https://claudebridge-backend.onrender.com/api/v1
-VITE_WS_URL=wss://claudebridge-backend.onrender.com/api/v1/ws
+VITE_API_BASE_URL=https://claudebridge-backend-sg.onrender.com/api/v1
+VITE_WS_URL=wss://claudebridge-backend-sg.onrender.com/api/v1/ws
 ```
 
 After Render assigns the static-site URL, set the backend's `CORS_ORIGINS` to

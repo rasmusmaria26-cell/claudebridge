@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, func, or_, select
 
 from app.api.deps import AnyPrincipal, DbSession, resolve_workspace_id
+from app.config import get_settings
 from app.models import (
     Agent,
     Approval,
@@ -27,7 +28,7 @@ from app.models.enums import (
     WorkflowStatus,
 )
 from app.schemas.messages import MessageOut, MessagePage
-from app.services import access, agent_service, channel_service
+from app.services import access, channel_service
 from app.services.actor import Actor
 from app.services.presenters import agent_out
 from app.utils.errors import NotFoundError, PermissionDenied
@@ -67,10 +68,17 @@ def overview(
     principal: AnyPrincipal, db: DbSession, workspace_id: uuid.UUID | None = None
 ) -> Overview:
     ws = _user_workspace(db, principal, workspace_id)
+    # Agent counts in SQL: same rule as agent_service.effective_status (never seen or silent for
+    # longer than the offline window counts as offline, whatever status it last reported).
+    cutoff = datetime.now(UTC) - timedelta(seconds=get_settings().agent_offline_after_seconds)
+    silent = or_(Agent.last_seen_at.is_(None), Agent.last_seen_at < cutoff)
     counts = {s.value: 0 for s in AgentStatus}
-    agents = db.scalars(select(Agent).where(Agent.workspace_id == ws)).all()
-    for a in agents:
-        counts[agent_service.effective_status(a).value] += 1
+    for is_silent, stored, n in db.execute(
+        select(silent, Agent.status, func.count())
+        .where(Agent.workspace_id == ws)
+        .group_by(silent, Agent.status)
+    ):
+        counts[(AgentStatus.OFFLINE if is_silent else stored).value] += n
     by_status = dict(
         db.execute(
             select(Task.status, func.count())
@@ -80,26 +88,20 @@ def overview(
         ).all()
     )
     since = datetime.now(UTC) - timedelta(hours=24)
-    return Overview(
-        agents=AgentCounts(total=len(agents), **counts),
-        active_projects=db.scalar(
+    active_projects, pending_approvals, running_workflows, messages_24h = db.execute(
+        select(
             select(func.count())
             .select_from(Project)
             .where(Project.workspace_id == ws, Project.status == ProjectStatus.ACTIVE)
-        ),
-        tasks_by_status={s.value: n for s, n in by_status.items()},
-        running_tasks=by_status.get(TaskStatus.RUNNING, 0),
-        pending_approvals=db.scalar(
+            .scalar_subquery(),
             select(func.count())
             .select_from(Approval)
             .where(Approval.workspace_id == ws, Approval.status == ApprovalStatus.PENDING)
-        ),
-        running_workflows=db.scalar(
+            .scalar_subquery(),
             select(func.count())
             .select_from(Workflow)
             .where(Workflow.workspace_id == ws, Workflow.status == WorkflowStatus.RUNNING)
-        ),
-        messages_last_24h=db.scalar(
+            .scalar_subquery(),
             select(func.count())
             .select_from(Message)
             .where(
@@ -107,7 +109,17 @@ def overview(
                 Message.channel_id.is_(None),  # agent mail; chat has its own counts
                 Message.created_at >= since,
             )
-        ),
+            .scalar_subquery(),
+        )
+    ).one()
+    return Overview(
+        agents=AgentCounts(total=sum(counts.values()), **counts),
+        active_projects=active_projects,
+        tasks_by_status={s.value: n for s, n in by_status.items()},
+        running_tasks=by_status.get(TaskStatus.RUNNING, 0),
+        pending_approvals=pending_approvals,
+        running_workflows=running_workflows,
+        messages_last_24h=messages_24h,
     )
 
 

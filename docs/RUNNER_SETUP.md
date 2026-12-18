@@ -73,7 +73,7 @@ Set two environment variables in the shell that starts Claude Code (the token is
 `settings.json`):
 
 ```bash
-export CLAUDEBRIDGE_URL=https://claudebridge-backend.onrender.com
+export CLAUDEBRIDGE_URL=https://claudebridge-backend-sg.onrender.com
 export CLAUDEBRIDGE_TOKEN=cbat_...        # CLAUDEBRIDGE_AGENT_TOKEN is accepted too
 ```
 
