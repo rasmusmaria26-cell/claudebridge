@@ -17,6 +17,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import winproc
 from .config import ProjectConfig, RunnerConfig, within
 
 # Files the runner never commits on its own: credentials are not project memory or history.
@@ -85,7 +86,7 @@ class WorkspaceManager:
         # hooks (pre-commit, post-checkout, ...) and core.fsmonitor are both attacker-controllable.
         hooks = self._c.state_dir / "no-hooks"
         hooks.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.run(
+        proc = winproc.run(
             [
                 "git",
                 "-c",

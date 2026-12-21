@@ -7,12 +7,13 @@ import sys
 import threading
 import time
 
-from . import __version__
+from . import __version__, runlog
 from .api_client import ApiClient, ApiError, NetworkError
 from .config import ConfigError, RunnerConfig, load_config
 from .heartbeat import HeartbeatThread, RunnerState
 from .inbox_listener import TaskListener
 from .result_reporter import ResultReporter
+from .status_file import ControlWatcher, clear_status
 from .task_executor import TaskExecutor
 
 log = logging.getLogger("claudebridge.runner")
@@ -169,12 +170,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--once", action="store_true", help="poll once, run a task if any, exit")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
-    logging.basicConfig(
-        level=args.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
+    runlog.setup_logging(args.log_level)  # console only until the state dir is known
     try:
         config = load_config(args.config)
         lock = SingleInstance(config.state_dir)  # noqa: F841 - must stay referenced
+        runlog.setup_logging(args.log_level, config.state_dir)  # adds the rotating file log
+        clear_status(config.state_dir)  # a stale stop sentinel from a previous run must not stop us
         if config.host_token:
             from .host_runner import HostRunner
 
@@ -186,6 +187,18 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     signal.signal(signal.SIGINT, runner.request_shutdown)
     signal.signal(signal.SIGTERM, runner.request_shutdown)
+    watcher = ControlWatcher(
+        config.state_dir,
+        runner.request_shutdown,
+        lambda: {
+            "version": __version__,
+            "mode": "host" if config.host_token else "single",
+            "server_url": config.server_url,
+            "host_name": config.host_name,
+            "state": getattr(getattr(runner, "state", None), "state", "hosting"),
+        },
+    )
+    watcher.start()
     try:
         if args.once:
             runner.start()
@@ -197,7 +210,11 @@ def main(argv: list[str] | None = None) -> int:
             runner.run_forever()
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
+        log.error("configuration error: %s", exc)
         return 2
+    finally:
+        watcher.halt()
+        clear_status(config.state_dir)
     return 0
 
 

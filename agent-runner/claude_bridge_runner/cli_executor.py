@@ -24,6 +24,7 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
+from . import winproc
 from .claude_executor import (
     STDERR_TAIL_CHARS,
     ExecRequest,
@@ -140,7 +141,7 @@ class CliExecutor:
         )
         creation = {}
         if sys.platform == "win32":
-            creation["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            creation["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | winproc.win_flags()
         else:
             creation["start_new_session"] = True
         try:

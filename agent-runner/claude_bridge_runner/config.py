@@ -133,14 +133,44 @@ def within(child: Path, root: Path) -> bool:
     return child == root or root in child.parents
 
 
-def load_config(path: str | os.PathLike, env: dict[str, str] | None = None) -> RunnerConfig:
-    env = dict(os.environ) if env is None else env
+def load_config(
+    path: str | os.PathLike,
+    env: dict[str, str] | None = None,
+    *,
+    keyring_backend=None,
+) -> RunnerConfig:
+    """Reads the TOML and resolves the host token (env > token_file > OS keyring).
+
+    The OS keyring is consulted only for a real process (`env is None`) or when a backend is passed,
+    so tests that hand in an explicit environment stay hermetic. The token is added to a *copy* of the
+    environment passed to `build_config`; `os.environ` is never modified, so child CLIs never see it.
+    """
+    use_stores = env is None or keyring_backend is not None
+    env = dict(os.environ) if env is None else dict(env)
     try:
         raw = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ConfigError(f"Config file not found: {path}") from None
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"Invalid TOML in {path}: {exc}") from None
+    if use_stores and not env.get(TOKEN_ENV, "").strip():
+        from . import secrets_store
+
+        try:
+            found = secrets_store.resolve_host_token(
+                raw,
+                env,
+                token_env=HOST_TOKEN_ENV,
+                backend=keyring_backend,
+                base_dir=Path(path).resolve().parent,
+            )
+        except secrets_store.SecretsError as exc:
+            raise ConfigError(
+                f"Cannot read the host token: {exc}. Fix the keyring, set {HOST_TOKEN_ENV}, "
+                "or point token_file at a private file."
+            ) from None
+        if found:
+            env[HOST_TOKEN_ENV] = found
     return build_config(raw, env)
 
 
@@ -156,8 +186,9 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
     host_token = env.get(HOST_TOKEN_ENV, "").strip() or None
     if not token and not host_token:
         raise ConfigError(
-            f"Set {TOKEN_ENV} (or {HOST_TOKEN_ENV} for host mode) in the environment "
-            "(tokens are never read from a file)"
+            f"Set {TOKEN_ENV} (or {HOST_TOKEN_ENV} for host mode) in the environment, or run "
+            "`claude-bridge-runner setup` to store a host token in the OS keyring "
+            "(tokens are never kept in runner.toml)"
         )
     required = ("server_url", "approved_roots", "worktrees_dir", "state_dir")
     for key in required:
@@ -287,7 +318,11 @@ def build_config(raw: dict, env: dict[str, str]) -> RunnerConfig:
         max_budget_usd=float(budget) if budget is not None else None,
         permission_mode=mode,
         allowed_tools=allowed,
-        denied_tools=tuple(raw.get("denied_tools", DEFAULT_DENIED_TOOLS)),
+        denied_tools=tuple(
+            dict.fromkeys(
+                (*raw.get("denied_tools", DEFAULT_DENIED_TOOLS), *raw.get("extra_denied_tools", ()))
+            )
+        ),
         poll_interval_seconds=float(raw.get("poll_interval_seconds", 5.0)),
         request_timeout_seconds=float(raw.get("request_timeout_seconds", 30.0)),
         max_retry_attempts=int(raw.get("max_retry_attempts", 5)),

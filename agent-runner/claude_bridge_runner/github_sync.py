@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import winproc
 from .config import ProjectConfig, RunnerConfig
 from .workspace_manager import Workspace, WorkspaceError, WorkspaceManager
 
@@ -113,7 +114,7 @@ class GitHubSync:
         self,
         config: RunnerConfig,
         workspaces: WorkspaceManager,
-        run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+        run: Callable[..., subprocess.CompletedProcess] = winproc.run,
     ) -> None:
         self._c = config
         self._ws = workspaces

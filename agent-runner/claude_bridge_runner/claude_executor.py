@@ -23,6 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import winproc
 from .config import HOST_TOKEN_ENV, TOKEN_ENV, RunnerConfig
 from .permission_manager import PermissionPolicy, cli_permission_args, summarize_denials
 
@@ -73,7 +74,7 @@ def claude_supports_isolation(command: tuple[str, ...]) -> bool:
         try:
             # An empty scratch directory as cwd: this probe must never run inside a repository.
             with tempfile.TemporaryDirectory(prefix="cb-probe-") as scratch:
-                out = subprocess.run(
+                out = winproc.run(
                     [*command, "--help"],
                     capture_output=True,
                     text=True,
@@ -148,7 +149,7 @@ def kill_tree(proc: subprocess.Popen, grace: float) -> None:
     if proc.poll() is not None:
         return
     if sys.platform == "win32":
-        subprocess.run(
+        winproc.run(
             ["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, check=False
         )
     else:
@@ -194,7 +195,7 @@ class ClaudeExecutor:
         argv = build_argv(self._c, req, isolate=isolate)
         creation = {}
         if sys.platform == "win32":
-            creation["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            creation["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | winproc.win_flags()
         else:
             creation["start_new_session"] = True
         try:

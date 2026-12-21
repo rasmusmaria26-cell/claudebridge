@@ -11,6 +11,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
+from . import winproc
 from .config import EXECUTORS, RunnerConfig
 
 DEFAULT_BINARIES = {"claude": "claude", "codex": "codex", "agy": "agy"}
@@ -70,7 +71,7 @@ def _probe_binary(
 def probe_installed_executors(
     config: RunnerConfig,
     *,
-    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    run: Callable[..., subprocess.CompletedProcess] = winproc.run,
     use_orca: bool = True,
 ) -> tuple[str, ...]:
     """Returns installed tools permitted by `config.effective_allowed_executors()` in stable order."""
