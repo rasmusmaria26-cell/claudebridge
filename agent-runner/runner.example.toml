@@ -6,7 +6,8 @@ agent_name = "beta"                            # used in branch names: agent/<na
 claude_command = ["claude"]                    # the Claude Code CLI (already logged in locally)
 
 # --- Option A: Multi-Executor Host Runner (recommended for Orchestrator mode) ---
-# Register a Host Runner in Settings -> Host Runners and export CLAUDEBRIDGE_HOST_TOKEN="cbht_...".
+# Easiest: run `claude-bridge-runner setup` (stores the token in the OS keyring and writes this file for you).
+# Manual: register a Host Runner in Settings -> Host Runners and export CLAUDEBRIDGE_HOST_TOKEN="cbht_...".
 # When CLAUDEBRIDGE_HOST_TOKEN is set, this single process hosts Claude, Codex, and Antigravity lanes:
 # host_name = "my-laptop"
 # allowed_executors = ["claude", "codex", "agy"]

@@ -8,6 +8,7 @@ import { useWorkspace } from "../context/WorkspaceContext";
 import { useResource } from "../hooks/useResource";
 import { useAgents, useProjects } from "../hooks/useWorkspaceData";
 import { api, ApiError } from "../services/api";
+import { hostHint, runnerSetupCommands } from "../lib/runnerSetup";
 import { serverOrigin } from "../services/endpoints";
 import type { Agent, Host, WorkspaceInvite } from "../types/api";
 
@@ -602,8 +603,19 @@ function HostRunners({ onHostToken }: { onHostToken: (host: string, token: strin
   }
 
   const list = hosts.data ?? [];
+  const cmds = runnerSetupCommands(serverOrigin());
   return (
     <div className="space-y-4">
+      <div className="space-y-2" aria-label="Set up this computer">
+        <p className="text-sm font-medium text-ink">Set up this computer</p>
+        <p className="text-xs text-faint">
+          Run these in a terminal on the computer that will run your agents. You sign in there; no token is shown or copied here, it goes
+          straight into your OS keyring, and the runner starts automatically when you sign in to Windows.
+        </p>
+        <CodeSnippet label="Install and set up (PowerShell)" code={cmds.all} />
+        <p className="font-mono text-[11px] text-faint">Using a repo clone instead? {cmds.fallback}</p>
+      </div>
+      <p className="border-t border-white/10 pt-3 text-xs font-medium text-muted">Advanced: register a token manually</p>
       <form onSubmit={register} className="flex flex-wrap items-end gap-2" aria-label="Register host runner">
         <div className="min-w-44 flex-1">
           <Field label="Host name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} placeholder="my-laptop" required maxLength={120} />}</Field>
@@ -624,6 +636,7 @@ function HostRunners({ onHostToken }: { onHostToken: (host: string, token: strin
                 <p className="text-xs text-muted">
                   Tools: {h.installed_executors.length > 0 ? h.installed_executors.join(", ") : "none reported"}
                 </p>
+                {hostHint(h) && <p className="mt-0.5 text-xs text-warn">{hostHint(h)}</p>}
               </div>
               <div className="flex items-center gap-2">
                 <StatusPill status={h.status} />

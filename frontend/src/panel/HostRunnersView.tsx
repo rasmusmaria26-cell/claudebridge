@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ToolIcon } from "../components/ToolIcon";
 import { StatusPill } from "../components/ui";
+import { hostHint, runnerSetupCommands } from "../lib/runnerSetup";
 import { isToolKey } from "../lib/tools";
 import type { Host, HostRegistration } from "../types/api";
 import { panelClient, toPanelError } from "./client";
@@ -15,6 +16,7 @@ export default function HostRunnersView({
   error,
   role,
   previewManager,
+  serverUrl,
   onBack,
   onRetry,
   onChanged,
@@ -23,10 +25,14 @@ export default function HostRunnersView({
   error: Error | null;
   role: "owner" | "admin" | "member" | "viewer" | null | undefined;
   previewManager?: boolean;
+  /** The server this panel is signed in to; put into the copy-paste setup command (never a secret). */
+  serverUrl?: string | null;
   onBack: () => void;
   onRetry: () => void;
   onChanged: () => void;
 }) {
+  const cmds = serverUrl ? runnerSetupCommands(serverUrl) : null;
+  const [copiedSetup, setCopiedSetup] = useState(false);
   const writable = canReview(role, previewManager);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -78,6 +84,20 @@ export default function HostRunnersView({
       <SubHeader title="Host runners" onBack={onBack} />
       {actErr && <ErrorBox error={actErr} />}
 
+      {cmds && (
+        <div className="panel-card min-w-0 space-y-1.5 rounded-xl p-2.5" aria-label="Set up this computer">
+          <p className="text-[11.5px] font-semibold text-ink">Set up this computer</p>
+          <p className="text-[10.5px] text-muted">Run in a terminal there. You sign in in that terminal; no token is shown or copied.</p>
+          <pre className="max-w-full overflow-x-auto rounded-lg border border-line bg-canvas/70 p-1.5 font-mono text-[10px] leading-snug text-ink">{cmds.all}</pre>
+          <SmallButton
+            variant="primary"
+            onClick={() => void navigator.clipboard?.writeText(cmds.all).then(() => setCopiedSetup(true)).catch(() => {})}
+          >
+            {copiedSetup ? "Copied setup command" : "Copy setup command"}
+          </SmallButton>
+        </div>
+      )}
+
       {created && (
         <div className="panel-card min-w-0 space-y-2 rounded-xl border border-accent/40 p-2.5" role="status">
           <div className="flex items-center justify-between gap-2">
@@ -126,6 +146,7 @@ export default function HostRunnersView({
                 </span>
                 <StatusPill status={h.status} />
               </div>
+              {hostHint(h) && <p className="text-[10px] leading-snug text-warn">{hostHint(h)}</p>}
               <div className="flex min-w-0 items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10.5px] text-muted">
                   {h.installed_executors.length === 0 ? (

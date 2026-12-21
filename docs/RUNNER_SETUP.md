@@ -17,6 +17,43 @@ python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt 
 
 Requirements: `git`, and the `claude` CLI already logged in (`claude` works interactively).
 
+## One-command setup and background service (recommended on Windows)
+
+Install the runner once, then run setup. It asks for your ClaudeBridge login (the password is read in the terminal, used once and never
+stored), registers this computer as a host, stores the host token in the **OS keyring** (never printed, never in a file or an argument),
+detects `claude`/`codex`/`agy`, offers to map local checkouts to projects (matched by `origin` URL), writes
+`~/.claudebridge-runner/runner.toml`, and can start the runner automatically when you sign in.
+
+```powershell
+pipx install "git+https://github.com/rasmusmaria26-cell/claudebridge.git@dev/multi-agent-executors#subdirectory=agent-runner"
+claude-bridge-runner setup --server https://claudebridge-backend-sg.onrender.com
+```
+
+The dashboard (Settings > Host Runners) and the ORCA panel (More > Host runners) show this exact command with your server filled in and a
+Copy button. Using a repo clone instead of pipx? Run `<venv>\Scripts\python.exe -m claude_bridge_runner setup --server <url>` from `agent-runner`.
+
+```text
+claude-bridge-runner service install|uninstall|start|stop|status|logs   # background runner (Task Scheduler)
+claude-bridge-runner doctor                                              # read-only checks, with next steps
+claude-bridge-runner host approve [--list] [agent...]                    # adopt new agents when host_new_agents = ask
+claude-bridge-runner host token | forget                                 # re-enter / delete the stored token
+claude-bridge-runner setup --rotate                                      # new token: registers a new host, revokes the old one
+```
+
+* **Re-running `setup` is safe.** It rewrites only two fenced blocks (`# >>> claude-bridge-runner setup ... <<<`). Everything outside
+  them, including your `[[projects]]` settings (`github`, `github_merge_on_approve`, ...), comments and any key you set yourself, is kept;
+  a copy of the previous file is saved as `runner.toml.bak`. Put changes you want to keep outside the blocks.
+* **The runner runs only while you are signed in to Windows** (as you, so it can use your keyring and CLI logins). Agents are offline
+  while you are signed out. Logs: `claude-bridge-runner service logs -f` (`~/.claudebridge-runner/logs/runner.log`, 5 x 2 MB, tokens redacted).
+* **New agents:** with at least one mapped project `setup` uses `host_new_agents = "auto"`; otherwise `ask`, and a background service cannot
+  prompt, so list and approve with `host approve`.
+* **Offline after a reboot?** `claude-bridge-runner doctor` checks the config, token, server, tools and service, and
+  `service status` tells you if the interpreter moved. A revoked token needs `setup --rotate`.
+* **No keyring** (some headless or locked-down machines): setup stops before registering anything. `setup --token-file <path>` stores the token
+  in a private file instead (weaker; the runner refuses a file that others can read or that is inside a git repository).
+* The manual flow below (register a host in the dashboard, set `CLAUDEBRIDGE_HOST_TOKEN`, run `python -m claude_bridge_runner --config ...`)
+  still works unchanged.
+
 ## Register an agent from the terminal (no dashboard)
 
 ```bash

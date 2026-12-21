@@ -64,13 +64,29 @@ directly. This reduces risk; it cannot eliminate it, because the model itself de
 * Claude Code runs via `subprocess` with an argument list (never a shell), the task text on stdin (never in argv), an explicit allowlist
   (`Read/Glob/Grep/Edit/Write` and specific `Bash(git …)` patterns), a denylist (`git push`, `gh`, `rm`, `curl`, `wget`, `WebFetch`), no
   interactive permission prompts, and `bypassPermissions` / unrestricted `Bash` are rejected at config load.
-* Both `CLAUDEBRIDGE_AGENT_TOKEN` and `CLAUDEBRIDGE_HOST_TOKEN` are read only from the environment (or minted
-  in memory per hosted lane) and are removed from the environment of every child CLI and git process, together with `GH_TOKEN`, `GITHUB_TOKEN`,
-  any `CLAUDEBRIDGE_*` variable and names in `child_env_deny` (a denylist: Windows CLIs need most other variables).
+* Tokens are never kept in `runner.toml`, in arguments, or in logs. The host token is resolved in this order:
+  `CLAUDEBRIDGE_HOST_TOKEN` in the environment, then the **OS keyring** (Windows Credential Manager; written by
+  `claude-bridge-runner setup`), then an explicit `token_file` (opt-in and weaker: it must be readable only by your user and outside
+  any git work tree, or the runner refuses to start). If the keyring is unusable the runner **fails closed**; it never falls back to
+  a plaintext file by itself. The resolved token is held only in the in-memory config (never `os.environ`), so it is not in the
+  environment of any child CLI. Lane tokens are minted in memory. `GH_TOKEN`, `GITHUB_TOKEN`, any `CLAUDEBRIDGE_*` variable and names in
+  `child_env_deny` are also removed from every child CLI and git process (a denylist: Windows CLIs need most other variables).
+* **What the keyring does and does not protect.** It keeps the token out of files, history, process listings, logs and backups. It does
+  **not** stop another process running as the same Windows user (for example a coding CLI allowed to run arbitrary commands) from reading
+  it. Files written by `setup` therefore add `Bash(cmdkey *)`, `Bash(powershell *)`, `Bash(pwsh *)`, `Bash(reg *)` and
+  `Bash(python *keyring*)` to the denied tools of the Claude lane; Codex and agy use their own sandboxes, so review what they may run. A
+  leaked host token is contained by revoking the host (Settings > Host Runners).
+* **Background service (Windows).** `service install` creates a per-user Task Scheduler logon task that runs as you, only while you are
+  signed in, with least privilege (no elevation, no stored password, not SYSTEM) so it can use your Credential Manager, `gh` and CLI
+  logins. It restarts on failure, writes a rotating log (`state_dir/logs`, tokens redacted), and stops gracefully through a `runner.stop`
+  file. The task command line contains only the interpreter, the module name and the config path. Hosted agents are offline while you
+  are signed out of Windows. If creating the task is denied, a Startup-folder launcher is used instead.
 * **Multi-executor host controls**: a local Host Runner intersects detected tools with `allowed_executors` (never
   allowing the server to invoke a tool the laptop owner excluded), bounds concurrent execution via `max_parallel_jobs`
   and `max_hosted_agents`, restricts adoption to `approved_roots` / configured `[[projects]]`, and requires local
-  confirmation (`host_new_agents = "ask"`, default) before adopting newly hosted sub-agents.
+  confirmation (`host_new_agents = "ask"`, the default) before adopting newly hosted sub-agents. A background service cannot prompt,
+  so `setup` picks `auto` only when at least one project mapping was configured (agents are still limited to the same owner, the allowed
+  tools, `max_hosted_agents` and the configured projects) and otherwise keeps `ask`, approved with `claude-bridge-runner host approve`.
 * Timeouts, turn limits and a spend cap apply; the whole process tree is killed on timeout, cancellation or shutdown.
 * **The runner never executes repository-controlled code itself**: its git calls run with an empty hooks directory and
   `core.fsmonitor=false`, and commits use `--no-verify`.

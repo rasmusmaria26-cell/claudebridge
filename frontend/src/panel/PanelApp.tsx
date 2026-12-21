@@ -441,6 +441,7 @@ export default function PanelApp() {
         error={hosts.error}
         role={session.role}
         previewManager={session.previewManager}
+        serverUrl={session.servers?.current ?? DEFAULT_SERVER}
         onBack={() => setRoute(null)}
         onRetry={hosts.reload}
         onChanged={bump}
