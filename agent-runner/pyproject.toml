@@ -1,3 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claude-bridge-runner"
+version = "0.1.0"
+description = "ClaudeBridge host runner: runs Claude Code, Codex and Antigravity tasks on your machine"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28,<1",
+    "keyring>=25,<26",
+]
+
+[project.scripts]
+claude-bridge-runner = "claude_bridge_runner.__main__:entry"
+
+[tool.setuptools]
+packages = ["claude_bridge_runner"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

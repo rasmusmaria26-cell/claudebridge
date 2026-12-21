@@ -86,3 +86,23 @@ def probe_installed_executors(
         if _probe_binary(cmd, run):
             available.append(kind)
     return tuple(available)
+
+
+def detect_kinds(
+    kinds: tuple[str, ...],
+    *,
+    run: Callable[..., subprocess.CompletedProcess] = winproc.run,
+    use_orca: bool = True,
+) -> dict[str, str | None]:
+    """kind -> absolute path of the installed CLI (resolving npm `.cmd` shims), or None if absent.
+
+    Used by `setup`, which writes the absolute paths into runner.toml because a Task Scheduler launch
+    does not get an interactive shell's PATH.
+    """
+    orca_found = _probe_orca(run) if use_orca else set()
+    out: dict[str, str | None] = {}
+    for kind in kinds:
+        binary = DEFAULT_BINARIES[kind]
+        resolved = shutil.which(binary)
+        out[kind] = resolved if resolved and (kind in orca_found or _probe_binary((resolved,), run)) else None
+    return out

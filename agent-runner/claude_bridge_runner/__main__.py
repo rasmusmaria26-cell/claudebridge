@@ -1,10 +1,27 @@
 import sys
 
-if len(sys.argv) > 1 and sys.argv[1] == "register":
-    from .register_cli import main as register_main
 
-    sys.exit(register_main(sys.argv[2:]))
+def entry(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    cmd = argv[0] if argv else ""
+    if cmd == "register":
+        from .register_cli import main as register_main
 
-from .main import main  # noqa: E402
+        return register_main(argv[1:])
+    if cmd == "setup":
+        from .setup_cli import main as setup_main
 
-sys.exit(main())
+        return setup_main(argv[1:])
+    if cmd in ("service", "host", "doctor"):
+        from .service_cli import main as service_main
+
+        return service_main(argv)
+    if cmd == "run":
+        argv = argv[1:]
+    from .main import main
+
+    return main(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(entry())
