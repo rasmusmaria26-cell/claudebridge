@@ -267,3 +267,66 @@ What happens, all after Claude has finished and committed:
 
 If `gh` is missing or logged out, the project is not opted in, or the remotes do not match, the task is delivered as before
 (branch and commit only) and the reason is recorded under `execution_metadata.github`.
+
+### Testing GitHub PRs and the CI gate
+
+Do this once before relying on the gate, using a throwaway task and a non-production base branch. Nothing here
+merges anything.
+
+**1. Run the automated tests first**
+
+```bash
+cd backend && python -m pytest tests/test_github_ci.py -q          # needs the test Postgres database running
+cd agent-runner && python -m pytest tests/test_github_sync.py -q   # no database needed
+cd frontend && npm test -- src/pages/ci-gate.test.tsx              # Approve / Refresh checks / Approve anyway UI
+```
+
+The backend tests create a temporary Postgres database. If Postgres is not reachable they fail with
+`ConnectionTimeout` errors at setup, not assertion errors: start the database (for example Docker Desktop with
+the compose file) and run them again. Record the exact passed/failed counts of all three.
+
+**2. Check the live prerequisites**
+
+- `gh auth status` shows the account that owns (or can write to) the target repository as the **active** account. If
+  another account is active, the repository can look "not found" for private repos. Switch with
+  `gh auth switch -u <account>`.
+- The checkout's `origin` remote and the ClaudeBridge project's `repository_url` point at the same repository.
+- The repository has a CI workflow under `.github/workflows/` that runs on `pull_request` for the base branch you
+  will use. Without it, no checks exist and the gate has nothing to wait for.
+- The local base branch matches `origin/<base>` (fetch first, fast-forward only).
+- In the local runner config, set the project to a non-production base branch and keep merging off:
+
+  ```toml
+  [[projects]]
+  id = "..."
+  path = "..."
+  base_branch = "dev"                # a branch that is not production
+  github = true
+  github_merge_on_approve = false    # keep false while testing
+  ```
+
+  The config must still load. Tokens are never read from the file, so check it with a dummy token in memory only,
+  for example `load_config("runner.toml", env={"CLAUDEBRIDGE_HOST_TOKEN": "dummy"})`.
+- Start the runner with the real host or agent token in the environment (`CLAUDEBRIDGE_HOST_TOKEN` or
+  `CLAUDEBRIDGE_AGENT_TOKEN`), never in a file or a chat.
+
+**3. Walk through every gate state**
+
+Assign a tiny, harmless task (for example: add one line to a docs file) to a hosted agent on the project, then check:
+
+1. The task finishes and a pull request is opened against the base branch. The PR number and URL appear on the
+   submission.
+2. While CI is **pending** or **failing**, **Approve** is blocked. The checks show as **CI evidence**, apart from the
+   agent's own test report.
+3. Press **Refresh checks**. The checks are re-read within about 30 seconds and the state updates.
+4. When CI **passes**, **Approve** becomes available. If you want to test the override instead, use
+   **Approve anyway**, give a reason, and confirm it is audited.
+5. With `github_merge_on_approve = false`, approving does **not** merge the pull request. Confirm the PR is still open.
+
+**4. Clean up**
+
+Close the test pull request without merging, delete the temporary remote branch
+(`git push origin --delete agent/<agent>/<task>`), and confirm the base branch has no new commits.
+
+If you change code while doing any of this, follow the repository's `AGENTS.md` (run impact analysis before editing
+a symbol and `detect_changes` before committing).
