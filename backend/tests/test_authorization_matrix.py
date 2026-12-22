@@ -28,6 +28,9 @@ PUBLIC = {
     ("POST", "/auth/logout"),
     ("GET", "/auth/config"),
     ("GET", "/invites/{token}"),
+    # browser pairing: anonymous by design (device secret / IP throttle); see test_host_pairing.py
+    ("POST", "/hosts/pair/start"),
+    ("POST", "/hosts/pair/token"),
 }
 
 
@@ -251,6 +254,15 @@ PROBES = [
         write=True,
     ),
     P("DELETE", "/hosts/{host_id}", write=True),
+    # pairing (user routes; a code nobody holds answers 404 to everyone, so nothing leaks)
+    P("GET", "/hosts/pair/lookup", query={"code": "ZZZZ-ZZZZ"}, viewer_status=404),
+    P(
+        "POST",
+        "/hosts/pair/approve",
+        {"user_code": "ZZZZ-ZZZZ", "workspace_id": "{workspace_id}", "host_name": "intruder"},
+        write=True,
+    ),
+    P("POST", "/hosts/pair/deny", {"user_code": "ZZZZ-ZZZZ"}, viewer_status=404),
     P("POST", "/runner/host/heartbeat", {}, agent_only=True),
     P("GET", "/runner/host/agents", agent_only=True),
     P("POST", "/runner/host/agents/{alpha_id}/token", {}, agent_only=True),

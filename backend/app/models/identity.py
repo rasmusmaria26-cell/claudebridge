@@ -183,3 +183,43 @@ class WorkspaceInvite(Base):
     last_used_at: Mapped[datetime | None] = tstz()
     revoked_at: Mapped[datetime | None] = tstz()
     created_at: Mapped[created_ts]
+
+
+class HostPairing(Base):
+    """A short-lived browser pairing between a runner and a signed-in user (device-code flow).
+
+    Only hashes of the device secret, the human code and the bind token are stored. The host token
+    (cbht_) is minted at exchange time and never rests here.
+    """
+
+    __tablename__ = "host_pairings"
+    __table_args__ = (Index("ix_host_pairings_status_expires_at", "status", "expires_at"),)
+
+    id: Mapped[uuid_pk]
+    device_secret_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    user_code_hash: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    client_info: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    loopback_port: Mapped[int | None] = mapped_column(Integer)
+    requested_host_name: Mapped[str | None] = mapped_column(String(120))
+    start_ip: Mapped[str | None] = mapped_column(String(45))
+    expires_at: Mapped[datetime] = tstz(nullable=False)
+    last_polled_at: Mapped[datetime | None] = tstz()
+    poll_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    approved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    host_name: Mapped[str | None] = mapped_column(String(120))
+    replace_host_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("hosts.id", ondelete="SET NULL")
+    )
+    bind_hash: Mapped[str | None] = mapped_column(String(64))
+    host_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("hosts.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[created_ts]
+    approved_at: Mapped[datetime | None] = tstz()
+    consumed_at: Mapped[datetime | None] = tstz()

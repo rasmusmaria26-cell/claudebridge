@@ -39,3 +39,26 @@ def check_chat_send(sender_kind: str, sender_id: uuid.UUID | None, channel_id: u
     ok, retry = _limiter().check(rule, f"{sender_kind}:{sender_id}:{channel_id}")
     if not ok:
         raise RateLimitedError("You are sending messages too fast. Slow down.", retry_after=retry)
+
+
+def _pair_check(rule: Rule, key: str, message: str) -> None:
+    ok, retry = _limiter().check(rule, key)
+    if not ok:
+        raise RateLimitedError(message, retry_after=retry)
+
+
+def check_pair_start(ip: str) -> None:
+    """Anonymous pairing starts per source IP (10 per 10 minutes)."""
+    _pair_check(Rule("pair_start", 10, 600), ip, "Too many pairing attempts. Try again later.")
+
+
+def check_pair_user(user_id: uuid.UUID) -> None:
+    """lookup/approve/deny per signed-in user (20 per 10 minutes)."""
+    _pair_check(Rule("pair_user", 20, 600), str(user_id), "Too many pairing requests. Slow down.")
+
+
+def check_pair_miss(user_id: uuid.UUID) -> None:
+    """Counts unknown/expired codes per user (10 per 10 minutes): blunts code guessing."""
+    _pair_check(
+        Rule("pair_miss", 10, 600), str(user_id), "Too many unknown codes. Try again later."
+    )
