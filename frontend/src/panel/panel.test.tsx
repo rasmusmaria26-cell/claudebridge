@@ -399,13 +399,14 @@ describe("ClaudeBridge panel", () => {
     expect(screen.queryByRole("button", { name: /^New task$/i })).toBeNull();
   });
 
-  it("switches Tasks into Kanban board view with columns and opens Task Detail from a card", async () => {
+  it("switches Tasks into Kanban board view with swimlane columns and opens Task Detail from a card", async () => {
     setup({
       "cb.tasks": () => ({
         items: [
           task({ id: "t-1", title: "Queued API task", status: "pending" }),
           task({ id: "t-2", title: "Active worker task", status: "running" }),
           task({ id: "t-3", title: "Shipped UI task", status: "completed" }),
+          task({ id: "t-4", title: "PR ready for review", status: "submitted" }),
         ],
         next_cursor: null,
       }),
@@ -421,17 +422,51 @@ describe("ClaudeBridge panel", () => {
     await userEvent.click(await screen.findByRole("tab", { name: /^Tasks/i }));
     await userEvent.click(await screen.findByRole("button", { name: /^board$/i }));
 
-    // One full-width column at a time, switched by the status tabs.
+    // Action-first Kanban swimlanes show active stages at once; Completed stays collapsed when active work exists.
     const board = await screen.findByTestId("panel-kanban");
-    expect(within(board).getByText("Queued API task")).toBeInTheDocument();
-    expect(within(board).queryByText("Active worker task")).toBeNull();
-    await userEvent.click(screen.getByRole("tab", { name: /^Running/ }));
+    const reviewLane = within(board).getByRole("region", { name: "Column Review" });
+    const runningLane = within(board).getByRole("region", { name: "Column Running" });
+    const pendingLane = within(board).getByRole("region", { name: "Column Pending" });
+    const completedLane = within(board).getByRole("region", { name: "Column Completed" });
+
+    expect(reviewLane).toHaveTextContent("PR ready for review");
+    expect(runningLane).toHaveTextContent("Active worker task");
+    expect(pendingLane).toHaveTextContent("Queued API task");
+    expect(within(completedLane).queryByText("Shipped UI task")).toBeNull();
+    // Review renders before Running and Pending.
+    expect(reviewLane.compareDocumentPosition(runningLane) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Expanding a collapsed Completed swimlane reveals done tasks; clicking a stage filter focuses just that column.
+    await userEvent.click(within(completedLane).getByRole("button", { name: /Completed/i }));
+    expect(completedLane).toHaveTextContent("Shipped UI task");
+
+    await userEvent.click(within(screen.getByRole("group", { name: "Kanban stages" })).getByRole("button", { name: /^Running/ }));
+    expect(within(board).queryByRole("region", { name: "Column Review" })).toBeNull();
     expect(screen.getByRole("region", { name: "Column Running" })).toHaveTextContent("Active worker task");
-    await userEvent.click(screen.getByRole("tab", { name: /^Completed/ }));
-    expect(screen.getByRole("region", { name: "Column Completed" })).toHaveTextContent("Shipped UI task");
-    await userEvent.click(screen.getByRole("tab", { name: /^Running/ }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all stages" }));
+    expect(within(board).getByRole("region", { name: "Column Review" })).toBeInTheDocument();
 
     await userEvent.click(within(screen.getByTestId("panel-kanban")).getByText("Active worker task"));
     expect(await screen.findByText("Running worker spec")).toBeInTheDocument();
+  });
+
+  it("auto-expands Completed and Failed swimlanes in Board view when no active work remains", async () => {
+    setup({
+      "cb.tasks": () => ({
+        items: [
+          task({ id: "t-3", title: "Shipped UI task", status: "completed" }),
+          task({ id: "t-4", title: "Errored build task", status: "failed" }),
+        ],
+        next_cursor: null,
+      }),
+    });
+    render(<PanelApp />);
+    await userEvent.click(await screen.findByRole("tab", { name: /^Tasks/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /^board$/i }));
+
+    const board = await screen.findByTestId("panel-kanban");
+    expect(within(board).getByText("Shipped UI task")).toBeInTheDocument();
+    expect(within(board).getByText("Errored build task")).toBeInTheDocument();
   });
 });

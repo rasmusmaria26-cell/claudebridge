@@ -11,13 +11,20 @@ const ACTIVE_STATUSES = new Set(["pending", "assigned", "accepted", "running", "
 const REVIEW_STATUSES = new Set(["submitted", "reviewing"]);
 const DONE_STATUSES = new Set(["completed", "failed", "cancelled"]);
 
-const KANBAN_COLUMNS: { key: string; title: string; statuses: TaskStatus[]; accent: string }[] = [
-  { key: "pending", title: "Pending", statuses: ["pending", "blocked"], accent: "bg-faint" },
-  { key: "assigned", title: "Assigned", statuses: ["assigned", "accepted"], accent: "bg-info/70" },
+const KANBAN_COLUMNS: {
+  key: string;
+  title: string;
+  statuses: TaskStatus[];
+  accent: string;
+  terminal?: boolean;
+  tint?: string;
+}[] = [
+  { key: "review", title: "Review", statuses: ["submitted", "reviewing"], accent: "bg-review", tint: "bg-review/5" },
   { key: "running", title: "Running", statuses: ["running"], accent: "bg-info" },
-  { key: "review", title: "Review", statuses: ["submitted", "reviewing"], accent: "bg-review" },
-  { key: "completed", title: "Completed", statuses: ["completed"], accent: "bg-ok" },
-  { key: "failed", title: "Failed", statuses: ["failed", "cancelled"], accent: "bg-bad" },
+  { key: "assigned", title: "Assigned", statuses: ["assigned", "accepted"], accent: "bg-info/70" },
+  { key: "pending", title: "Pending", statuses: ["pending", "blocked"], accent: "bg-faint" },
+  { key: "completed", title: "Completed", statuses: ["completed"], accent: "bg-ok", terminal: true },
+  { key: "failed", title: "Failed", statuses: ["failed", "cancelled"], accent: "bg-bad", terminal: true, tint: "bg-bad/5" },
 ];
 
 export default function TasksView({
@@ -37,7 +44,8 @@ export default function TasksView({
 }) {
   const [mode, setMode] = useState<Mode>("list");
   const [filter, setFilter] = useState<Filter>("all");
-  const [activeCol, setActiveCol] = useState<string>("pending");
+  const [focusedCol, setFocusedCol] = useState<string | null>(null);
+  const [collapsedCols, setCollapsedCols] = useState<Record<string, boolean>>({});
 
   const agentNames = useMemo(() => new Map(agents.map((a) => [a.id, a.name])), [agents]);
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
@@ -73,6 +81,23 @@ export default function TasksView({
     [scoped],
   );
 
+  const hasActiveWork = useMemo(
+    () => byColumn.some((col) => !col.terminal && col.items.length > 0),
+    [byColumn],
+  );
+
+  const isColumnOpen = (col: (typeof byColumn)[number]) => {
+    if (focusedCol === col.key) return true;
+    const override = collapsedCols[col.key];
+    if (override !== undefined) return !override;
+    return col.terminal ? !hasActiveWork : true;
+  };
+
+  const toggleColumn = (col: (typeof byColumn)[number]) => {
+    const open = isColumnOpen(col);
+    setCollapsedCols((prev) => ({ ...prev, [col.key]: open }));
+  };
+
   const chips: [Filter, string][] = [
     ["all", "All"],
     ["active", "Active"],
@@ -105,9 +130,11 @@ export default function TasksView({
     );
   };
 
-  const column = byColumn.find((c) => c.key === activeCol) ?? byColumn[0];
+  const visibleColumns = focusedCol
+    ? byColumn.filter((c) => c.key === focusedCol)
+    : byColumn.filter((c) => c.items.length > 0);
 
-  const taskRow = (t: Task) => (
+  const taskRow = (t: Task, wrapTitle = false) => (
     <li key={t.id} className="min-w-0">
       <button
         type="button"
@@ -115,7 +142,14 @@ export default function TasksView({
         className="panel-row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-2 text-left"
       >
         <div className="min-w-0 flex-1 space-y-1">
-          <p className="min-w-0 truncate text-[12px] font-medium text-ink" title={t.title}>
+          <p
+            className={
+              wrapTitle
+                ? "line-clamp-2 min-w-0 break-words text-[12px] font-medium leading-snug text-ink"
+                : "min-w-0 truncate text-[12px] font-medium text-ink"
+            }
+            title={t.title}
+          >
             {t.title}
           </p>
           {renderCardMeta(t)}
@@ -189,23 +223,25 @@ export default function TasksView({
             })}
           </div>
         ) : (
-          <div className="flex min-w-0 flex-wrap gap-x-0.5 gap-y-0.5" role="tablist" aria-label="Kanban columns">
+          <div className="grid min-w-0 grid-cols-3 gap-0.5 rounded-lg bg-surface p-0.5" role="group" aria-label="Kanban stages">
             {byColumn.map((col) => {
-              const active = column.key === col.key;
+              const selected = focusedCol === col.key;
+              const empty = col.items.length === 0;
               return (
                 <button
                   key={col.key}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveCol(col.key)}
-                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
-                    active ? "bg-surface2 text-ink" : "text-muted hover:text-ink"
+                  aria-pressed={selected}
+                  onClick={() => setFocusedCol((cur) => (cur === col.key ? null : col.key))}
+                  className={`inline-flex min-w-0 cursor-pointer items-center justify-between gap-1 rounded-md px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
+                    selected ? "bg-surface2 text-ink shadow-sm" : empty ? "text-faint opacity-60 hover:opacity-90" : "text-muted hover:text-ink"
                   }`}
                 >
-                  <span className={`h-1.5 w-1.5 rounded-full ${col.accent}`} aria-hidden />
-                  <span>{col.title}</span>
-                  <span className="tabular-nums text-faint">{col.items.length}</span>
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${col.accent}`} aria-hidden />
+                    <span className="truncate">{col.title}</span>
+                  </span>
+                  <span className="shrink-0 tabular-nums text-faint">{col.items.length}</span>
                 </button>
               );
             })}
@@ -217,16 +253,85 @@ export default function TasksView({
         visible.length === 0 ? (
           <Empty>No tasks match this filter.</Empty>
         ) : (
-          <ul className={`panel-surface p-1 ${LIST}`}>{visible.map(taskRow)}</ul>
+          <ul className={`panel-surface p-1 ${LIST}`}>{visible.map((t) => taskRow(t))}</ul>
         )
       ) : (
-        <section data-testid="panel-kanban" aria-label={`Column ${column.title}`} className="min-w-0">
-          {column.items.length === 0 ? (
-            <Empty>No {column.title.toLowerCase()} tasks.</Empty>
-          ) : (
-            <ul className={`panel-surface p-1 ${LIST}`}>{column.items.map(taskRow)}</ul>
+        <div data-testid="panel-kanban" className="min-w-0 space-y-2">
+          {focusedCol && (
+            <div className="flex items-center justify-between px-0.5 text-[10.5px] text-muted">
+              <span>Showing {visibleColumns[0]?.title ?? focusedCol} only</span>
+              <button
+                type="button"
+                onClick={() => setFocusedCol(null)}
+                className="cursor-pointer font-medium text-ink underline-offset-2 hover:underline"
+              >
+                Show all stages
+              </button>
+            </div>
           )}
-        </section>
+          {visibleColumns.length === 0 ? (
+            <Empty>No tasks match this filter.</Empty>
+          ) : (
+            visibleColumns.map((col) => {
+              const open = isColumnOpen(col);
+              return (
+                <section
+                  key={col.key}
+                  aria-label={`Column ${col.title}`}
+                  className="panel-surface min-w-0 overflow-hidden"
+                >
+                  <div className={`h-0.5 w-full ${col.accent}`} aria-hidden />
+                  {focusedCol ? (
+                    <div className={`flex items-center justify-between gap-2 px-2.5 py-1.5 ${col.tint ?? ""}`}>
+                      <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink">
+                        <span className={`h-1.5 w-1.5 rounded-full ${col.accent}`} aria-hidden />
+                        {col.title}
+                      </span>
+                      <span className="text-[10.5px] font-medium tabular-nums text-muted">{col.items.length}</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      onClick={() => toggleColumn(col)}
+                      className={`panel-row flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left ${col.tint ?? ""}`}
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink">
+                        <span className={`h-1.5 w-1.5 rounded-full ${col.accent}`} aria-hidden />
+                        {col.title}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[10.5px] font-medium tabular-nums text-muted">
+                        <span>{col.items.length}</span>
+                        <svg
+                          width="11"
+                          height="11"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                          className={`text-faint transition-transform ${open ? "rotate-90" : ""}`}
+                        >
+                          <path d="m9 18 6-6-6-6" />
+                        </svg>
+                      </span>
+                    </button>
+                  )}
+                  {open &&
+                    (col.items.length === 0 ? (
+                      <div className="px-2.5 py-3 text-center text-[11px] text-faint">
+                        No {col.title.toLowerCase()} tasks.
+                      </div>
+                    ) : (
+                      <ul className={`px-1 pb-1 pt-0.5 ${LIST}`}>{col.items.map((t) => taskRow(t, true))}</ul>
+                    ))}
+                </section>
+              );
+            })
+          )}
+        </div>
       )}
     </div>
   );
