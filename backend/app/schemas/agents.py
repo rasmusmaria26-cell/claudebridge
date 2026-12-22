@@ -43,6 +43,10 @@ class AgentOut(BaseModel):
     commander_id: uuid.UUID | None = None
     host_id: uuid.UUID | None = None
     executor: str | None = None
+    owner_id: uuid.UUID | None = None
+    owner_name: str | None = (
+        None  # the owner's display name (never their email); list endpoints fill it
+    )
     status: AgentStatus  # effective: 'offline' once heartbeats stop
     last_seen_at: datetime | None
     runner_version: str | None

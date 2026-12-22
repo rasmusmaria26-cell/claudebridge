@@ -10,6 +10,11 @@ from app.services import agent_service
 from app.services.presenters import agent_out
 
 
+def _listed(db, agents) -> list[dict]:
+    owners = agent_service.owner_names(db, agents)
+    return [agent_out(a, owner_name=owners.get(a.owner_id)).model_dump(mode="json") for a in agents]
+
+
 def register(mcp: MCPServer) -> None:
     @mcp.tool()
     async def register_agent(
@@ -91,10 +96,7 @@ def register(mcp: MCPServer) -> None:
     async def list_agents() -> list[dict]:
         """Agents visible to you (everyone in your workspace) with effective online/offline status."""
         return await with_agent(
-            lambda db, agent: [
-                agent_out(a).model_dump(mode="json")
-                for a in agent_service.list_agents(db, agent.workspace_id)
-            ]
+            lambda db, agent: _listed(db, agent_service.list_agents(db, agent.workspace_id))
         )
 
     @mcp.tool()

@@ -53,7 +53,8 @@ def list_agents(
     ws = resolve_workspace_id(db, principal, workspace_id)
     agents = agent_service.list_agents(db, ws)
     current = agent_service.current_tasks(db, [a.id for a in agents])
-    return [to_out(a, current.get(a.id)) for a in agents]
+    owners = agent_service.owner_names(db, agents)
+    return [to_out(a, current.get(a.id), owners.get(a.owner_id)) for a in agents]
 
 
 @router.post("/heartbeat", response_model=AgentOut)
@@ -114,7 +115,8 @@ def _visible(db, principal, agent_id: uuid.UUID) -> Agent:
 @router.get("/{agent_id}", response_model=AgentOut)
 def get_agent(agent_id: uuid.UUID, principal: AnyPrincipal, db: DbSession) -> AgentOut:
     agent = _visible(db, principal, agent_id)
-    return to_out(agent, agent_service.current_tasks(db, [agent.id]).get(agent.id))
+    owner = agent_service.owner_names(db, [agent]).get(agent.owner_id)
+    return to_out(agent, agent_service.current_tasks(db, [agent.id]).get(agent.id), owner)
 
 
 @router.patch("/{agent_id}/status", response_model=AgentOut)

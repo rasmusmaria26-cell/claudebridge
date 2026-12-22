@@ -11,7 +11,9 @@ from app.schemas.tasks import TaskDetail, TaskEventOut, TaskOut, TaskResultOut
 from app.services import agent_service, task_service
 
 
-def agent_out(agent: Agent, current_task: Task | None = None) -> AgentOut:
+def agent_out(
+    agent: Agent, current_task: Task | None = None, owner_name: str | None = None
+) -> AgentOut:
     return AgentOut(
         id=agent.id,
         workspace_id=agent.workspace_id,
@@ -22,6 +24,8 @@ def agent_out(agent: Agent, current_task: Task | None = None) -> AgentOut:
         commander_id=agent.commander_id,
         host_id=agent.host_id,
         executor=agent.executor,
+        owner_id=agent.owner_id,
+        owner_name=owner_name,
         status=agent_service.effective_status(agent),
         last_seen_at=agent.last_seen_at,
         runner_version=agent.runner_version,

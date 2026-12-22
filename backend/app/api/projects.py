@@ -14,7 +14,7 @@ from app.schemas.projects import (
     ProvisionAgentsResponse,
     ProvisionedAgentOut,
 )
-from app.services import access, project_service
+from app.services import access, agent_service, project_service
 from app.utils.errors import NotFoundError
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -69,7 +69,9 @@ def get_project(project_id: uuid.UUID, principal: AnyPrincipal, db: DbSession) -
 @router.get("/{project_id}/agents", response_model=list[AgentOut])
 def project_agents(project_id: uuid.UUID, principal: AnyPrincipal, db: DbSession) -> list[AgentOut]:
     project = _project_for(db, principal, project_id)
-    return [agent_out(a) for a in project_service.list_agents(db, project.workspace_id, project_id)]
+    agents = project_service.list_agents(db, project.workspace_id, project_id)
+    owners = agent_service.owner_names(db, agents)
+    return [agent_out(a, owner_name=owners.get(a.owner_id)) for a in agents]
 
 
 @router.post("/{project_id}/agents", status_code=status.HTTP_204_NO_CONTENT)

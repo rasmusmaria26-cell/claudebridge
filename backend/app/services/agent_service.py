@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, update
@@ -453,6 +454,15 @@ def list_agents(db: Session, workspace_id: uuid.UUID) -> list[Agent]:
     return list(
         db.scalars(select(Agent).where(Agent.workspace_id == workspace_id).order_by(Agent.name))
     )
+
+
+def owner_names(db: Session, agents: Sequence[Agent]) -> dict[uuid.UUID, str]:
+    """Display names (never emails) of the agents' owners, in one query for the whole list."""
+    ids = {a.owner_id for a in agents}
+    if not ids:
+        return {}
+    rows = db.execute(select(User.id, User.display_name).where(User.id.in_(ids)))
+    return {uid: name for uid, name in rows}
 
 
 def get_agent(db: Session, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> Agent:

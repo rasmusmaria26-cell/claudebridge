@@ -1,5 +1,6 @@
 """Batched list endpoints must match the per-task presenters exactly and stay O(1) in queries."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -123,3 +124,39 @@ def test_overview_counts_stale_agents_offline_and_ignores_chat(client, w, db):
         )
     # auth + membership + agents + tasks + one scalar-subquery select (presence writes are throttled)
     assert len(q) <= 8, q.statements
+
+
+def test_agent_list_exposes_owner_id_and_display_name_without_n_plus_1_or_emails(client, w, db):
+    me = client.get(f"{API}/auth/me", headers=w.user_headers).json()["user"]
+
+    def fetch():
+        with QueryCounter() as q:
+            r = client.get(
+                f"{API}/agents", headers=w.user_headers, params={"workspace_id": w.workspace_id}
+            )
+        assert r.status_code == 200, r.text
+        return r.json(), len(q)
+
+    agents, small = fetch()
+    assert len(agents) == 2
+    for a in agents:
+        assert a["owner_id"] == me["id"]
+        assert a["owner_name"] == me["display_name"]
+        assert "email" not in a and "@" not in str(a["owner_name"])
+    assert me["email"] not in json.dumps(agents)
+    one = client.get(f"{API}/agents/{agents[0]['id']}", headers=w.user_headers).json()
+    assert one["owner_name"] == me["display_name"]
+
+    for i in range(5):
+        r = client.post(
+            f"{API}/agents/register",
+            headers=w.user_headers,
+            json={"workspace_id": w.workspace_id, "name": f"extra{i}"},
+        )
+        assert r.status_code == 201, r.text
+    agents, big = fetch()
+    assert len(agents) == 7
+    assert big == small  # owner names are batch-loaded, not one query per agent
+    # An agent credential sees the same owner labels (and still no emails).
+    seen = client.get(f"{API}/agents", headers=w.agents["alpha"].headers).json()
+    assert {a["owner_name"] for a in seen} == {me["display_name"]}
