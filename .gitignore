@@ -30,6 +30,7 @@ orca-plugin/node_modules/
 orca-plugin/worker.mjs
 orca-plugin/panel/
 orca-plugin/dist/
+orca-plugin/.release/
 
 # GitNexus code index (local only)
 .gitnexus/

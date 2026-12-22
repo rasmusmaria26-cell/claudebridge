@@ -49,11 +49,40 @@ Tests: `cd orca-plugin && npm test` (worker) and `cd frontend && npx vitest run 
    | `settings:own` | the server address(es) |
    | `notifications:show` | a desktop alert when a task needs review (setting "Notify when a task needs review") |
    | `workspace:read` | reads only the current repo name and branch, to show which tasks match where you are working |
+   | `workspace:write` | used only to open a file in ORCA when you click a code snippet's file name in chat (`editor.open`); nothing else calls it |
 
 4. Open the **ClaudeBridge** panel in the right sidebar.
 
 After you rebuild, reload with `orca plugin dev reload` (or `orca plugin dev watch orca-plugin/dist` while developing; re-run
 `npm run package` first). If the content changed, ORCA asks you to approve again.
+
+## Publishing a release (ORCA plugin directory)
+
+The plugin is published from a **separate public repository that holds only the built output**, so this monorepo never
+commits bundles (`worker.mjs`, `panel/`, `dist/` and `.release/` stay git-ignored). ORCA indexes a public GitHub repo with the
+`orca-plugin` topic and a `v<version>` tag.
+
+Release repo root (exactly this, enforced by the script): `orca-plugin.json`, `worker.mjs`, `panel/`, `LICENSE`, `README.md`.
+`LICENSE` and `README.md` come from `orca-plugin/release/`; the rest is a copy of `dist/`.
+
+```bash
+# 1. bump "version" in orca-plugin/orca-plugin.json (and package.json), commit it
+# 2. build and verify
+cd frontend && npm run typecheck && npm test && npm run build:panel
+cd ../orca-plugin && npm run typecheck && npm test && npm run build && npm run package
+orca plugin validate dist --json && orca plugin check dist --json && orca plugin inspect dist --json
+# 3. stage + validate the exact release folder (safe: writes only orca-plugin/.release/, prints files, grants and hash)
+npm run release:stage
+# 4. publish (PUBLIC; uses your own git and gh login; needs the exact confirmation string)
+node scripts/publish.mjs --publish --confirm rasmusmaria26-cell/claudebridge-orca-plugin@v<version>
+```
+
+Step 4 creates the repository if needed, pushes `main`, creates and pushes the annotated tag `v<version>`, and adds the
+`orca-plugin` topic. It refuses an existing tag, a stale `dist/`, files other than the five root entries, fonts, binaries or
+anything that looks like a secret. Check the listing at `https://www.onorca.dev/plugins/rasmusmaria26-cell/claudebridge-orca-plugin`
+and verify with `orca plugin install rasmusmaria26-cell/claudebridge-orca-plugin@v<version>` (ORCA asks for approval because the
+plugin runs a trusted worker; do not pass `--approve` without reading the grants). Rehearse without GitHub:
+`node scripts/publish.mjs --publish --no-gh --remote <path-to-a-local-bare-repo> --confirm ...`.
 
 ## Chat (channels, groups and direct messages)
 
