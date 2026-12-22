@@ -7,6 +7,9 @@ import type {
   Approval,
   Decision,
   Host,
+  HostPairApproval,
+  HostPairApproveRequest,
+  HostPairLookup,
   HostRegistration,
   Me,
   MemoryCategory,
@@ -227,6 +230,9 @@ export const api = {
   deleteAgent: (id: string) => request<void>("DELETE", `/agents/${id}`),
   hosts: (workspace_id: string) => get<Host[]>("/hosts", { workspace_id }),
   registerHost: (b: { workspace_id: string; name: string }) => post<HostRegistration>("/hosts/register", b),
+  hostPairLookup: (code: string) => get<HostPairLookup>("/hosts/pair/lookup", { code }),
+  hostPairApprove: (b: HostPairApproveRequest) => post<HostPairApproval>("/hosts/pair/approve", b),
+  hostPairDeny: (user_code: string) => post<{ status: "denied" }>("/hosts/pair/deny", { user_code }),
   revokeHost: (id: string) => request<Host>("DELETE", `/hosts/${id}`),
 
   // projects

@@ -1,9 +1,10 @@
 import { motion } from "framer-motion";
 import { useEffect, useState, type FormEvent } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import BrandMark from "../components/BrandMark";
 import { Button, Field, Input } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
+import { safeNextPath } from "../lib/safeNext";
 import { api, ApiError } from "../services/api";
 import type { AuthConfig } from "../types/api";
 
@@ -28,6 +29,7 @@ function BridgeMotif() {
 
 export default function LoginPage() {
   const { status, login, signup } = useAuth();
+  const [params] = useSearchParams();
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -41,7 +43,7 @@ export default function LoginPage() {
     api.authConfig().then(setConfig).catch(() => undefined);
   }, []);
 
-  if (status === "authenticated") return <Navigate to="/" replace />;
+  if (status === "authenticated") return <Navigate to={safeNextPath(params.get("next"))} replace />;
 
   async function submit(e: FormEvent) {
     e.preventDefault();

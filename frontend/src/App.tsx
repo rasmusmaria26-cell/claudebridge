@@ -1,5 +1,5 @@
 import { lazy } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { RealtimeProvider } from "./context/RealtimeContext";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
 import { useAuth } from "./context/AuthContext";
@@ -16,6 +16,7 @@ const ActivityPage = lazy(() => import("./pages/ActivityPage"));
 const AgentsPage = lazy(() => import("./pages/AgentsPage"));
 const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage"));
 const MessagesPage = lazy(() => import("./pages/MessagesPage"));
+const PairPage = lazy(() => import("./pages/PairPage"));
 const OverviewPage = lazy(() => import("./pages/OverviewPage"));
 const ProjectsPage = lazy(() => import("./pages/ProjectsPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
@@ -23,6 +24,7 @@ const TasksPage = lazy(() => import("./pages/TasksPage"));
 
 function Protected({ socketOptions }: { socketOptions?: Partial<RealtimeOptions> }) {
   const { status } = useAuth();
+  const location = useLocation();
   if (status === "loading") {
     return (
       <div className="relative z-10 grid h-full place-items-center">
@@ -32,7 +34,11 @@ function Protected({ socketOptions }: { socketOptions?: Partial<RealtimeOptions>
       </div>
     );
   }
-  if (status === "anonymous") return <Navigate to="/login" replace />;
+  if (status === "anonymous") {
+    // Remember where the person was going so LoginPage can send them back (it re-validates `next`).
+    const here = location.pathname + location.search;
+    return <Navigate to={here === "/" ? "/login" : `/login?next=${encodeURIComponent(here)}`} replace />;
+  }
   return (
     <WorkspaceProvider>
       <RealtimeProvider socketOptions={socketOptions}>
@@ -61,6 +67,7 @@ export default function App({ socketOptions }: { socketOptions?: Partial<Realtim
             <Route path="projects/:projectId" element={<ProjectsPage />} />
             <Route path="approvals" element={<ApprovalsPage />} />
             <Route path="activity" element={<ActivityPage />} />
+            <Route path="pair" element={<PairPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

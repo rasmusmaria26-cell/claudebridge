@@ -165,6 +165,31 @@ export interface HostRegistration {
   host: Host;
   token: string;
 }
+export interface HostPairClient {
+  client_name: string | null;
+  os: string | null;
+  runner_version: string | null;
+  requested_host_name: string | null;
+  ip: string | null;
+  created_at: string;
+}
+export interface HostPairLookup {
+  user_code: string;
+  status: string;
+  client: HostPairClient;
+  loopback_port: number | null;
+  hosts: { id: string; workspace_id: string; name: string }[];
+}
+export interface HostPairApproveRequest {
+  user_code: string;
+  workspace_id: string;
+  host_name: string;
+  replace_host_id?: string;
+}
+export interface HostPairApproval {
+  status: "approved";
+  bind_token: string | null;
+}
 export interface SubagentSpec {
   executor: ExecutorKind;
   count: number;
