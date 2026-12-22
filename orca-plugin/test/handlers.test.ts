@@ -10,6 +10,7 @@ interface Opts {
   role?: string;
   workspaces?: { id: string; name: string; role: string }[];
   protection?: "os-keyring" | "unavailable";
+  dashboardUrl?: string | null;
   seed?: (o: ReturnType<typeof makeOrca>) => void;
 }
 
@@ -24,7 +25,7 @@ function setup(opts: Opts = {}) {
       return json({ access_token: "acc", refresh_token: "ref", expires_in: 900 });
     }
     if (u.pathname.endsWith("/auth/refresh")) return json({ access_token: "acc", refresh_token: "ref2", expires_in: 900 });
-    if (u.pathname.endsWith("/auth/me")) return json({ user: { id: UUID, email: "a@b.c", display_name: "A" }, workspaces });
+    if (u.pathname.endsWith("/auth/me")) return json({ user: { id: UUID, email: "a@b.c", display_name: "A" }, workspaces, ...(opts.dashboardUrl !== undefined ? { dashboard_url: opts.dashboardUrl } : {}) });
     if (u.pathname.endsWith("/auth/logout")) return new Response(null, { status: 204 });
     if (u.pathname.endsWith("/auth/profile")) {
       return json({ id: UUID, email: "a@b.c", display_name: c.body?.display_name ?? "A", avatar: c.body?.avatar ?? null });
@@ -120,7 +121,7 @@ describe("handlers", () => {
 
   it("cb.session signed out reports signedIn false and keyring state", async () => {
     const { call } = setup();
-    await expect(call("cb.session")).resolves.toEqual({ signedIn: false, me: null, role: null, workspaces: [], workspaceId: null, previewManager: false, keyring: "os-keyring", servers: { local: "http://127.0.0.1:8010", hosted: null, current: "http://127.0.0.1:8010" } });
+    await expect(call("cb.session")).resolves.toEqual({ signedIn: false, me: null, role: null, workspaces: [], workspaceId: null, previewManager: false, keyring: "os-keyring", dashboardUrl: null, servers: { local: "http://127.0.0.1:8010", hosted: null, current: "http://127.0.0.1:8010" } });
   });
 
   it("cb.session reports memory-only when the keyring is unavailable", async () => {
@@ -134,11 +135,22 @@ describe("handlers", () => {
   it("login persists the validated server URL, returns the session and starts realtime", async () => {
     const { call, login, orca, realtime } = setup({ role: "member" });
     const s = await login();
-    expect(s).toEqual({ signedIn: true, me: { id: UUID, displayName: "A" }, role: "member", workspaces: [{ id: WS_ID, name: "Team", role: "member" }], workspaceId: WS_ID, previewManager: false, keyring: "os-keyring", servers: { local: "http://127.0.0.1:8010", hosted: null, current: "http://127.0.0.1:8010" } });
+    expect(s).toEqual({ signedIn: true, me: { id: UUID, displayName: "A" }, role: "member", workspaces: [{ id: WS_ID, name: "Team", role: "member" }], workspaceId: WS_ID, previewManager: false, keyring: "os-keyring", dashboardUrl: null, servers: { local: "http://127.0.0.1:8010", hosted: null, current: "http://127.0.0.1:8010" } });
     expect(orca.settings.server).toBe("http://127.0.0.1:8010");
     expect(realtime.start).toHaveBeenCalledWith(WS_ID);
     expect(JSON.stringify(s)).not.toMatch(/acc|ref/);
     expect((await call("cb.session")).signedIn).toBe(true);
+  });
+
+  it("carries a safe dashboardUrl from /auth/me, rejects unsafe values, and clears on logout", async () => {
+    const good = setup({ dashboardUrl: "https://claudebridge.onrender.com/tasks" });
+    const s = await good.login();
+    expect(s.dashboardUrl).toBe("https://claudebridge.onrender.com");
+    await good.call("cb.logout");
+    expect((await good.call("cb.session")).dashboardUrl).toBeNull();
+
+    const evil = setup({ dashboardUrl: "http://evil.example.com" });
+    expect((await evil.login()).dashboardUrl).toBeNull();
   });
 
   it("a local sign-in does not overwrite the remembered hosted server", async () => {

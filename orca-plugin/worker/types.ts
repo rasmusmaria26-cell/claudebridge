@@ -19,6 +19,7 @@ export interface WorkspaceRef {
 export interface Me {
   user: { id: string; email: string; display_name: string; avatar?: string | null };
   workspaces: WorkspaceRef[];
+  dashboard_url?: string | null;
 }
 
 export interface Session {
@@ -30,6 +31,8 @@ export interface Session {
   workspaceId: string | null;
   previewManager: boolean;
   keyring: "os-keyring" | "memory-only";
+  /** Origin of the separate Web Dashboard if announced by /auth/me, else null. */
+  dashboardUrl: string | null;
   /** Where to sign in: the fixed local backend, the remembered hosted one, and the one in use now. */
   servers: { local: string; hosted: string | null; current: string | null };
 }

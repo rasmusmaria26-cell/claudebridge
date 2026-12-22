@@ -106,6 +106,7 @@ export interface WorkspaceInvitePreview {
 export interface Me {
   user: User;
   workspaces: Workspace[];
+  dashboard_url?: string | null;
 }
 
 export interface CurrentTask {

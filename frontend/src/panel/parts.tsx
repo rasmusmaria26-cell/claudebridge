@@ -1,4 +1,5 @@
 import { useId, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { handleExternalLinkClick } from "../lib/externalLink";
 import { Dot, cx, toneFor } from "../components/ui";
 import type { PanelError } from "./client";
 
@@ -186,6 +187,7 @@ export function DashboardLink({ href, label = "Open in Web Dashboard", icon }: {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={(e) => handleExternalLinkClick(href, e)}
       className="panel-row flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-[12px] font-medium text-ink"
     >
       {icon}

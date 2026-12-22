@@ -103,6 +103,7 @@ def me(user: CurrentUser, db: DbSession) -> MeResponse:
     return MeResponse(
         user=UserOut(id=user.id, email=user.email, display_name=user.display_name, avatar=user.avatar),
         workspaces=[WorkspaceOut(id=w.id, name=w.name, role=r.value) for w, r in memberships],
+        dashboard_url=get_settings().resolved_dashboard_url,
     )
 
 

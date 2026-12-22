@@ -3,6 +3,23 @@ import type { WorkerHost } from "./types";
 export const DEFAULT_SERVER = "http://127.0.0.1:8010";
 export const LOCAL_SERVER = DEFAULT_SERVER;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
+const LOCAL_DASHBOARD_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Validates a server-announced dashboard URL and normalizes it to its origin, or null. */
+export function safeDashboardOrigin(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.username || u.password) return null;
+    const host = u.hostname.toLowerCase();
+    const ok = u.protocol === "https:" || (u.protocol === "http:" && LOCAL_DASHBOARD_HOSTS.has(host));
+    return ok && u.hostname ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
 
 function bad(): Error {
   return Object.assign(new Error("invalid_server_url"), { code: "invalid_server_url" });

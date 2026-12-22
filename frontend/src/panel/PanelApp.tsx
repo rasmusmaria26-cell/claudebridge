@@ -166,7 +166,7 @@ export default function PanelApp() {
   const agentInfo = agentInfoMap(agentList, directory.data);
   const presence = presenceMap(directory.data);
   const me = session?.me ?? null;
-  const webHref = dashboardUrl(session?.servers?.current);
+  const webHref = dashboardUrl(session?.dashboardUrl) ?? dashboardUrl(session?.servers?.current);
   const inviteList = Array.isArray(invites.data) ? invites.data : [];
 
   const current = session?.signedIn ? session.workspaces.find((w) => w.id === session.workspaceId) : undefined;

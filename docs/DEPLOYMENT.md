@@ -113,8 +113,9 @@ VITE_API_BASE_URL=https://claudebridge-backend-sg.onrender.com/api/v1
 VITE_WS_URL=wss://claudebridge-backend-sg.onrender.com/api/v1/ws
 ```
 
-After Render assigns the static-site URL, set the backend's `CORS_ORIGINS` to
-that exact `https://...onrender.com` origin (replace the temporary `*`).
+After Render assigns the static-site URL, set both the backend's `CORS_ORIGINS` and `DASHBOARD_URL` to
+that exact `https://...onrender.com` origin (replace the temporary `*`). `DASHBOARD_URL` tells the
+ORCA plugin where **Open in Web Dashboard** should navigate when the UI is hosted separately from the API.
 
 ClaudeBridge runs as one Docker Compose stack: Caddy terminates HTTPS, FastAPI serves REST/MCP/WebSockets, nginx serves the React dashboard, and PostgreSQL stores persistent state. Only Caddy publishes host ports.
 

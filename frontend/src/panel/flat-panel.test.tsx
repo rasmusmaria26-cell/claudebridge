@@ -1,7 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { CiChecksList, PrBadge } from "../components/ci";
 import { agentOptionLabel, ownerLabel } from "../lib/agent";
 import type { Agent } from "../types/api";
 import { dashboardUrl } from "./dashboardUrl";
@@ -134,5 +135,43 @@ describe("polish", () => {
     expect(css).not.toMatch(/outline:\s*2px solid/);
     expect(css).toMatch(/button:focus:not\(:focus-visible\)/);
     expect(css).toMatch(/\[role="tab"\]:focus-visible/);
+  });
+
+  it("external links inside ORCA delegate to orca.shell.openExternal instead of blocked popups", async () => {
+    const openExternal = vi.fn().mockResolvedValue({ opened: true });
+    (globalThis as { orca?: unknown }).orca = { shell: { openExternal } };
+    try {
+      const noop = () => {};
+      render(
+        <div>
+          <MoreView
+            role="member"
+            multiWorkspace={false}
+            dashboardHref="https://claudebridge.onrender.com"
+            onOpenProjects={noop}
+            onOpenApprovals={noop}
+            onTogglePreview={noop}
+            onSwitchWorkspace={noop}
+            onSignOut={noop}
+          />
+          <PrBadge pr={{ number: 12, url: "https://github.com/acme/repo/pull/12", state: "open", repo: "acme/repo" }} />
+          <PrBadge pr={{ number: 13, url: "https://github.com/acme/repo/pull/13", state: "open", repo: "acme/repo" }} inert />
+          <CiChecksList checks={[{ name: "tests", state: "SUCCESS", bucket: "pass", link: "https://github.com/acme/repo/actions/runs/1", workflow: "CI" }]} />
+        </div>,
+      );
+      await userEvent.click(screen.getByRole("link", { name: /Open in Web Dashboard/ }));
+      await userEvent.click(screen.getByRole("link", { name: "PR #12 ↗" }));
+      await userEvent.click(screen.getByRole("link", { name: "PR #13 ↗" }));
+      await userEvent.click(screen.getByRole("link", { name: "tests" }));
+      expect(openExternal).toHaveBeenCalledTimes(4);
+      expect(openExternal.mock.calls.map((c) => c[0])).toEqual([
+        "https://claudebridge.onrender.com",
+        "https://github.com/acme/repo/pull/12",
+        "https://github.com/acme/repo/pull/13",
+        "https://github.com/acme/repo/actions/runs/1",
+      ]);
+    } finally {
+      delete (globalThis as { orca?: unknown }).orca;
+    }
   });
 });

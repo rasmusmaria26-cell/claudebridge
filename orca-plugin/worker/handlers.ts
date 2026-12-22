@@ -1,4 +1,4 @@
-import { LOCAL_SERVER, loadHostedSetting, loadServerSetting, saveHostedSetting, saveServerSetting, validateServerUrl } from "./config";
+import { LOCAL_SERVER, loadHostedSetting, loadServerSetting, safeDashboardOrigin, saveHostedSetting, saveServerSetting, validateServerUrl } from "./config";
 import type { Realtime } from "./realtime";
 import { cleanOrNull, cleanText } from "./text";
 import type { Role, Session, WorkerHost, WorkspaceRef } from "./types";
@@ -99,6 +99,7 @@ export function createHandlers(deps: Deps) {
   let streamingFor: string | null = null;
   let projectNames: { ws: string; at: number; map: Map<string, string> } | null = null;
   let me: { id: string; displayName: string } | null = null;
+  let dashboardUrl: string | null = null;
   let directory: { ws: string; at: number; data: unknown } | null = null;
 
   async function storageGet(key: string): Promise<unknown> {
@@ -145,7 +146,7 @@ export function createHandlers(deps: Deps) {
   }
 
   function signedOutSession(): Session {
-    return { signedIn: false, me: null, role: null, workspaces: [], workspaceId: null, previewManager, keyring: upstream.keyring(), servers: serverChoices() };
+    return { signedIn: false, me: null, role: null, workspaces: [], workspaceId: null, previewManager, keyring: upstream.keyring(), dashboardUrl: null, servers: serverChoices() };
   }
 
   function serverChoices(): Session["servers"] {
@@ -158,6 +159,7 @@ export function createHandlers(deps: Deps) {
     streamingFor = null;
     projectNames = null;
     me = null;
+    dashboardUrl = null;
     directory = null;
     messages?.reset(null);
   }
@@ -210,6 +212,7 @@ export function createHandlers(deps: Deps) {
     const u = (meBody as any)?.user;
     const avatar = u && typeof u.avatar === "string" ? cleanOrNull(u.avatar, 64) : null;
     me = u && isUuid(u.id) ? { id: u.id.toLowerCase(), displayName: cleanText(u.display_name, NAME_MAX), ...(avatar ? { avatar } : {}) } : null;
+    dashboardUrl = safeDashboardOrigin((meBody as any)?.dashboard_url);
     workspaces = Array.isArray(meBody.workspaces) ? meBody.workspaces.filter((w) => w && isUuid(w.id) && typeof w.name === "string" && typeof w.role === "string") : [];
     const stored = await storageGet("workspaceId");
     const keep = workspaceId ?? (typeof stored === "string" ? stored : null);
@@ -220,7 +223,7 @@ export function createHandlers(deps: Deps) {
   }
 
   function buildSession(): Session {
-    return { signedIn: true, me, role: currentRole(), workspaces: workspaces ?? [], workspaceId, previewManager, keyring: upstream.keyring(), servers: serverChoices() };
+    return { signedIn: true, me, role: currentRole(), workspaces: workspaces ?? [], workspaceId, previewManager, keyring: upstream.keyring(), dashboardUrl, servers: serverChoices() };
   }
 
   function syncRealtime(): void {

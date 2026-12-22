@@ -114,3 +114,4 @@ class SignupResponse(BaseModel):
 class MeResponse(BaseModel):
     user: UserOut
     workspaces: list[WorkspaceOut]
+    dashboard_url: str | None = None

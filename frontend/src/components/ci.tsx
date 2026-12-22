@@ -1,4 +1,5 @@
 import type { KeyboardEvent, MouseEvent } from "react";
+import { handleExternalLinkClick, openExternalWithOrca } from "../lib/externalLink";
 import { Pill } from "./ui";
 import type { CiCheck, CiStatus, PullRequest } from "../types/api";
 
@@ -57,12 +58,12 @@ export function PrBadge({ pr, status, inert }: { pr: PullRequest; status?: CiSta
   const cls = "font-mono text-[11px] text-accent underline-offset-2 hover:underline";
   const open = (e: MouseEvent | KeyboardEvent) => {
     e.stopPropagation(); // do not also open the task drawer
-    if (href) window.open(href, "_blank", "noopener,noreferrer");
+    if (href && !openExternalWithOrca(href)) window.open(href, "_blank", "noopener,noreferrer");
   };
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       {href && !inert ? (
-        <a href={href} target="_blank" rel="noopener noreferrer" className={cls}>
+        <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => handleExternalLinkClick(href, e)} className={cls}>
           {label} ↗
         </a>
       ) : href ? (
@@ -96,7 +97,11 @@ export function CiChecksList({ checks }: { checks: CiCheck[] }) {
         return (
           <li key={`${c.name}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
             <span className="min-w-0 truncate text-ink" title={c.workflow ? `${c.workflow} / ${c.name}` : c.name}>
-              {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="hover:underline">{c.name}</a> : c.name}
+              {href ? (
+                <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => handleExternalLinkClick(href, e)} className="hover:underline">
+                  {c.name}
+                </a>
+              ) : c.name}
             </span>
             <Pill tone={b.tone}>{b.label}</Pill>
           </li>

@@ -19,6 +19,8 @@ export interface Session {
   keyring: "os-keyring" | "memory-only";
   /** The signed-in user, so chat knows which messages and mentions are theirs. */
   me?: { id: string; displayName: string; avatar?: string | null } | null;
+  /** Origin of the separate Web Dashboard if announced by /auth/me, else null. */
+  dashboardUrl?: string | null;
   /** Where to sign in: the fixed local backend, the remembered hosted one, and the one in use now. */
   servers?: { local: string; hosted: string | null; current: string | null };
 }

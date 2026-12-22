@@ -54,7 +54,7 @@ def test_signup_validation(client):
     assert r.status_code == 422 and r.json()["error"]["code"] == "validation_error"
 
 
-def test_login_and_me(client):
+def test_login_and_me(client, monkeypatch):
     signup(client)
     r = login(client)
     assert r.status_code == 200
@@ -64,6 +64,17 @@ def test_login_and_me(client):
     assert me.status_code == 200
     assert me.json()["user"]["email"] == "a@example.com"
     assert len(me.json()["workspaces"]) == 1
+    assert me.json()["dashboard_url"] is None
+
+    monkeypatch.setenv("DASHBOARD_URL", "https://claudebridge.onrender.com/")
+    get_settings.cache_clear()
+    try:
+        me_dash = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok['access_token']}"})
+        assert me_dash.status_code == 200
+        assert me_dash.json()["dashboard_url"] == "https://claudebridge.onrender.com"
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
 
 
 def test_login_failures_are_indistinguishable(client):

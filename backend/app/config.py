@@ -1,7 +1,27 @@
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_LOCAL_DASHBOARD_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _safe_origin(raw: str) -> str | None:
+    """Return a clean scheme://host[:port] origin for https or local http, or None."""
+    s = raw.strip()
+    if not s:
+        return None
+    try:
+        u = urlsplit(s)
+    except ValueError:
+        return None
+    if u.username or u.password or not u.hostname:
+        return None
+    scheme = u.scheme.lower()
+    if scheme == "https" or (scheme == "http" and u.hostname.lower() in _LOCAL_DASHBOARD_HOSTS):
+        return f"{scheme}://{u.netloc}"
+    return None
 
 
 class Settings(BaseSettings):
@@ -35,6 +55,8 @@ class Settings(BaseSettings):
     max_subagent_registrations_per_hour: int = 30
     subagent_token_fallback_enabled: bool = False
     cors_origins: str = "http://localhost:5173"
+    # Public origin of the web dashboard when hosted separately from the API (e.g. Render Static Site).
+    dashboard_url: str = ""
     # Comma-separated Host headers accepted by the MCP endpoint (DNS-rebinding protection).
     # Empty disables the check (development only).
     mcp_allowed_hosts: str = ""
@@ -100,6 +122,18 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def resolved_dashboard_url(self) -> str | None:
+        """Public web dashboard origin for clients like the ORCA panel, or None when same-host."""
+        if self.dashboard_url.strip():
+            return _safe_origin(self.dashboard_url)
+        https_origins = [
+            origin
+            for raw in self.cors_origin_list
+            if raw != "*" and (origin := _safe_origin(raw)) and origin.startswith("https://")
+        ]
+        return https_origins[0] if len(https_origins) == 1 else None
 
 
 @lru_cache
