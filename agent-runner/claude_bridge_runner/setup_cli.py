@@ -1,8 +1,9 @@
 """`claude-bridge-runner setup`: one command to onboard a computer as a ClaudeBridge host.
 
-Logs in with YOUR account (password via getpass, used once, never stored), registers the host, puts the
-host token in the OS keyring (never printed, never an argument, never in a file), detects installed
-coding CLIs, maps matching local checkouts to projects, writes runner.toml into the state dir, and can
+Pairs through your browser (you approve on the dashboard; no password in the terminal), or with
+`--login` logs in with YOUR account (password via getpass, used once, never stored) and registers the
+host. The host token goes in the OS keyring (never printed, never an argument, never in a file). Then it
+detects installed coding CLIs, maps matching local checkouts to projects, writes runner.toml into the state dir, and can
 install the background service. Re-running is safe: see config_writer for what is preserved.
 """
 
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import httpx
 
-from . import config_writer, executor_probe, secrets_store, winproc
+from . import config_writer, executor_probe, pairing, secrets_store, winproc
 from .config import DEFAULT_ALLOWED_TOOLS, EXECUTORS, ConfigError, build_config, within
 from .config import _resolve as resolve_path
 from .register_cli import RegisterError, _api, _check_server, _pick
@@ -105,11 +106,19 @@ class IO:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="claude-bridge-runner setup",
-        description="Register this computer as a ClaudeBridge host runner and (optionally) start it at sign-in.",
+        description="Register this computer as a ClaudeBridge host runner and (optionally) start it at sign-in. "
+        "By default you approve the computer in your browser; use --login to sign in here instead.",
     )
     p.add_argument("--server", default=os.environ.get("CLAUDEBRIDGE_URL"))
-    p.add_argument("--email", default=os.environ.get("CLAUDEBRIDGE_EMAIL"))
-    p.add_argument("--workspace")
+    p.add_argument(
+        "--login",
+        action="store_true",
+        help="sign in with email and password in this terminal instead of approving in the browser",
+    )
+    p.add_argument("--email", default=os.environ.get("CLAUDEBRIDGE_EMAIL"), help="with --login")
+    p.add_argument(
+        "--workspace", help="with --login (browser pairing picks it on the approval page)"
+    )
     p.add_argument("--host-name")
     p.add_argument(
         "--tools", help="comma list of claude,codex,agy to allow (default: all detected)"
@@ -134,7 +143,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--paste-token", action="store_true", help="enter an existing cbht_ token (hidden prompt)"
     )
     p.add_argument(
-        "--rotate", action="store_true", help="register a new host token and revoke the old host"
+        "--rotate",
+        action="store_true",
+        help="replace this host's token and revoke the old host (browser pairing: choose Replace on the approval page)",
     )
     return p
 
@@ -158,6 +169,7 @@ def run_setup(
     git_run: Callable = winproc.run,
     service_factory: Callable | None = None,
     hostname: Callable[[], str] = socket.gethostname,
+    pairing_opts: dict | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
     io = io or IO(yes=args.yes)
@@ -172,9 +184,11 @@ def run_setup(
             git_run,
             service_factory,
             hostname,
+            pairing_opts or {},
         )
     except (
         SetupError,
+        pairing.PairingError,
         RegisterError,
         ConfigError,
         config_writer.ConfigWriteError,
@@ -184,7 +198,9 @@ def run_setup(
         return 1
 
 
-def _setup(args, io: IO, client, backend, detect, git_run, service_factory, hostname) -> int:
+def _setup(
+    args, io: IO, client, backend, detect, git_run, service_factory, hostname, pairing_opts
+) -> int:
     state_dir = Path(args.state_dir).expanduser() if args.state_dir else DEFAULT_STATE_DIR
     config_path = state_dir / "runner.toml"
     existing_text = config_path.read_text(encoding="utf-8") if config_path.exists() else None
@@ -223,6 +239,22 @@ def _setup(args, io: IO, client, backend, detect, git_run, service_factory, host
             host_token = io.getpass("Paste the host token (hidden): ").strip()
             if not host_token.startswith("cbht_"):
                 raise SetupError("That does not look like a host token (expected cbht_...)")
+        elif not args.login:
+            if reuse:
+                io.out(
+                    f"Keeping the existing host token for '{host_name}' (use --rotate to replace it)."
+                )
+            else:
+                result = pairing.pair(
+                    client,
+                    host_name=host_name,
+                    rotate=args.rotate,
+                    out=io.out,
+                    client_name=hostname(),
+                    **pairing_opts,
+                )
+                host_token = result.token
+                del result
         else:
             email = args.email or io.ask("ClaudeBridge email")
             if not email:
@@ -348,7 +380,9 @@ def _setup(args, io: IO, client, backend, detect, git_run, service_factory, host
                     continue
                 projects.append({"id": proj["id"], "path": path.as_posix()})
         elif args.project:
-            io.out("--project needs a login (project names are looked up on the server); skipped.")
+            io.out(
+                "--project needs `setup --login` (project names are looked up on the server); skipped."
+            )
 
         mapped = bool(projects or existing.get("projects"))
         policy = args.new_agents or existing.get("host_new_agents") or (AUTO if mapped else ASK)

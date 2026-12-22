@@ -1,4 +1,6 @@
 import json
+import os
+import re
 import sys
 import tomllib
 from types import SimpleNamespace
@@ -34,10 +36,45 @@ class World:
         self.client = httpx.Client(base_url=SERVER, transport=httpx.MockTransport(self.handle))
         self.passwords = [PASSWORD]
         self.pasted = "cbht_pasted_by_user_2"
+        # browser pairing fake: the "browser" delivers the bind via the real loopback listener
+        self.pair_body: dict = {}
+        self.pair_polls = 0
+        self.bind_seen: list[str] = []
+        self.pair_error: tuple[int, str] | None = None
+        self.deliver_bind = True
+        self.opened: list[str] = []
 
     def handle(self, req: httpx.Request) -> httpx.Response:
         path = req.url.path.removeprefix("/api/v1")
         self.calls.append((req.method, path))
+        if path == "/hosts/pair/start":
+            self.pair_body = json.loads(req.content)
+            return httpx.Response(
+                201,
+                json={
+                    "device_secret": "devsecret-1",
+                    "user_code": "ABCD-EFGH",
+                    "verification_uri": SERVER + "/pair",
+                    "verification_uri_complete": SERVER + "/pair?code=ABCD-EFGH",
+                    "expires_in": 600,
+                    "interval": 3,
+                },
+            )
+        if path == "/hosts/pair/token":
+            self.pair_polls += 1
+            body = json.loads(req.content)
+            assert body["device_secret"] == "devsecret-1"
+            if self.pair_error:
+                status, code = self.pair_error
+                return httpx.Response(status, json={"error": {"code": code, "message": "m"}})
+            if "bind" not in body:
+                return httpx.Response(202, json={"status": "pending", "interval": 3})
+            self.bind_seen.append(body["bind"])
+            hid = f"h{self.next_id}"
+            self.next_id += 1
+            self.hosts = [h for h in self.hosts if h["name"] != self.pair_body["host_name"]]
+            self.hosts.append({"id": hid, "name": self.pair_body["host_name"]})
+            return httpx.Response(200, json={"host": {"id": hid}, "token": HOST_TOKEN})
         if path == "/auth/login":
             assert json.loads(req.content)["password"] == PASSWORD
             return httpx.Response(200, json={"access_token": "user-access"})
@@ -62,10 +99,14 @@ class World:
             )
         if path == "/hosts/register":
             body = json.loads(req.content)
-            if any(h["name"] == body["name"] for h in self.hosts):  # real server: unique active name
+            if any(
+                h["name"] == body["name"] for h in self.hosts
+            ):  # real server: unique active name
                 return httpx.Response(
                     409,
-                    json={"error": {"message": "A host with this name already exists for you here"}},
+                    json={
+                        "error": {"message": "A host with this name already exists for you here"}
+                    },
                 )
             hid = f"h{self.next_id}"
             self.next_id += 1
@@ -80,7 +121,21 @@ class World:
             return httpx.Response(200, json={})
         return httpx.Response(404, json={"error": {"message": f"no route {path}"}})
 
-    def run(self, *extra, service=False):
+    def open_browser(self, url):
+        """Plays the signed-in browser: approve, then land on the runner's loopback page."""
+        self.opened.append(url)
+        if not self.deliver_bind or self.pair_error:
+            return
+        port = self.pair_body["loopback_port"]
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}") as local:
+            page = local.get("/approved").text
+            csrf = re.search(r'csrf: "([^"]+)"', page).group(1)
+            r = local.post("/bind", json={"bind": "bind-secret-xyz", "csrf": csrf})
+            assert r.status_code == 204
+
+    def run(self, *extra, service=False, pair=False):
+        if not pair and "--paste-token" not in extra:
+            extra = ("--login", *extra)
         argv = [
             "--server",
             SERVER,
@@ -121,6 +176,7 @@ class World:
             ),
             service_factory=lambda sd: svc,
             hostname=lambda: "lap",
+            pairing_opts={"open_browser": self.open_browser, "sleep": lambda s: None},
         )
 
     @property
@@ -263,6 +319,7 @@ def test_no_cli_installed_is_a_clear_error(tmp_path):
         [
             "--server",
             SERVER,
+            "--login",
             "--email",
             "e@x.y",
             "--host-name",
@@ -297,3 +354,75 @@ def test_no_cli_installed_is_a_clear_error(tmp_path):
 )
 def test_remote_url_normalisation(url):
     assert setup_cli.norm_remote(url) == "github.com/o/repo"
+
+
+# ---- browser pairing (default) ----------------------------------------------------------------
+
+
+def test_pairing_is_the_default_and_stores_the_token_only_in_the_keyring(tmp_path, caplog):
+    w = World(tmp_path)
+    assert w.run(pair=True, service=True) == 0
+    assert not any(c[1] in ("/auth/login", "/hosts/register") for c in w.calls)
+    assert w.pair_body["host_name"] == "lap" and w.pair_body["loopback_port"] >= 1024
+    assert w.opened == [SERVER + "/pair?code=ABCD-EFGH"]
+    assert w.bind_seen == ["bind-secret-xyz"]
+    assert secrets_store.get_token(SERVER, "lap", w.kr) == HOST_TOKEN
+    blob = (
+        "\n".join(w.out)
+        + caplog.text
+        + repr(sorted(os.environ.items()))
+        + "".join(p.read_text(errors="ignore") for p in w.state.rglob("*") if p.is_file())
+    )
+    assert HOST_TOKEN not in blob and "bind-secret-xyz" not in blob
+    assert "ABCD-EFGH" in "\n".join(w.out)  # printed for headless users
+    assert tomllib.loads(w.cfg_path.read_text(encoding="utf-8"))["host_new_agents"] == "ask"
+    assert w.installed == [(sys.executable, w.cfg_path)]
+
+
+def test_pairing_rerun_keeps_the_existing_token_without_pairing(tmp_path):
+    w = World(tmp_path)
+    w.kr.set_password("claudebridge-runner", f"{SERVER}|lap", "cbht_old")
+    assert w.run(pair=True) == 0
+    assert w.calls == [] and secrets_store.get_token(SERVER, "lap", w.kr) == "cbht_old"
+
+
+def test_pairing_rotate_replaces_the_token(tmp_path):
+    w = World(tmp_path, hosts=[{"id": "old", "name": "lap"}])
+    w.kr.set_password("claudebridge-runner", f"{SERVER}|lap", "cbht_old")
+    assert w.run("--rotate", pair=True) == 0
+    assert secrets_store.get_token(SERVER, "lap", w.kr) == HOST_TOKEN
+    assert not any(c[0] == "DELETE" for c in w.calls)  # replacing is the approval page's job
+    assert "choose Replace" in "\n".join(w.out)
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "text"),
+    [
+        (400, "access_denied", "denied"),
+        (400, "expired_token", "expired"),
+        (409, "name_taken", "already exists"),
+    ],
+)
+def test_pairing_errors_are_clear_and_leave_nothing_behind(tmp_path, status, code, text):
+    w = World(tmp_path)
+    w.pair_error = (status, code)
+    assert w.run(pair=True) == 1
+    assert any(text in line for line in w.out)
+    assert not w.kr.store and not w.cfg_path.exists()
+
+
+def test_pairing_with_a_hostile_verification_url_is_refused(tmp_path):
+    w = World(tmp_path)
+    orig = w.handle
+
+    def evil(req):
+        res = orig(req)
+        if req.url.path.endswith("/pair/start"):
+            data = json.loads(res.content)
+            data["verification_uri_complete"] = "http://evil.example.com/pair?code=X"
+            return httpx.Response(201, json=data)
+        return res
+
+    w.client = httpx.Client(base_url=SERVER, transport=httpx.MockTransport(evil))
+    assert w.run(pair=True) == 1
+    assert w.opened == [] and any("not https" in line for line in w.out)
