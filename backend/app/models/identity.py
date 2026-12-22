@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -113,7 +113,17 @@ class Host(Base):
     """A developer's local multi-executor runner host that adopts and drives sub-agents."""
 
     __tablename__ = "hosts"
-    __table_args__ = (UniqueConstraint("workspace_id", "owner_id", "name"),)
+    __table_args__ = (
+        # Unique among active hosts only: a revoked host's name can be registered again.
+        Index(
+            "uq_hosts_active_name",
+            "workspace_id",
+            "owner_id",
+            "name",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
 
     id: Mapped[uuid_pk]
     workspace_id: Mapped[uuid.UUID] = mapped_column(

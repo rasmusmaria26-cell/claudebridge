@@ -199,3 +199,37 @@ def test_subagent_hourly_registration_rate_limit(live_server, world, monkeypatch
     lead.call("register_subagent", name="s2", role="x", executor="claude")
     with pytest.raises(McpToolError, match="rate limit"):
         lead.call("register_subagent", name="s3", role="x", executor="claude")
+
+
+def test_revoked_host_name_can_be_registered_again_but_active_duplicates_conflict(
+    client, world, db
+):
+    from app.models import Host
+
+    def register(name="dev-laptop"):
+        return client.post(
+            f"{API}/hosts/register",
+            headers=world.user_headers,
+            json={"workspace_id": world.workspace_id, "name": name},
+        )
+
+    first = register()
+    assert first.status_code == 201, first.text
+    dup = register()
+    assert dup.status_code == 409  # duplicate ACTIVE name still conflicts
+
+    old_id = first.json()["host"]["id"]
+    assert client.delete(f"{API}/hosts/{old_id}", headers=world.user_headers).status_code == 200
+
+    again = register()  # name is free once the old host is revoked (what `setup --rotate` needs)
+    assert again.status_code == 201, again.text
+    assert again.json()["host"]["id"] != old_id
+    assert register().status_code == 409  # and the new active one is protected again
+
+    rows = db.scalars(select(Host).where(Host.name == "dev-laptop")).all()
+    assert len(rows) == 2  # the revoked row is kept for audit history
+    assert sorted(h.revoked_at is None for h in rows) == [False, True]
+    listed = client.get(
+        f"{API}/hosts", headers=world.user_headers, params={"workspace_id": world.workspace_id}
+    )
+    assert [h["id"] for h in listed.json()] == [again.json()["host"]["id"]]

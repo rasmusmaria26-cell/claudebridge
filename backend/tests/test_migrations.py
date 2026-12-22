@@ -201,3 +201,62 @@ def test_graph_edges_migration_backfills_implied_edges_and_survives_bad_data():
     finally:
         engine.dispose()
         drop_database(name)
+
+
+def test_host_active_name_migration_allows_reusing_revoked_names_and_downgrades_cleanly():
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    name = f"claudebridge_mighosts_{os.getpid()}"
+    url = recreate_database(name)
+    cfg = alembic_config(url)
+    engine = create_engine(url)
+    U = "00000000-0000-0000-0000-000000000001"
+    W = "00000000-0000-0000-0000-0000000000a1"
+    ins = (
+        "INSERT INTO hosts (id, workspace_id, owner_id, name, token_prefix, token_hash, revoked_at) "
+        "VALUES (:id, :w, :u, 'lap', 'cbht_x', :h, {rev})"
+    )
+
+    def add(conn, i, revoked):
+        conn.execute(
+            text(ins.format(rev="now()" if revoked else "NULL")),
+            {
+                "id": f"00000000-0000-0000-0000-00000000000{i}",
+                "w": W,
+                "u": U,
+                "h": f"hash{i}",
+            },
+        )
+
+    try:
+        command.upgrade(cfg, "0017")
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"INSERT INTO users (id, email, password_hash, display_name) VALUES ('{U}', 'a@example.com', 'x', 'A')"
+                )
+            )
+            conn.execute(
+                text(f"INSERT INTO workspaces (id, name, owner_id) VALUES ('{W}', 'W', '{U}')")
+            )
+            add(conn, 1, revoked=True)
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            add(conn, 2, revoked=False)  # old schema: revoked name still blocks reuse
+
+        command.upgrade(cfg, "0018")
+        with engine.begin() as conn:
+            add(conn, 2, revoked=False)  # now allowed; the revoked row is untouched
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            add(conn, 3, revoked=False)  # a second ACTIVE 'lap' still conflicts
+        with engine.begin() as conn:
+            assert conn.execute(text("SELECT count(*) FROM hosts")).scalar() == 2
+
+        command.downgrade(cfg, "0017")  # revoked duplicates are renamed so the constraint returns
+        with engine.connect() as conn:
+            names = [r[0] for r in conn.execute(text("SELECT name FROM hosts ORDER BY id"))]
+            assert len(set(names)) == 2
+        command.upgrade(cfg, "head")
+    finally:
+        engine.dispose()
+        drop_database(name)
