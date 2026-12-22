@@ -2,7 +2,9 @@ import { motion } from "framer-motion";
 import { useCallback, useMemo, useState, type FormEvent } from "react";
 import { CiChecksList, CiPill, PrBadge, blockReason, isBlocking } from "../components/ci";
 import { Button, Drawer, EmptyState, ErrorState, Field, Input, Json, KeyValue, LoadingRows, Modal, Mono, PageHeader, Panel, Pill, Select, StatusPill, Tag, Textarea, cx } from "../components/ui";
+import { useAuth } from "../context/AuthContext";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { agentOptionLabel } from "../lib/agent";
 import { relativeTime, useNow } from "../hooks/useNow";
 import { useResource } from "../hooks/useResource";
 import { useAgents, useProjects } from "../hooks/useWorkspaceData";
@@ -208,6 +210,7 @@ function parseLimits(v: { minutes: string; turns: string; budget: string; retrie
 
 function CreateTask({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: () => void }) {
   const { workspace } = useWorkspace();
+  const { me } = useAuth();
   const projects = useProjects();
   const agents = useAgents();
   const [project, setProject] = useState("");
@@ -283,7 +286,7 @@ function CreateTask({ open, onClose, onCreated }: { open: boolean; onClose: () =
           {(id) => <Textarea id={id} value={criteria} onChange={(e) => setCriteria(e.target.value)} placeholder={"pytest passes\nREADME updated"} />}
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Assign to" hint="Must be a member of the project.">{(id) => <Select id={id} value={assignee} onChange={(e) => setAssignee(e.target.value)}><option value="">Unassigned</option>{(agents.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select>}</Field>
+          <Field label="Assign to" hint="Must be a member of the project.">{(id) => <Select id={id} value={assignee} onChange={(e) => setAssignee(e.target.value)}><option value="">Unassigned</option>{(agents.data ?? []).map((a) => <option key={a.id} value={a.id}>{agentOptionLabel(a, me?.user.id)}</option>)}</Select>}</Field>
           <Field label="Priority">{(id) => <Select id={id} value={priority} onChange={(e) => setPriority(e.target.value)}>{["low", "normal", "high", "urgent"].map((p) => <option key={p}>{p}</option>)}</Select>}</Field>
         </div>
 

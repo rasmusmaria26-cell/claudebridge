@@ -124,6 +124,9 @@ export interface Agent {
   commander_id: string | null;
   executor?: string | null;
   host_id?: string | null;
+  /** Who owns the bot; owner_name is a display name only (never an email). */
+  owner_id?: string | null;
+  owner_name?: string | null;
   status: AgentStatus;
   last_seen_at: string | null;
   runner_version: string | null;

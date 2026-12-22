@@ -2,8 +2,10 @@ import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
 import { EmptyState, ErrorState, LoadingRows, Mono, PageHeader, Panel, StatusPill, Tag, cx } from "../components/ui";
 import { relativeTime, useNow } from "../hooks/useNow";
+import { useAuth } from "../context/AuthContext";
 import { useAgents } from "../hooks/useWorkspaceData";
 import { ToolIcon } from "../components/ToolIcon";
+import { ownerLabel } from "../lib/agent";
 import { toolKeyOf } from "../lib/tools";
 import type { Agent } from "../types/api";
 
@@ -28,7 +30,7 @@ export function runnerLabel(agent: Agent): string {
   return agent.status === "busy" ? "executing" : "idle";
 }
 
-function AgentRow({ agent, now }: { agent: Agent; now: number }) {
+function AgentRow({ agent, now, meId }: { agent: Agent; now: number; meId?: string | null }) {
   const caps = Object.entries(agent.capabilities ?? {});
   const offline = agent.status === "offline";
   const initials = agent.name.slice(0, 2).toUpperCase();
@@ -61,6 +63,7 @@ function AgentRow({ agent, now }: { agent: Agent; now: number }) {
           <p className="font-display truncate text-sm font-medium text-ink">{agent.name}</p>
           <p className="truncate text-xs text-muted">
             {agent.role}
+            {ownerLabel(agent, meId) ? ` · ${ownerLabel(agent, meId)}` : ""}
             {toolName(agent) ? ` · ${toolName(agent)}` : ""}
             {agent.runner_version ? ` · runner ${agent.runner_version}` : ""}
           </p>
@@ -98,6 +101,7 @@ function AgentRow({ agent, now }: { agent: Agent; now: number }) {
 
 export default function AgentsPage() {
   const agents = useAgents();
+  const { me } = useAuth();
   const now = useNow();
   const list = agents.data ?? [];
   const online = list.filter((a) => a.status !== "offline").length;
@@ -137,7 +141,7 @@ export default function AgentsPage() {
               <span>Agent</span><span>Status</span><span>Runner / current task</span><span>Heartbeat</span><span>Capabilities</span>
             </div>
             <ul className="divide-y divide-line">
-              {list.map((a) => <AgentRow key={a.id} agent={a} now={now} />)}
+              {list.map((a) => <AgentRow key={a.id} agent={a} now={now} meId={me?.user.id} />)}
             </ul>
           </>
         )}
