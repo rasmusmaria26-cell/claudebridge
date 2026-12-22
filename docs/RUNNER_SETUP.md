@@ -19,10 +19,15 @@ Requirements: `git`, and the `claude` CLI already logged in (`claude` works inte
 
 ## One-command setup and background service (recommended on Windows)
 
-Install the runner once, then run setup. It asks for your ClaudeBridge login (the password is read in the terminal, used once and never
-stored), registers this computer as a host, stores the host token in the **OS keyring** (never printed, never in a file or an argument),
-detects `claude`/`codex`/`agy`, offers to map local checkouts to projects (matched by `origin` URL), writes
+Install the runner once, then run setup. **No password is typed in the terminal:** setup opens your browser, shows a short code
+(`ABCD-EFGH`), and you approve this computer on the ClaudeBridge dashboard, where you also pick the workspace and the host name. The host
+token goes straight into the **OS keyring** (never printed, never in a file or an argument). Setup then detects `claude`/`codex`/`agy`, writes
 `~/.claudebridge-runner/runner.toml`, and can start the runner automatically when you sign in.
+
+How it stays safe: setup listens on `127.0.0.1` only, and after you approve, the dashboard hands your browser a one-time value that your
+browser passes to that local listener. A pairing link sent to you by someone else therefore cannot be completed from their machine, but it
+also means **the browser you approve in must be on the same computer** as the runner (on a remote or headless session, the dashboard asks you
+to type the code instead; approve only a code shown on your own screen).
 
 ```powershell
 pipx install "git+https://github.com/rasmusmaria26-cell/claudebridge.git@dev/multi-agent-executors#subdirectory=agent-runner"
@@ -37,7 +42,8 @@ claude-bridge-runner service install|uninstall|start|stop|status|logs   # backgr
 claude-bridge-runner doctor                                              # read-only checks, with next steps
 claude-bridge-runner host approve [--list] [agent...]                    # adopt new agents when host_new_agents = ask
 claude-bridge-runner host token | forget                                 # re-enter / delete the stored token
-claude-bridge-runner setup --rotate                                      # new token: registers a new host, revokes the old one
+claude-bridge-runner setup --rotate                                      # new token: choose Replace on the approval page
+claude-bridge-runner setup --login                                       # legacy: sign in with email and password in the terminal
 ```
 
 * **Re-running `setup` is safe.** It rewrites only two fenced blocks (`# >>> claude-bridge-runner setup ... <<<`). Everything outside
@@ -49,6 +55,11 @@ claude-bridge-runner setup --rotate                                      # new t
   prompt, so list and approve with `host approve`.
 * **Offline after a reboot?** `claude-bridge-runner doctor` checks the config, token, server, tools and service, and
   `service status` tells you if the interpreter moved. A revoked token needs `setup --rotate`.
+* **Pairing details.** `--rotate` means "choose **Replace** on the approval page" (the page preselects the host with the same name; the old
+  one is revoked in the same step). If a token is already stored, a plain re-run keeps it. `setup --login` is the legacy path (it also
+  offers project mapping, because that needs your login); with pairing, map projects later or pass `--new-agents`.
+  Troubleshooting: *dashboard_unconfigured* means the server has no `DASHBOARD_URL`; *name_taken* means pick Replace or another `--host-name`;
+  a denied or expired code (10 minutes) just means run `setup` again; if no browser opens, use the URL printed in the terminal.
 * **No keyring** (some headless or locked-down machines): setup stops before registering anything. `setup --token-file <path>` stores the token
   in a private file instead (weaker; the runner refuses a file that others can read or that is inside a git repository).
 * The manual flow below (register a host in the dashboard, set `CLAUDEBRIDGE_HOST_TOKEN`, run `python -m claude_bridge_runner --config ...`)
