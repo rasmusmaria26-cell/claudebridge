@@ -1,25 +1,21 @@
 import { useMemo } from "react";
-import { StatusPill } from "../components/ui";
 import type { Agent, Project, Task } from "../types/api";
-import { Empty, SmallButton } from "./parts";
+import { DashboardLink, Empty, SmallButton, StatusLabel } from "./parts";
 
 export default function ProjectsView({
   projects,
   tasks,
   agents = [],
-  writable = false,
+  dashboardHref = null,
   onSelectProject,
-  onNewProject,
-  onProvisionProject,
   onOpenMemory,
 }: {
   projects: Project[];
   tasks: Task[];
   agents?: Agent[];
-  writable?: boolean;
+  /** Web dashboard origin (already validated) for creating and provisioning projects. */
+  dashboardHref?: string | null;
   onSelectProject: (projectId: string) => void;
-  onNewProject?: () => void;
-  onProvisionProject?: (projectId: string) => void;
   onOpenMemory?: (projectId: string) => void;
 }) {
   const counts = useMemo(() => {
@@ -34,26 +30,18 @@ export default function ProjectsView({
   }, [tasks]);
 
   const nameOf = (id: string | null | undefined) => agents.find((a) => a.id === id)?.name;
-  const hasCommanders = agents.some((a) => a.commander_id === null);
 
   return (
     <div className="min-w-0 space-y-2">
-      {writable && onNewProject && (
-        <div className="flex items-center justify-end">
-          <SmallButton variant="primary" onClick={onNewProject}>+ New project</SmallButton>
-        </div>
-      )}
       {projects.length === 0 ? (
-        <div className="panel-card rounded-xl p-3">
-          <Empty>No projects in this workspace yet.</Empty>
-        </div>
+        <Empty>No projects in this workspace yet.</Empty>
       ) : (
-        <ul className="min-w-0 space-y-1.5">
+        <ul className="panel-surface min-w-0 space-y-0.5 p-1">
           {projects.map((p) => {
             const c = counts.get(p.id) ?? { total: 0, active: 0 };
             const orch = nameOf(p.orchestrator_agent_id);
             return (
-              <li key={p.id} className="panel-row min-w-0 space-y-1.5 rounded-xl p-2.5">
+              <li key={p.id} className="panel-row min-w-0 space-y-1 rounded-md px-2 py-1.5">
                 <button
                   type="button"
                   onClick={() => onSelectProject(p.id)}
@@ -64,7 +52,7 @@ export default function ProjectsView({
                       <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-ink" title={p.name}>
                         {p.name}
                       </span>
-                      <StatusPill status={p.status} />
+                      <StatusLabel status={p.status} />
                     </div>
                     {p.description && (
                       <p className="min-w-0 truncate text-[11px] text-muted" title={p.description}>
@@ -85,18 +73,11 @@ export default function ProjectsView({
                     <path d="m9 18 6-6-6-6" />
                   </svg>
                 </button>
-                {(onOpenMemory || (writable && hasCommanders && onProvisionProject)) && (
-                  <div className="flex flex-wrap justify-end gap-1.5 border-t border-line/70 pt-1.5">
-                    {onOpenMemory && (
-                      <SmallButton onClick={() => onOpenMemory(p.id)}>
-                        Memory
-                      </SmallButton>
-                    )}
-                    {writable && hasCommanders && onProvisionProject && (
-                      <SmallButton onClick={() => onProvisionProject(p.id)}>
-                        {orch ? "Provision sub-agents" : "Set orchestrator"}
-                      </SmallButton>
-                    )}
+                {onOpenMemory && (
+                  <div className="flex justify-end">
+                    <SmallButton variant="ghost" onClick={() => onOpenMemory(p.id)}>
+                      Memory
+                    </SmallButton>
                   </div>
                 )}
               </li>
@@ -104,6 +85,7 @@ export default function ProjectsView({
           })}
         </ul>
       )}
+      <DashboardLink href={dashboardHref} label="New project & provisioning" />
     </div>
   );
 }

@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Json, StatusPill } from "../components/ui";
+import { Json } from "../components/ui";
 import type { Agent, Approval } from "../types/api";
 import { panelClient, toPanelError } from "./client";
 import { canReview } from "./NeedsReview";
-import { Empty, SmallButton, SubHeader } from "./parts";
+import { Empty, SmallButton, StatusLabel, SubHeader } from "./parts";
 
 export default function ApprovalsView({
   approvals,
@@ -63,7 +63,7 @@ export default function ApprovalsView({
                   <span className="min-w-0 truncate font-mono text-[11.5px] font-semibold text-ink">
                     {a.action_type}
                   </span>
-                  <StatusPill status={a.risk_level} />
+                  <StatusLabel status={a.risk_level} />
                 </div>
                 <p className="text-[11px] text-muted">Requested by {requester}</p>
                 {Object.keys(a.action_details ?? {}).length > 0 && <Json value={a.action_details} />}

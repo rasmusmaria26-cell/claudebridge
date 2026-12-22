@@ -1,10 +1,9 @@
 import { useId, useState } from "react";
 import { CiPill, blockReason, isBlocking } from "../components/ci";
-import { StatusPill } from "../components/ui";
 import type { Agent, Task } from "../types/api";
 import { panelClient, toPanelError } from "./client";
 import { RemindMenu } from "./collab";
-import { Empty, SmallButton } from "./parts";
+import { Empty, SmallButton, StatusLabel } from "./parts";
 
 export const MAX_REASON = 2000;
 const WRITE_ROLES = ["owner", "admin", "member"];
@@ -93,7 +92,7 @@ export default function NeedsReview({ tasks, agents, role, previewManager, canRe
         return (
           <li
             key={t.id}
-            className={`panel-row min-w-0 rounded-lg p-2.5 ${blocked ? "border-warn/30" : ""}`}
+            className={`panel-attn min-w-0 rounded-lg p-2.5 ${blocked ? "panel-attn-bad" : ""}`}
           >
             <p className="min-w-0 truncate text-[12px] font-medium text-ink" title={t.title}>
               {t.title}
@@ -113,8 +112,8 @@ export default function NeedsReview({ tasks, agents, role, previewManager, canRe
                 )}
               </div>
             )}
-            <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
-              <StatusPill status={t.status} />
+            <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+              <StatusLabel status={t.status} />
               {t.ci_status && <CiPill status={t.ci_status} />}
             </div>
             {actions && blocked && t.ci_status && (

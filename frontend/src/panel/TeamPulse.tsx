@@ -1,56 +1,61 @@
 import type { Agent, Overview } from "../types/api";
 import { Dot } from "../components/ui";
-import { Empty } from "./parts";
+import { LIST } from "./parts";
 
-const STAT_TONE = {
-  info: "border-info/25 bg-info/8",
-  warn: "border-warn/25 bg-warn/8",
-  bad: "border-bad/25 bg-bad/8",
-} as const;
+type Tone = "info" | "warn" | "bad" | "review" | "ok";
 
-function Stat({ id, label, value, tone }: { id: string; label: string; value: number; tone: "info" | "warn" | "bad" }) {
-  const active = value > 0;
+const CHIP: Record<Tone, string> = {
+  info: "bg-info/12 text-info",
+  warn: "bg-warn/12 text-warn",
+  bad: "bg-bad/12 text-bad",
+  review: "bg-review/12 text-review",
+  ok: "bg-ok/12 text-ok",
+};
+
+function Chip({ id, label, value, tone, pulse }: { id: string; label: string; value: number | string; tone: Tone; pulse?: boolean }) {
   return (
-    <li
-      className={`flex min-w-0 flex-col justify-between rounded-lg border px-2 py-1.5 transition-colors ${
-        active ? STAT_TONE[tone] : "border-line bg-surface/60"
-      }`}
-    >
-      <div className="flex min-w-0 items-center justify-between gap-1">
-        <span data-testid={id} className="text-sm font-semibold tabular-nums leading-none text-ink">
-          {value}
-        </span>
-        <Dot tone={active ? tone : "neutral"} pulse={active && tone === "info"} />
-      </div>
-      <span className="mt-1.5 block text-[10px] leading-[1.2] text-muted">
-        {label}
+    <li className={`inline-flex min-w-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${CHIP[tone]}`}>
+      <Dot tone={tone} pulse={pulse} />
+      <span data-testid={id} className="font-semibold tabular-nums">
+        {value}
       </span>
+      <span>{label}</span>
     </li>
   );
 }
 
-export default function TeamPulse({ pulse, agents }: { pulse: Overview; agents: Agent[] }) {
+/**
+ * A compact control strip: running, review and idle always show (zeros included); waiting-approval and
+ * blocked appear when there is something. Below it, who is working on what. `reviewCount` is undefined while loading.
+ */
+export default function TeamPulse({ pulse, agents, reviewCount }: { pulse: Overview; agents: Agent[]; reviewCount?: number }) {
   const working = agents.filter((a) => a.current_task);
+  const running = pulse.running_tasks ?? 0;
+  const waiting = pulse.pending_approvals ?? 0;
+  const blocked = pulse.tasks_by_status?.blocked ?? 0;
+  const idleAgents = agents.filter((a) => a.status === "idle" || a.status === "online").length;
+  const idle = running + waiting + blocked === 0 && working.length === 0 && reviewCount === 0;
+
   return (
-    <div className="min-w-0 space-y-2">
-      <ul className="grid min-w-0 grid-cols-3 gap-1.5">
-        <Stat id="pulse-running" label="Running" value={pulse.running_tasks ?? 0} tone="info" />
-        <Stat id="pulse-waiting" label="Waiting approval" value={pulse.pending_approvals ?? 0} tone="warn" />
-        <Stat id="pulse-blocked" label="Blocked" value={pulse.tasks_by_status?.blocked ?? 0} tone="bad" />
+    <div className="min-w-0 space-y-1.5" data-testid={idle ? "pulse-idle" : undefined}>
+      <ul aria-label="Team status" className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <Chip id="pulse-running" label="running" value={running} tone="info" pulse={running > 0} />
+        <Chip id="pulse-review" label="review" value={reviewCount ?? "…"} tone="review" />
+        <Chip id="pulse-idle-count" label="idle" value={idleAgents} tone="ok" />
+        {waiting > 0 && <Chip id="pulse-waiting" label="Waiting approval" value={waiting} tone="warn" />}
+        {blocked > 0 && <Chip id="pulse-blocked" label="Blocked" value={blocked} tone="bad" />}
       </ul>
-      {working.length === 0 ? (
-        <Empty>Nobody is working on a task right now.</Empty>
-      ) : (
-        <ul className="min-w-0 space-y-1">
+      {working.length > 0 && (
+        <ul className={LIST}>
           {working.map((a) => (
-            <li key={a.id} className="panel-row min-w-0 rounded-lg px-2 py-1.5">
+            <li key={a.id} className="panel-row min-w-0 rounded-md px-1.5 py-1">
               <div className="flex min-w-0 items-center gap-1.5">
                 <Dot tone="info" pulse />
                 <p className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink" title={a.name}>
                   {a.name}
                 </p>
               </div>
-              <p className="mt-0.5 truncate pl-3.5 text-[11px] text-muted" title={a.current_task!.title}>
+              <p className="truncate pl-3.5 text-[11px] text-muted" title={a.current_task!.title}>
                 {a.current_task!.title}
               </p>
             </li>

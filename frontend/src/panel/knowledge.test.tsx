@@ -77,7 +77,7 @@ beforeEach(() => {
   h.request.mockReset();
 });
 
-describe("ORCA panel shared memory, decisions & activity log", () => {
+describe("ORCA panel shared memory & decisions", () => {
   it("searches memory, adds a note, and approves a proposed decision from More -> Memory & decisions", async () => {
     let notes: MemoryEntry[] = [
       {
@@ -157,51 +157,4 @@ describe("ORCA panel shared memory, decisions & activity log", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /Approve decision/ })).not.toBeInTheDocument());
   });
 
-  it("shows filtered audit timeline with pagination in More -> Activity log", async () => {
-    const page1: ActivityItem[] = [
-      {
-        id: "act-1",
-        action: "task.completed",
-        actor_type: "agent",
-        actor_id: "a-1",
-        resource_type: "task",
-        resource_id: "t-1",
-        metadata: {},
-        created_at: new Date().toISOString(),
-      },
-    ];
-    const page2: ActivityItem[] = [
-      {
-        id: "act-2",
-        action: "task.failed",
-        actor_type: "agent",
-        actor_id: "a-1",
-        resource_type: "task",
-        resource_id: "t-2",
-        metadata: { reason: "CI failed" },
-        created_at: new Date().toISOString(),
-      },
-    ];
-    setup({
-      "cb.activity": (input) => {
-        const b = input as { cursor?: string; actionPrefix?: string };
-        if (b.actionPrefix === "task.failed") return { items: page2, next_cursor: null };
-        if (b.cursor === "c1") return { items: page2, next_cursor: null };
-        return { items: page1, next_cursor: "c1" };
-      },
-    });
-
-    render(<PanelApp />);
-    await userEvent.click(await screen.findByRole("tab", { name: /^More/ }));
-    await userEvent.click(await screen.findByRole("button", { name: /Activity log/ }));
-
-    const list = await screen.findByRole("list", { name: "Activity timeline" });
-    expect(within(list).getByText(/task · completed/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
-    expect(await within(list).findByText(/CI failed/)).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("tab", { name: "Errors" }));
-    await waitFor(() => expect(within(list).queryByText(/task · completed/)).not.toBeInTheDocument());
-    expect(within(list).getByText(/task · failed/)).toBeInTheDocument();
-  });
 });

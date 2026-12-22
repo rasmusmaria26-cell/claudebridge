@@ -1,17 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import BrandMark from "../components/BrandMark";
-import { Dot, Pill, toneFor } from "../components/ui";
-import type { Agent, Approval, Host, Message, Overview, Project, Task, WorkspaceInvite } from "../types/api";
-import AccountSecurityView from "./AccountSecurityView";
-import ActivityView from "./ActivityView";
+import { Dot } from "../components/ui";
+import type { Agent, Approval, Overview, Project, Task, WorkspaceInvite } from "../types/api";
 import ApprovalsView from "./ApprovalsView";
-import BotMessages from "./BotMessages";
 import { agentInfoMap, presenceMap } from "./chatParts";
 import { channelTitle, totalUnread, type Channel, type Directory, type Reminder } from "./chatTypes";
 import { RemindersList } from "./collab";
 import ChatView from "./ChatView";
 import ContextBadge from "./ContextBadge";
-import HostRunnersView from "./HostRunnersView";
 import { InvitesView, JoinInviteView } from "./InvitesView";
 import LiveAgents from "./LiveAgents";
 import MemoryView from "./MemoryView";
@@ -19,12 +15,11 @@ import MoreView from "./MoreView";
 import NeedsReview, { canReview } from "./NeedsReview";
 import NewChannelView from "./NewChannelView";
 import NewDmView from "./NewDmView";
-import NewProjectView from "./NewProjectView";
 import NewTaskView from "./NewTaskView";
 import { ErrorBox, Loading, Section, SmallButton, SubHeader } from "./parts";
+import { dashboardUrl } from "./dashboardUrl";
 import ProjectsView from "./ProjectsView";
 import ProfileAvatarView from "./ProfileAvatarView";
-import ProvisionView from "./ProvisionView";
 import RegisterAgentView from "./RegisterAgentView";
 import SignIn from "./SignIn";
 import TaskDetailView from "./TaskDetailView";
@@ -45,17 +40,11 @@ type Route =
   | null
   | { kind: "task"; taskId: string }
   | { kind: "new-task" }
-  | { kind: "new-project" }
-  | { kind: "provision"; projectId: string }
   | { kind: "connect-agent" }
-  | { kind: "hosts" }
   | { kind: "invites" }
   | { kind: "join-invite" }
   | { kind: "profile" }
-  | { kind: "account-security" }
   | { kind: "memory"; projectId?: string }
-  | { kind: "activity" }
-  | { kind: "messages" }
   | { kind: "approvals" }
   | { kind: "projects" }
   | { kind: "thread"; channelId: string }
@@ -96,7 +85,6 @@ export default function PanelApp() {
   const [tab, setTab] = useState<Tab>("pulse");
   const [route, setRoute] = useState<Route>(null);
   const [projectFilter, setProjectFilter] = useState("");
-  const [selectedBotId, setSelectedBotId] = useState("");
   const [switching, setSwitching] = useState(false);
   const [postJoinPrompt, setPostJoinPrompt] = useState(false);
 
@@ -106,7 +94,6 @@ export default function PanelApp() {
     setTab("pulse");
     setRoute(null);
     setProjectFilter("");
-    setSelectedBotId("");
     setThreadSeed(null);
     setTypingEvent(null);
     setAskPrefill(null);
@@ -123,10 +110,8 @@ export default function PanelApp() {
   const directory = useResource<Directory>("cb.directory", needDirectory, key, 0);
   const needTasks = active && (tab === "tasks" || route?.kind === "projects" || route?.kind === "new-task");
   const needProjects =
-    active && (tab === "tasks" || tab === "more" || route?.kind === "projects" || route?.kind === "memory" || route?.kind === "chat-new" || route?.kind === "new-task" || route?.kind === "task" || route?.kind === "provision");
-  const needMessages = active && (tab === "more" || route?.kind === "messages");
+    active && (tab === "tasks" || tab === "more" || route?.kind === "projects" || route?.kind === "memory" || route?.kind === "chat-new" || route?.kind === "new-task" || route?.kind === "task");
   const needApprovals = active && (tab === "pulse" || tab === "more" || route?.kind === "approvals");
-  const needHosts = active && route?.kind === "hosts";
   const canAdmin = (session?.role === "owner" || session?.role === "admin") && !session?.previewManager;
   const needInvites = active && route?.kind === "invites" && canAdmin;
 
@@ -135,9 +120,7 @@ export default function PanelApp() {
 
   const allTasks = useResource<{ items: Task[] } | Task[]>("cb.tasks", needTasks, key, tick + ticks.tasks);
   const projects = useResource<Project[]>("cb.projects", needProjects, key, tick + ticks.projects);
-  const messages = useResource<{ items: Message[] } | Message[]>("cb.messages", needMessages, key, tick + ticks.messages);
   const approvals = useResource<Approval[]>("cb.approvals", needApprovals, key, tick + ticks.approvals);
-  const hosts = useResource<Host[]>("cb.hosts", needHosts, key, tick + ticks.hosts);
   const invites = useResource<WorkspaceInvite[]>("cb.invites", needInvites, key, tick + ticks.invites);
 
   const { toast, dismiss: dismissToast } = useIncomingToast(
@@ -177,14 +160,13 @@ export default function PanelApp() {
   const allTaskList = Array.isArray(allTasks.data) ? allTasks.data : (allTasks.data?.items ?? []);
   const agentList = Array.isArray(agents.data) ? agents.data : [];
   const projectList = Array.isArray(projects.data) ? projects.data : [];
-  const messageList = Array.isArray(messages.data) ? messages.data : (messages.data?.items ?? []);
   const approvalList = Array.isArray(approvals.data) ? approvals.data : [];
   const channelList = Array.isArray(channels.data) ? channels.data : [];
   const unreadTotal = totalUnread(channelList);
   const agentInfo = agentInfoMap(agentList, directory.data);
   const presence = presenceMap(directory.data);
   const me = session?.me ?? null;
-  const hostList = Array.isArray(hosts.data) ? hosts.data : [];
+  const webHref = dashboardUrl(session?.servers?.current);
   const inviteList = Array.isArray(invites.data) ? invites.data : [];
 
   const current = session?.signedIn ? session.workspaces.find((w) => w.id === session.workspaceId) : undefined;
@@ -311,14 +293,12 @@ export default function PanelApp() {
             projects={projectList}
             tasks={allTaskList}
             agents={agentList}
-            writable={writable}
+            dashboardHref={webHref}
             onSelectProject={(projectId) => {
               setProjectFilter(projectId);
               setRoute(null);
               setTab("tasks");
             }}
-            onNewProject={() => setRoute({ kind: "new-project" })}
-            onProvisionProject={(projectId) => setRoute({ kind: "provision", projectId })}
             onOpenMemory={(projectId) => setRoute({ kind: "memory", projectId })}
           />
         ) : (
@@ -390,6 +370,7 @@ export default function PanelApp() {
       <NewTaskView
         projects={projectList}
         agents={agentList}
+        meId={me?.id ?? null}
         defaultProjectId={projectFilter || undefined}
         onBack={() => setRoute(null)}
         onCreated={() => {
@@ -398,29 +379,6 @@ export default function PanelApp() {
           bump();
         }}
       />
-    );
-  } else if (route?.kind === "new-project") {
-    body = (
-      <NewProjectView
-        agents={agentList}
-        onBack={() => setRoute(null)}
-        onCreated={() => {
-          setRoute({ kind: "projects" });
-          bump();
-        }}
-      />
-    );
-  } else if (route?.kind === "provision") {
-    const proj = projectList.find((p) => p.id === route.projectId);
-    body = proj ? (
-      <ProvisionView
-        project={proj}
-        agents={agentList}
-        onBack={() => setRoute(null)}
-        onProvisioned={bump}
-      />
-    ) : (
-      <ErrorBox error={new Error("Project not found")} onRetry={() => setRoute(null)} />
     );
   } else if (route?.kind === "connect-agent") {
     body = (
@@ -432,19 +390,6 @@ export default function PanelApp() {
         previewManager={session.previewManager}
         onBack={() => setRoute(null)}
         onRegistered={bump}
-      />
-    );
-  } else if (route?.kind === "hosts") {
-    body = (
-      <HostRunnersView
-        hosts={hostList}
-        error={hosts.error}
-        role={session.role}
-        previewManager={session.previewManager}
-        serverUrl={session.servers?.current ?? DEFAULT_SERVER}
-        onBack={() => setRoute(null)}
-        onRetry={hosts.reload}
-        onChanged={bump}
       />
     );
   } else if (route?.kind === "invites") {
@@ -473,8 +418,6 @@ export default function PanelApp() {
         onBack={() => setRoute(null)}
       />
     );
-  } else if (route?.kind === "account-security") {
-    body = <AccountSecurityView previewManager={session.previewManager} onBack={() => setRoute(null)} onSignOutAll={async () => { await sess.signOutAll(); setRoute(null); }} />;
   } else if (route?.kind === "join-invite") {
     body = (
       <JoinInviteView
@@ -500,34 +443,6 @@ export default function PanelApp() {
         onChanged={bump}
       />
     );
-  } else if (route?.kind === "activity") {
-    body = (
-      <ActivityView
-        agents={agentList}
-        refreshKey={tick + Object.values(ticks).reduce((a, b) => a + b, 0)}
-        onBack={() => setRoute(null)}
-      />
-    );
-  } else if (route?.kind === "messages") {
-    body = (
-      <div className="min-w-0 space-y-2.5">
-        <SubHeader title="Messages to bots" onBack={() => setRoute(null)} />
-        <Section title="Inbox" aside={messages.data ? messageList.length : undefined}>
-          {messages.error ? (
-            <ErrorBox error={messages.error} onRetry={messages.reload} />
-          ) : messages.data ? (
-            <BotMessages
-              messages={messageList}
-              agents={agentList}
-              selectedBotId={selectedBotId}
-              onSelectBot={setSelectedBotId}
-            />
-          ) : (
-            <Loading label="Loading messages" />
-          )}
-        </Section>
-      </div>
-    );
   } else if (route?.kind === "approvals") {
     body = approvals.error ? (
       <div className="space-y-2.5">
@@ -552,12 +467,9 @@ export default function PanelApp() {
         tasks={allTaskList}
         projects={projectList}
         agents={agentList}
-        role={session.role}
-        previewManager={session.previewManager}
         projectFilter={projectFilter}
         onProjectFilter={setProjectFilter}
         onOpenTask={(taskId) => setRoute({ kind: "task", taskId })}
-        onNewTask={() => setRoute({ kind: "new-task" })}
       />
     ) : (
       <div className="panel-card rounded-xl p-3">
@@ -589,22 +501,18 @@ export default function PanelApp() {
         projectCount={projects.data ? projectList.length : undefined}
         onOpenProjects={() => setRoute({ kind: "projects" })}
         onOpenMemory={() => setRoute({ kind: "memory" })}
-        onOpenActivity={() => setRoute({ kind: "activity" })}
-        messageCount={messages.data ? messageList.length : undefined}
         pendingApprovals={approvalList.length}
         role={session.role}
         me={me}
         previewManager={session.previewManager}
         multiWorkspace={session.workspaces.length > 1}
         reminders={remindersBlock}
-        onOpenMessages={() => setRoute({ kind: "messages" })}
+        dashboardHref={webHref}
         onOpenApprovals={() => setRoute({ kind: "approvals" })}
         onOpenConnectAgent={writable ? () => setRoute({ kind: "connect-agent" }) : undefined}
-        onOpenHosts={() => setRoute({ kind: "hosts" })}
         onOpenInvites={canAdmin ? () => setRoute({ kind: "invites" }) : undefined}
         onOpenJoinInvite={() => setRoute({ kind: "join-invite" })}
         onOpenProfile={() => setRoute({ kind: "profile" })}
-        onOpenAccountSecurity={() => setRoute({ kind: "account-security" })}
         onTogglePreview={(on) => void sess.setPreview(on)}
         onSwitchWorkspace={() => setSwitching(true)}
         onSignOut={() => void sess.signOut()}
@@ -615,7 +523,7 @@ export default function PanelApp() {
       <>
         {postJoinPrompt && writable && (
           <div
-            className="panel-card min-w-0 space-y-2 rounded-xl border border-accent/40 p-2.5"
+            className="panel-attn min-w-0 space-y-2 rounded-lg p-2.5"
             role="region"
             aria-label="Connect your agent after joining"
           >
@@ -648,7 +556,7 @@ export default function PanelApp() {
           <button
             type="button"
             onClick={() => setRoute({ kind: "approvals" })}
-            className="flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-xl border border-warn/35 bg-warn/10 px-2.5 py-2 text-left text-[11px] text-warn transition-colors hover:bg-warn/15"
+            className="panel-attn flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] text-warn transition-colors hover:brightness-110"
           >
             <span className="min-w-0 flex-1 truncate font-medium">
               {approvalList.length} risky action{approvalList.length > 1 ? "s" : ""} waiting for approval
@@ -657,27 +565,29 @@ export default function PanelApp() {
           </button>
         )}
         {remindersBlock}
-        <Section title="Needs review" aside={queue.data ? queueList.length : undefined}>
-          {queue.error ? (
-            <ErrorBox error={queue.error} onRetry={queue.reload} />
-          ) : queue.data ? (
-            <NeedsReview
-              tasks={queueList}
-              agents={agentList}
-              role={session.role}
-              previewManager={session.previewManager}
-              canRemind={canRemind}
-              onReviewed={bump}
-            />
-          ) : (
-            <Loading label="Loading tasks" />
-          )}
-        </Section>
+        {(queue.error || !queue.data || queueList.length > 0) && (
+          <Section title="Needs review" aside={queue.data ? queueList.length : undefined}>
+            {queue.error ? (
+              <ErrorBox error={queue.error} onRetry={queue.reload} />
+            ) : queue.data ? (
+              <NeedsReview
+                tasks={queueList}
+                agents={agentList}
+                role={session.role}
+                previewManager={session.previewManager}
+                canRemind={canRemind}
+                onReviewed={bump}
+              />
+            ) : (
+              <Loading label="Loading tasks" />
+            )}
+          </Section>
+        )}
         <Section title="Team pulse">
           {pulse.error ? (
             <ErrorBox error={pulse.error} onRetry={pulse.reload} />
           ) : pulse.data ? (
-            <TeamPulse pulse={pulse.data} agents={agentList} />
+            <TeamPulse pulse={pulse.data} agents={agentList} reviewCount={queue.data ? queueList.length : undefined} />
           ) : (
             <Loading label="Loading pulse" />
           )}
@@ -688,6 +598,7 @@ export default function PanelApp() {
           ) : agents.data ? (
             <LiveAgents
               agents={agentList}
+              meId={me?.id ?? null}
               onConnectAgent={writable ? () => setRoute({ kind: "connect-agent" }) : undefined}
             />
           ) : (
@@ -725,65 +636,52 @@ export default function PanelApp() {
           }}
         />
       )}
-      <div className={inThread ? "flex min-h-0 min-w-0 flex-1 flex-col" : "min-w-0 space-y-2.5"}>
+      <div className={inThread ? "flex min-h-0 min-w-0 flex-1 flex-col" : "min-w-0 space-y-2"}>
         {!inThread && (
-        <header className="panel-hero min-w-0 space-y-2 rounded-xl p-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <BrandMark size={22} />
-            <h1 className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">
-              ClaudeBridge
-            </h1>
-            {showWorkspaceChrome && writable && (
-              <button
-                type="button"
-                aria-label="New task"
-                title="New task"
-                onClick={() => setRoute({ kind: "new-task" })}
-                className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line2 bg-surface2 text-xs font-semibold text-ink transition-colors hover:border-accent/50 hover:bg-accent/20"
+          <header className="panel-hero min-w-0 space-y-1.5 p-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <BrandMark size={18} />
+              <h1 className="min-w-0 flex-1 truncate text-[12.5px] font-semibold tracking-[-0.01em] text-ink">
+                ClaudeBridge
+              </h1>
+              {showWorkspaceChrome && writable && (
+                <button
+                  type="button"
+                  aria-label="New task"
+                  title="New task"
+                  onClick={() => setRoute({ kind: "new-task" })}
+                  className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line2 bg-surface2 text-sm leading-none text-ink transition-colors hover:border-accent/50 hover:bg-accent/15"
+                >
+                  +
+                </button>
+              )}
+              <span
+                role="status"
+                className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  connected ? "bg-ok/12 text-ok" : "bg-warn/12 text-warn"
+                }`}
               >
-                +
-              </button>
-            )}
-            <span
-              role="status"
-              className={`flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-                connected
-                  ? "border-ok/25 bg-ok/10 text-ok"
-                  : "border-warn/30 bg-warn/10 text-warn"
-              }`}
-            >
-              <Dot tone={connected ? "ok" : "warn"} pulse={!connected} />
-              {connected ? "Live" : "Reconnecting…"}
-            </span>
-          </div>
-
-          {signedIn && <ContextBadge enabled />}
-
-          {showWorkspaceChrome && (
-            <div className="flex min-w-0 items-center justify-between gap-2 border-t border-line pt-2">
-              <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-ink" title={current?.name}>
-                {current?.name ?? "Workspace"}
+                <Dot tone={connected ? "ok" : "warn"} pulse={!connected} />
+                {connected ? "Live" : "Reconnecting…"}
               </span>
-              <div className="flex shrink-0 items-center gap-1">
-                {session.previewManager && session.role !== "viewer" && (
-                  <Pill tone="warn">preview</Pill>
-                )}
-                {session.role && (
-                  <Pill tone={toneFor(session.role)} className="capitalize">
-                    {session.role}
-                  </Pill>
-                )}
-              </div>
             </div>
-          )}
-        </header>
+
+            {showWorkspaceChrome && (
+              <p className="min-w-0 truncate text-[11px] text-muted" title={current?.name}>
+                <span className="font-medium text-ink">{current?.name ?? "Workspace"}</span>
+                {session.role && <span className="capitalize text-faint"> · {session.role}</span>}
+                {session.previewManager && session.role !== "viewer" && <span className="text-warn"> · preview</span>}
+              </p>
+            )}
+            {signedIn && <ContextBadge enabled />}
+          </header>
         )}
 
         {showWorkspaceChrome && route === null && (
           <nav
             aria-label="Panel sections"
             role="tablist"
-            className="panel-card grid min-w-0 grid-cols-4 gap-1 rounded-xl p-1"
+            className="grid min-w-0 grid-cols-4 gap-0.5 rounded-lg bg-surface p-0.5"
           >
             {navTabs.map((t) => {
               const isSelected = tab === t.id;
@@ -794,10 +692,10 @@ export default function PanelApp() {
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => setTab(t.id)}
-                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-medium transition-colors ${
+                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[11px] font-medium transition-colors ${
                     isSelected
-                      ? "border border-accent/35 bg-accent/18 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
-                      : "border border-transparent text-muted hover:bg-surface2 hover:text-ink"
+                      ? "bg-surface2 text-ink shadow-sm"
+                      : "text-muted hover:bg-surface2/60 hover:text-ink"
                   }`}
                 >
                   <span className="truncate">{t.label}</span>

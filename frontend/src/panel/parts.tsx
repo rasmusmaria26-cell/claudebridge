@@ -1,5 +1,5 @@
 import { useId, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { cx } from "../components/ui";
+import { Dot, cx, toneFor } from "../components/ui";
 import type { PanelError } from "./client";
 
 const Chevron = ({ open }: { open: boolean }) => (
@@ -21,7 +21,7 @@ const Chevron = ({ open }: { open: boolean }) => (
 
 export function SubHeader({ title, onBack, right }: { title: string; onBack: () => void; right?: ReactNode }) {
   return (
-    <div className="panel-card flex min-w-0 items-center gap-2 rounded-xl px-2 py-1.5">
+    <div className="panel-surface flex min-w-0 items-center gap-2 px-1.5 py-1.5">
       <button
         type="button"
         onClick={onBack}
@@ -57,38 +57,36 @@ export function Section({
   const [open, setOpen] = useState(defaultOpen);
   const expanded = !collapsible || open;
 
+  const count =
+    aside !== undefined && aside !== null ? (
+      <span className="shrink-0 text-[10.5px] font-medium tabular-nums leading-none text-faint">{aside}</span>
+    ) : null;
+  const heading = "min-w-0 truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-muted";
+
   return (
-    <section aria-labelledby={id} className="panel-card min-w-0 rounded-xl p-2.5">
+    <section aria-labelledby={id} className="panel-surface min-w-0 p-2.5">
       {collapsible ? (
         <button
           type="button"
           aria-expanded={expanded}
           aria-controls={bodyId}
           onClick={() => setOpen((v) => !v)}
-          className={`flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 text-left ${expanded ? "mb-2" : ""}`}
+          className={`flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 text-left ${expanded ? "mb-1.5" : ""}`}
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <Chevron open={expanded} />
-            <h2 id={id} className="min-w-0 truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+            <h2 id={id} className={heading}>
               {title}
             </h2>
           </span>
-          {aside !== undefined && aside !== null && (
-            <span className="shrink-0 rounded-full border border-line bg-surface2 px-1.5 py-0.5 text-[10px] font-medium tabular-nums leading-none text-muted">
-              {aside}
-            </span>
-          )}
+          {count}
         </button>
       ) : (
-        <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
-          <h2 id={id} className="min-w-0 truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+        <div className="mb-1.5 flex min-w-0 items-center justify-between gap-2">
+          <h2 id={id} className={heading}>
             {title}
           </h2>
-          {aside !== undefined && aside !== null && (
-            <div className="shrink-0 rounded-full border border-line bg-surface2 px-1.5 py-0.5 text-[10px] font-medium tabular-nums leading-none text-muted">
-              {aside}
-            </div>
-          )}
+          {count}
         </div>
       )}
       {expanded && <div id={bodyId}>{children}</div>}
@@ -126,7 +124,7 @@ export function SmallButton({
 
 export function Empty({ children, icon }: { children: ReactNode; icon?: ReactNode }) {
   return (
-    <div className="flex min-w-0 items-center gap-2 rounded-lg border border-dashed border-line2/80 bg-surface/50 px-2.5 py-2 text-[11px] text-muted">
+    <div className="flex min-w-0 items-center gap-2 py-1 text-[11px] text-faint">
       {icon && <span className="shrink-0 text-faint">{icon}</span>}
       <p className="min-w-0 flex-1">{children}</p>
     </div>
@@ -153,5 +151,49 @@ export function ErrorBox({ error, onRetry }: { error: PanelError | Error; onRetr
         </SmallButton>
       )}
     </div>
+  );
+}
+
+const SOFT: Record<string, string> = {
+  ok: "bg-ok/12 text-ok",
+  warn: "bg-warn/12 text-warn",
+  bad: "bg-bad/12 text-bad",
+  info: "bg-info/12 text-info",
+  review: "bg-review/12 text-review",
+  accent: "bg-accent/12 text-accent",
+  neutral: "bg-surface2 text-muted",
+};
+
+/** Soft status tag: a tinted background with a dot and a word. No outer border. */
+export function StatusLabel({ status, label }: { status: string; label?: string }) {
+  const tone = toneFor(status);
+  return (
+    <span className={cx("inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-medium leading-4", SOFT[tone])}>
+      <Dot tone={tone} pulse={status === "running" || status === "busy"} double={status === "busy"} hollow={status === "offline"} />
+      <span>{label ?? status.replace(/_/g, " ")}</span>
+    </span>
+  );
+}
+
+/** A hairline-separated list: the flat replacement for stacks of bordered rows. */
+export const LIST = "min-w-0 space-y-0.5";
+
+/** A quiet external link to the web dashboard. Renders nothing unless the URL passed validation. */
+export function DashboardLink({ href, label = "Open in Web Dashboard", icon }: { href?: string | null; label?: string; icon?: ReactNode }) {
+  if (!href) return null;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="panel-row flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-[12px] font-medium text-ink"
+    >
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span aria-hidden className="shrink-0 text-faint">
+        ↗
+      </span>
+      <span className="sr-only"> (opens the Web Dashboard in a new tab)</span>
+    </a>
   );
 }

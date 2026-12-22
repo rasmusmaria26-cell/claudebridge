@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { agentOptionLabel } from "../lib/agent";
 import type { Agent, Project } from "../types/api";
 import { panelClient, toPanelError } from "./client";
 import { Empty, ErrorBox, SmallButton, SubHeader } from "./parts";
@@ -9,12 +10,14 @@ const inputCls =
 export default function NewTaskView({
   projects,
   agents,
+  meId,
   defaultProjectId,
   onBack,
   onCreated,
 }: {
   projects: Project[];
   agents: Agent[];
+  meId?: string | null;
   defaultProjectId?: string;
   onBack: () => void;
   onCreated: () => void;
@@ -101,7 +104,7 @@ export default function NewTaskView({
                 <option value="">Unassigned</option>
                 {agents.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.name}
+                    {agentOptionLabel(a, meId)}
                   </option>
                 ))}
               </select>

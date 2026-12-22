@@ -45,11 +45,11 @@ export default function ContextBadge({ enabled }: { enabled: boolean }) {
     <div
       data-testid="context-badge"
       title={full}
-      className="flex min-w-0 items-center gap-1.5 rounded-md border border-line bg-surface2/80 px-2 py-1 font-mono text-[10.5px] text-muted"
+      className="flex min-w-0 items-center gap-1 font-mono text-[10px] text-faint"
     >
       <svg
-        width="11"
-        height="11"
+        width="10"
+        height="10"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -57,7 +57,7 @@ export default function ContextBadge({ enabled }: { enabled: boolean }) {
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden="true"
-        className="shrink-0 text-accent"
+        className="shrink-0"
       >
         <circle cx="6" cy="5" r="2" />
         <circle cx="6" cy="19" r="2" />

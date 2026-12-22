@@ -137,6 +137,9 @@ describe("ClaudeBridge panel", () => {
     render(<PanelApp />);
     const section = await screen.findByRole("region", { name: /live agents/i });
     const alpha = (await within(section).findByText("alpha")).closest("li") as HTMLElement;
+    // Offline agents are tucked away until asked for.
+    expect(within(section).queryByText("beta")).toBeNull();
+    await userEvent.click(within(section).getByRole("button", { name: /Offline \(1\)/ }));
     expect(within(alpha).getByText("busy")).toBeInTheDocument();
     expect(within(alpha).getByRole("img", { name: "Claude" })).toBeInTheDocument();
     const beta = within(section).getByText("beta").closest("li") as HTMLElement;
@@ -172,9 +175,16 @@ describe("ClaudeBridge panel", () => {
   });
 
   it("shows empty states for zero tasks and zero agents", async () => {
-    setup({ "cb.queue": () => ({ items: [], next_cursor: null }), "cb.agents": () => [] });
+    setup({
+      "cb.queue": () => ({ items: [], next_cursor: null }),
+      "cb.agents": () => [],
+      "cb.pulse": () => ({ ...pulse(), running_tasks: 0, pending_approvals: 0, tasks_by_status: {} }),
+    });
     render(<PanelApp />);
-    expect(await screen.findByText(/nothing waiting for review/i)).toBeInTheDocument();
+    const idle = await screen.findByTestId("pulse-idle");
+    expect(within(idle).getByTestId("pulse-running")).toHaveTextContent("0");
+    expect(within(idle).getByTestId("pulse-review")).toHaveTextContent("0");
+    expect(screen.queryByRole("region", { name: /needs review/i })).toBeNull(); // no empty card
     expect(screen.getByText(/no agents registered/i)).toBeInTheDocument();
   });
 
@@ -310,65 +320,6 @@ describe("ClaudeBridge panel", () => {
     expect(calls("cb.queue").length).toBe(n);
   });
 
-  it("displays messages to bots and filters by selected bot", async () => {
-    setup({
-      "cb.agents": () => [
-        agent({ id: "a-1", name: "alpha" }),
-        agent({ id: "a-2", name: "beta", status: "online" }),
-      ],
-      "cb.messages": () => ({
-        items: [
-          {
-            id: "m-1",
-            workspace_id: W1,
-            project_id: "p-1",
-            sender_agent_id: "a-2",
-            receiver_agent_id: "a-1",
-            in_reply_to_id: null,
-            message_type: "text",
-            subject: "API ready",
-            content: { text: "Please test the checkout route." },
-            priority: "normal",
-            correlation_id: null,
-            delivery_status: "delivered",
-            created_at: new Date().toISOString(),
-            delivered_at: new Date().toISOString(),
-            read_at: null,
-          },
-          {
-            id: "m-2",
-            workspace_id: W1,
-            project_id: "p-1",
-            sender_agent_id: "a-1",
-            receiver_agent_id: "a-2",
-            in_reply_to_id: null,
-            message_type: "text",
-            subject: "UI review",
-            content: { text: "Looks clean on mobile." },
-            priority: "high",
-            correlation_id: null,
-            delivery_status: "read",
-            created_at: new Date().toISOString(),
-            delivered_at: new Date().toISOString(),
-            read_at: new Date().toISOString(),
-          },
-        ],
-        next_cursor: null,
-      }),
-    });
-    render(<PanelApp />);
-    await userEvent.click(await screen.findByRole("tab", { name: /^More/i }));
-    await userEvent.click(await screen.findByRole("button", { name: /messages to bots/i }));
-    const region = await screen.findByRole("region", { name: /inbox/i });
-    expect(await within(region).findByText("API ready")).toBeInTheDocument();
-    expect(within(region).getByText("UI review")).toBeInTheDocument();
-    expect(within(region).getByText("Please test the checkout route.")).toBeInTheDocument();
-
-    await userEvent.selectOptions(within(region).getByLabelText(/filter messages by bot/i), "a-1");
-    expect(within(region).getByText("API ready")).toBeInTheDocument();
-    expect(within(region).queryByText("UI review")).toBeNull();
-  });
-
   it("switches to Tasks, opens Task Detail, and returns via Back", async () => {
     setup({
       "cb.tasks": () => ({
@@ -470,12 +421,17 @@ describe("ClaudeBridge panel", () => {
     await userEvent.click(await screen.findByRole("tab", { name: /^Tasks/i }));
     await userEvent.click(await screen.findByRole("button", { name: /^board$/i }));
 
+    // One full-width column at a time, switched by the status tabs.
     const board = await screen.findByTestId("panel-kanban");
-    expect(within(board).getByRole("region", { name: "Column Pending" })).toHaveTextContent("Queued API task");
-    expect(within(board).getByRole("region", { name: "Column Running" })).toHaveTextContent("Active worker task");
-    expect(within(board).getByRole("region", { name: "Column Completed" })).toHaveTextContent("Shipped UI task");
+    expect(within(board).getByText("Queued API task")).toBeInTheDocument();
+    expect(within(board).queryByText("Active worker task")).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: /^Running/ }));
+    expect(screen.getByRole("region", { name: "Column Running" })).toHaveTextContent("Active worker task");
+    await userEvent.click(screen.getByRole("tab", { name: /^Completed/ }));
+    expect(screen.getByRole("region", { name: "Column Completed" })).toHaveTextContent("Shipped UI task");
+    await userEvent.click(screen.getByRole("tab", { name: /^Running/ }));
 
-    await userEvent.click(within(board).getByText("Active worker task"));
+    await userEvent.click(within(screen.getByTestId("panel-kanban")).getByText("Active worker task"));
     expect(await screen.findByText("Running worker spec")).toBeInTheDocument();
   });
 });

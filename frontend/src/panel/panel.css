@@ -56,50 +56,76 @@ textarea {
   min-width: 0;
 }
 
+/* Keyboard-only focus: a soft accent ring. A mouse click never leaves a box around a tab or button. */
+button:focus,
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+}
+
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 45%, transparent);
 }
 
+[role="tab"]:focus-visible {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+button:focus:not(:focus-visible),
+[role="tab"]:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+/* One soft surface layer per section. Rows inside it are borderless (hover wash only), never boxes. */
 .panel-shell {
-  background:
-    radial-gradient(120% 240px at 0% 0%, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 65%),
-    radial-gradient(90% 200px at 100% 0%, rgba(167, 139, 250, 0.08), transparent 65%);
+  background: transparent;
 }
 
+.panel-surface,
 .panel-card {
   background: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 3.5%, transparent);
-  border: 1px solid color-mix(in srgb, var(--orca-foreground, #f4f4f6) 10%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--orca-foreground, #f4f4f6) 6%, transparent),
-    0 8px 20px -12px rgba(0, 0, 0, 0.6);
+  border: 1px solid color-mix(in srgb, var(--orca-foreground, #f4f4f6) 6%, transparent);
+  border-radius: 10px;
 }
 
 .panel-hero {
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--color-accent) 9%, color-mix(in srgb, var(--orca-foreground, #f4f4f6) 4%, transparent)),
-    color-mix(in srgb, var(--orca-foreground, #f4f4f6) 2.5%, transparent) 60%,
-    rgba(167, 139, 250, 0.06)
-  );
-  border: 1px solid color-mix(in srgb, var(--orca-foreground, #f4f4f6) 12%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--orca-foreground, #f4f4f6) 10%, transparent),
-    0 10px 24px -14px rgba(0, 0, 0, 0.7);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 7%, transparent), transparent 70%),
+    color-mix(in srgb, var(--orca-foreground, #f4f4f6) 3.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--orca-foreground, #f4f4f6) 7%, transparent);
+  border-radius: 10px;
 }
 
 .panel-row {
-  background: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 2.5%, transparent);
-  border: 1px solid color-mix(in srgb, var(--orca-foreground, #f4f4f6) 7%, transparent);
-  transition: background-color 150ms ease, border-color 150ms ease;
+  background: transparent;
+  border: 0;
+  transition: background-color 120ms ease;
 }
 
 .panel-row:hover {
-  background: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 5%, transparent);
-  border-color: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 14%, transparent);
+  background: color-mix(in srgb, var(--orca-foreground, #f4f4f6) 6%, transparent);
+}
+
+/* The tinted surface for something that needs a person (review items, failures, approvals). */
+.panel-attn {
+  background: color-mix(in srgb, var(--color-warn) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-warn) 26%, transparent);
+}
+
+.panel-attn-bad {
+  background: color-mix(in srgb, var(--color-bad) 10%, transparent);
+  border-color: color-mix(in srgb, var(--color-bad) 28%, transparent);
+}
+
+/* Inside a section surface an attention item is only tinted: no second box. */
+.panel-surface .panel-attn {
+  border-color: transparent;
 }
 
 .pill-fit {

@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { StatusPill } from "../components/ui";
 import { MEMORY_CATEGORIES, type Agent, type Decision, type MemoryCategory, type MemoryEntry, type Project } from "../types/api";
 import { panelClient, toPanelError } from "./client";
 import { canReview } from "./NeedsReview";
-import { Empty, ErrorBox, Loading, SmallButton, SubHeader } from "./parts";
+import { Empty, ErrorBox, Loading, SmallButton, StatusLabel, SubHeader } from "./parts";
 
 const fieldCls =
   "w-full min-w-0 rounded-lg border border-line2 bg-canvas/75 px-2 py-1 text-[11.5px] text-ink placeholder:text-faint focus:border-accent/60";
@@ -312,7 +311,7 @@ export default function MemoryView({
               <li key={d.id} className="panel-card min-w-0 space-y-1.5 rounded-xl p-2.5">
                 <div className="flex min-w-0 items-start justify-between gap-2">
                   <p className="min-w-0 flex-1 break-words text-[11.5px] font-semibold text-ink">{d.title}</p>
-                  <StatusPill status={d.status} />
+                  <StatusLabel status={d.status} />
                 </div>
                 <p className="text-[10px] text-faint">Proposed by {proposer}</p>
                 <p className="break-words whitespace-pre-wrap text-[11px] text-muted">{d.description}</p>

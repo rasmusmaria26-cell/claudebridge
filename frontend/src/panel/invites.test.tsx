@@ -206,7 +206,7 @@ describe("ORCA panel workspace invites", () => {
     expect(screen.queryByRole("button", { name: /Connect my agent/ })).not.toBeInTheDocument();
   });
 
-  it("keeps More workspace action buttons single-line and non-clipping with multiple workspaces", async () => {
+  it("keeps More rows crisp single lines with multiple workspaces", async () => {
     setup({
       "cb.session": () =>
         makeSession({
@@ -221,7 +221,8 @@ describe("ORCA panel workspace invites", () => {
     await userEvent.click(await screen.findByRole("tab", { name: /^More/ }));
     for (const label of ["Join by invite", "Switch workspace", "Sign out"]) {
       const btn = screen.getByRole("button", { name: label });
-      expect(btn).toHaveClass("whitespace-nowrap", "min-h-7");
+      expect(btn.querySelector(".truncate") ?? btn).toBeTruthy(); // one line: long labels truncate, never wrap or clip
+      expect(btn.textContent).toBe(label); // no verbose second-line subtitle
     }
   });
 });

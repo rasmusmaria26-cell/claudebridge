@@ -186,7 +186,7 @@ describe("Chat tab", () => {
     expect(within(dms).getByText("alpha")).toBeInTheDocument();
     expect(within(dms).getByText("bot")).toBeInTheDocument();
     expect(within(dms).getByRole("img", { name: "status busy" })).toBeInTheDocument();
-    expect(screen.getByRole("tablist")).toHaveClass("grid-cols-4");
+    expect(within(screen.getByRole("tablist")).getAllByRole("tab")).toHaveLength(4);
   });
 
   it("shows a filter only when the list grows, and filters by name", async () => {

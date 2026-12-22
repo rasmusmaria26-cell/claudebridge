@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useState, useRef } from "react";
 import { CiChecksList, PrBadge, blockReason, isBlocking } from "../components/ci";
-import { Json, StatusPill, Tag } from "../components/ui";
+import { Json, Tag } from "../components/ui";
 import type { Agent, Project, TaskDetail } from "../types/api";
 import { panelClient, toPanelError, type PanelError } from "./client";
 import { RemindMenu } from "./collab";
 import { canReview, MAX_REASON } from "./NeedsReview";
-import { ErrorBox, Loading, SmallButton, SubHeader } from "./parts";
+import { ErrorBox, Loading, SmallButton, StatusLabel, SubHeader } from "./parts";
 
 export default function TaskDetailView({
   taskId,
@@ -126,8 +126,8 @@ export default function TaskDetailView({
           <div className="panel-card min-w-0 space-y-2 rounded-xl p-3">
             <h3 className="break-words text-[13px] font-semibold leading-snug text-ink">{detail.title}</h3>
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <StatusPill status={detail.status} />
-              {detail.priority !== "normal" && <StatusPill status={detail.priority} />}
+              <StatusLabel status={detail.status} />
+              {detail.priority !== "normal" && <StatusLabel status={detail.priority} />}
               {pr && <PrBadge pr={pr} status={ciStatus} />}
             </div>
             <div className="grid grid-cols-2 gap-2 border-t border-line pt-2 text-[11px]">
