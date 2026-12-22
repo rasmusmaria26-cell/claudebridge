@@ -24,6 +24,8 @@ class World:
         self.kr = keyring or FakeKeyring()
         self.calls: list[tuple[str, str]] = []
         self.hosts = hosts if hosts is not None else []
+        self.next_id = len(self.hosts) + 1
+        self.fail_delete = False
         self.out: list[str] = []
         self.root = tmp_path / "projects"
         (self.root / "InspectFirst" / ".git").mkdir(parents=True)
@@ -60,12 +62,20 @@ class World:
             )
         if path == "/hosts/register":
             body = json.loads(req.content)
-            hid = f"h{len(self.hosts) + 1}"
+            if any(h["name"] == body["name"] for h in self.hosts):  # real server: unique active name
+                return httpx.Response(
+                    409,
+                    json={"error": {"message": "A host with this name already exists for you here"}},
+                )
+            hid = f"h{self.next_id}"
+            self.next_id += 1
             self.hosts.append({"id": hid, "name": body["name"]})
             return httpx.Response(201, json={"host": {"id": hid}, "token": HOST_TOKEN})
         if path == "/hosts" and req.method == "GET":
             return httpx.Response(200, json=list(self.hosts))
         if path.startswith("/hosts/") and req.method == "DELETE":
+            if self.fail_delete:
+                return httpx.Response(500, json={"error": {"message": "cannot revoke"}})
             self.hosts = [h for h in self.hosts if h["id"] != path.rsplit("/", 1)[1]]
             return httpx.Response(200, json={})
         return httpx.Response(404, json={"error": {"message": f"no route {path}"}})
@@ -177,6 +187,30 @@ def test_rotate_registers_a_new_host_and_revokes_the_old_one(tmp_path):
     assert w.run("--rotate") == 0
     assert secrets_store.get_token(SERVER, "lap", w.kr) == HOST_TOKEN
     assert {h["id"] for h in w.hosts} == {"other", "h3"}  # old revoked, unrelated host untouched
+
+
+def test_rotate_revokes_the_same_named_host_before_registering(tmp_path):
+    """Regression: the server 409s a register while an active host has the same name."""
+    w = World(tmp_path, hosts=[{"id": "old", "name": "lap"}])
+    w.kr.set_password("claudebridge-runner", f"{SERVER}|lap", "cbht_old")
+    assert w.run("--rotate") == 0
+    assert not any("409" in line for line in w.out)
+    methods = [c for c in w.calls if c[0] in ("DELETE", "POST") and c[1].startswith("/hosts")]
+    assert methods == [("DELETE", "/hosts/old"), ("POST", "/hosts/register")]
+    assert [h["name"] for h in w.hosts] == ["lap"] and w.hosts[0]["id"] != "old"
+    assert secrets_store.get_token(SERVER, "lap", w.kr) == HOST_TOKEN
+
+
+def test_rotate_aborts_cleanly_if_revocation_fails(tmp_path):
+    w = World(tmp_path, hosts=[{"id": "old", "name": "lap"}])
+    w.kr.set_password("claudebridge-runner", f"{SERVER}|lap", "cbht_old")
+    w.fail_delete = True
+    assert w.run("--rotate") == 1
+    assert any("Could not revoke" in line for line in w.out)
+    assert w.registers() == []
+    assert not w.cfg_path.exists()
+    assert secrets_store.get_token(SERVER, "lap", w.kr) == "cbht_old"  # untouched
+    assert [h["id"] for h in w.hosts] == ["old"]
 
 
 def test_an_unusable_keyring_stops_before_anything_is_registered(tmp_path):

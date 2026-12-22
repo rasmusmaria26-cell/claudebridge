@@ -219,7 +219,6 @@ def _setup(args, io: IO, client, backend, detect, git_run, service_factory, host
     try:
         user_token = workspace = None
         host_token = None
-        new_host_id = None
         if args.paste_token:
             host_token = io.getpass("Paste the host token (hidden): ").strip()
             if not host_token.startswith("cbht_"):
@@ -239,6 +238,27 @@ def _setup(args, io: IO, client, backend, detect, git_run, service_factory, host
                     f"Keeping the existing host token for '{host_name}' (use --rotate to replace it)."
                 )
             else:
+                if args.rotate:
+                    # Revoke first: the server allows one active host per name, so registering
+                    # before revoking is rejected with 409. A failure here aborts before any
+                    # token or config is written (the old registration is left as it was).
+                    try:
+                        existing_hosts = _api(
+                            client,
+                            "GET",
+                            "/hosts",
+                            token=user_token,
+                            params={"workspace_id": workspace["id"]},
+                        )
+                        for h in existing_hosts:
+                            if h["name"] == host_name:
+                                _api(client, "DELETE", f"/hosts/{h['id']}", token=user_token)
+                                io.out(f"Revoked the previous host registration {h['id']}.")
+                    except RegisterError as exc:
+                        raise SetupError(
+                            f"Could not revoke the existing host '{host_name}': {exc}. "
+                            "Nothing was changed; re-run `setup --rotate`, or revoke it in the dashboard."
+                        ) from None
                 reg = _api(
                     client,
                     "POST",
@@ -246,7 +266,7 @@ def _setup(args, io: IO, client, backend, detect, git_run, service_factory, host
                     token=user_token,
                     json={"workspace_id": workspace["id"], "name": host_name},
                 )
-                host_token, new_host_id = reg["token"], reg["host"]["id"]
+                host_token = reg["token"]
 
         if host_token:
             if use_file:
@@ -258,14 +278,6 @@ def _setup(args, io: IO, client, backend, detect, git_run, service_factory, host
                 + (f"in {token_file}." if use_file else "in the OS keyring (not shown).")
             )
         del host_token
-
-        if args.rotate and new_host_id and user_token:
-            for h in _api(
-                client, "GET", "/hosts", token=user_token, params={"workspace_id": workspace["id"]}
-            ):
-                if h["name"] == host_name and h["id"] != new_host_id:
-                    _api(client, "DELETE", f"/hosts/{h['id']}", token=user_token)
-                    io.out(f"Revoked the previous host registration {h['id']}.")
 
         # ---- tools, roots, projects ------------------------------------------------------
         found = detect(tuple(sorted(EXECUTORS)))
