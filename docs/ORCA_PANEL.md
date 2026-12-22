@@ -106,6 +106,14 @@ The sign-in form has a **Local | Hosted** switch:
 * **Hosted** takes your server's `https://` address once and remembers it (also editable under the plugin settings,
   "Hosted ClaudeBridge server URL"). The form opens on whichever server you used last.
 
+**First time here? Create an account in the panel.** Choose **New here? Create an account**, enter your name, email and a 12+ character
+password (plus an invite code only if the server requires one). The panel asks the server which fields it needs (`GET /auth/config`)
+each time you change the server, shows a clear message when sign-ups are closed, creates the account and signs you in. The password is
+used once and never stored. **Have an invite?** still joins an existing workspace by link or token.
+
+The **Hosted** tab starts blank on purpose: click **Use the official hosted server** to fill in
+`https://claudebridge-backend-sg.onrender.com`, or type your own server. Nothing is sent to a server you did not choose.
+
 Only `https://` is accepted for a hosted server; `http://` works for `localhost` and `127.0.0.1` only. A server address with
 credentials, a query string or a fragment is refused. Use the email and password you use for the dashboard.
 

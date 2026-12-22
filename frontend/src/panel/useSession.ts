@@ -8,6 +8,7 @@ export interface SessionApi {
   loading: boolean;
   refresh: () => Promise<void>;
   signIn: (input: { email: string; password: string; serverUrl?: string }) => Promise<void>;
+  signUp: (input: { email: string; password: string; displayName: string; inviteCode?: string; serverUrl?: string }) => Promise<void>;
   joinInvite: (input: {
     token: string;
     mode: "signup" | "login" | "accept";
@@ -58,6 +59,9 @@ export function useSession(): SessionApi {
   const signIn = useCallback<SessionApi["signIn"]>(async (input) => {
     apply(await panelClient.request<Session>("cb.login", input));
   }, []);
+  const signUp = useCallback<SessionApi["signUp"]>(async (input) => {
+    apply(await panelClient.request<Session>("cb.signup", input));
+  }, []);
   const joinInvite = useCallback<SessionApi["joinInvite"]>(async (input) => {
     apply(await panelClient.request<Session>("cb.joinInvite", input));
   }, []);
@@ -77,5 +81,5 @@ export function useSession(): SessionApi {
     apply(await panelClient.request<Session>("cb.updateProfile", input));
   }, []);
 
-  return { session, error, loading, refresh, signIn, joinInvite, signOut, signOutAll, selectWorkspace, setPreview, updateProfile };
+  return { session, error, loading, refresh, signIn, signUp, joinInvite, signOut, signOutAll, selectWorkspace, setPreview, updateProfile };
 }

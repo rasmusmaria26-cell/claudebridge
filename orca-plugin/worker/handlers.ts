@@ -32,7 +32,9 @@ import {
   parseChangePasswordInput,
   parseCreateMemoryInput,
   parseDecideDecisionInput,
+  parseAuthConfigInput,
   parseJoinInviteInput,
+  parseSignupInput,
   parseMemorySearchInput,
   parsePreviewInviteInput,
   parseProjectIdInput,
@@ -311,6 +313,37 @@ export function createHandlers(deps: Deps) {
       if (!url && !upstream.serverUrl()) throw invalid("serverUrl is required");
       // A failed login (wrong password, unreachable server) leaves any existing session and stream alone.
       await upstream.login(email, password, url ?? undefined);
+      realtime.stop();
+      resetState();
+      await persistServer(url);
+      return loadSession();
+    },
+
+    // Public sign-up rules, so the form can show the right fields. Any failure answers with permissive
+    // defaults flagged `unknown`: the server stays the authority and the form still works offline-ish.
+    "cb.authConfig": async (input) => {
+      const r = parseAuthConfigInput(input);
+      await init();
+      const url = resolveOptionalServer(r.serverUrl);
+      if (!url && !upstream.serverUrl()) throw invalid("serverUrl is required");
+      try {
+        const c = await upstream.authConfig<{ signup_enabled?: unknown; invite_code_required?: unknown }>(url ?? undefined);
+        return { signup_enabled: c?.signup_enabled !== false, invite_code_required: c?.invite_code_required === true, unknown: false };
+      } catch {
+        return { signup_enabled: true, invite_code_required: false, unknown: true };
+      }
+    },
+
+    "cb.signup": async (input) => {
+      const r = parseSignupInput(input);
+      await init();
+      const url = resolveOptionalServer(r.serverUrl);
+      if (!url && !upstream.serverUrl()) throw invalid("serverUrl is required");
+      // A failed sign-up (closed server, taken email, unreachable) leaves any existing session and stream alone.
+      await upstream.signup(
+        { email: r.email, password: r.password, display_name: r.displayName, ...(r.inviteCode ? { invite_code: r.inviteCode } : {}) },
+        url ?? undefined,
+      );
       realtime.stop();
       resetState();
       await persistServer(url);

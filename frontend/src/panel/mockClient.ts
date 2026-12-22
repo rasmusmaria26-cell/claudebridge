@@ -205,7 +205,10 @@ export const mockClient = {
       case "cb.session":
         return session;
       case "cb.login":
+      case "cb.signup":
         return (session = { ...session, signedIn: true });
+      case "cb.authConfig":
+        return { signup_enabled: true, invite_code_required: false, unknown: false };
       case "cb.logout":
         return (session = { ...session, signedIn: false, role: null, workspaces: [], workspaceId: null });
       case "cb.changePassword":

@@ -128,6 +128,10 @@ ClaudeBridge stays the approval authority; GitHub supplies evidence and is a gat
   build-time only), and the worker uses no `child_process`, `eval` or dynamic `import()`. It talks to exactly one origin:
   `https://` for a hosted server, `http://` only for `localhost` / `127.0.0.1`; addresses with credentials, query or fragment
   are refused, and redirects to another origin are not followed.
+* **Account creation is a pre-login call with an explicit target.** `cb.signup` and `cb.authConfig` go through the same one-origin
+  client as sign-in (https, or http for localhost; no redirects). The password and any invite code exist only for the duration of the
+  call: they are never stored, logged or echoed in an error, and a failed sign-up leaves an existing session untouched. The hosted
+  server preset is a button, never an automatic default.
 * **Typed handlers only.** The panel can call only the fixed `cb.*` handlers; there is no generic proxy. Every input is validated
   (ids are UUIDs, actions are an enum, free text is length-capped) and unknown fields are rejected.
 * **Tokens.** The refresh token lives in the OS keyring (`secrets:own`; if the keyring is unavailable it is kept in memory only and

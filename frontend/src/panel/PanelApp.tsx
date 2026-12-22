@@ -203,6 +203,7 @@ export default function PanelApp() {
       <SignIn
         servers={session.servers ?? { local: DEFAULT_SERVER, hosted: null, current: null }}
         onSignIn={sess.signIn}
+        onSignUp={sess.signUp}
         onJoinInvite={async (input) => {
           await sess.joinInvite(input);
           setPostJoinPrompt(true);

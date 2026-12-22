@@ -550,6 +550,40 @@ export function parseJoinInviteInput(input: unknown): JoinInviteInput {
   };
 }
 
+// ---- account creation (pre-login) ----
+
+export interface SignupInput {
+  email: string;
+  password: string;
+  displayName: string;
+  inviteCode?: string;
+  serverUrl?: string;
+}
+
+export function parseSignupInput(input: unknown): SignupInput {
+  const o = requireObject(input, ["email", "password", "displayName", "inviteCode", "serverUrl"]);
+  const email = requireString("email", o.email, 320).trim();
+  const password = requireString("password", o.password, 128);
+  if (password.length < 12) throw invalid("password must be at least 12 characters");
+  const displayName = requireString("displayName", o.displayName, 120).trim();
+  if (!displayName) throw invalid("displayName is required");
+  const inviteCode = optionalString("inviteCode", o.inviteCode, 200)?.trim();
+  const serverUrl = optionalString("serverUrl", o.serverUrl, 2048);
+  return {
+    email,
+    password,
+    displayName,
+    ...(inviteCode ? { inviteCode } : {}),
+    ...(serverUrl ? { serverUrl } : {}),
+  };
+}
+
+export function parseAuthConfigInput(input: unknown): { serverUrl?: string } {
+  const o = requireObject(input ?? {}, ["serverUrl"]);
+  const serverUrl = optionalString("serverUrl", o.serverUrl, 2048);
+  return serverUrl ? { serverUrl } : {};
+}
+
 // ---- shared memory, decisions and activity ----
 
 const MEMORY_CATEGORIES = new Set(["project_context", "architecture", "discovery", "task_finding", "lesson_learned"]);

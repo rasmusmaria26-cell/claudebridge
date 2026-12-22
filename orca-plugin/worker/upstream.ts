@@ -29,6 +29,7 @@ export type AllowedDelete =
 export type AllowedPatch = `/channels/${string}/messages/${string}` | "/auth/profile";
 export type AllowedPost =
   | "/auth/login"
+  | "/auth/signup"
   | "/auth/refresh"
   | "/auth/logout"
   | "/auth/change-password"
@@ -184,6 +185,27 @@ export class Upstream {
     return { workspace_id: typeof res?.workspace?.id === "string" ? res.workspace.id : undefined };
   }
 
+  /** Public sign-up rules of a server (pre-login, so it takes an explicit target like previewInvite). */
+  async authConfig<T>(server?: URL): Promise<T> {
+    const target = server ?? this.server;
+    if (!target) throw new UpstreamError("no_server", "No server configured");
+    return this.raw<T>("GET", "/auth/config", undefined, undefined, target);
+  }
+
+  /**
+   * Creates an account and signs in with the same credentials. Neither the password nor the invite code is
+   * kept: they live only in this call. A failure leaves any existing session and server untouched.
+   */
+  async signup(
+    body: { email: string; password: string; display_name: string; invite_code?: string },
+    server?: URL,
+  ): Promise<void> {
+    const target = server ?? this.server;
+    if (!target) throw new UpstreamError("no_server", "No server configured");
+    await this.raw("POST", "/auth/signup", body, undefined, target);
+    await this.login(body.email, body.password, target);
+  }
+
   async logout(): Promise<void> {
     const rt = this.refreshToken;
     this.clearMemory();
@@ -221,7 +243,7 @@ export class Upstream {
   }
 
   post<T>(path: AllowedPost, body: unknown): Promise<T> {
-    if (path === "/auth/login" || path === "/auth/refresh" || path === "/auth/logout") {
+    if (path === "/auth/login" || path === "/auth/signup" || path === "/auth/refresh" || path === "/auth/logout") {
       return this.raw<T>("POST", path, body);
     }
     if (path === "/auth/change-password" || path === "/auth/logout-all") return this.authedOnce<T>(path, body);
