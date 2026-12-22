@@ -36,7 +36,7 @@ const fail = (m) => {
   process.exit(1);
 };
 const run = (cmd, args, o = {}) => {
-  const r = spawnSync(cmd, args, { encoding: "utf8", shell: process.platform === "win32" && cmd !== "git", ...o });
+  const r = spawnSync(cmd, args, { encoding: "utf8", shell: process.platform === "win32" && cmd === "orca", ...o });
   if (r.error) fail(`${cmd}: ${r.error.message}`);
   return r;
 };
